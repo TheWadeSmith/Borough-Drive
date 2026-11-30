@@ -415,9 +415,10 @@ public class DriveCar : MonoBehaviour
         }
         float deltaV=Mathf.Min(normalSpeed,hit.impulse.magnitude/Body.mass);
         // Damage follows the speed lost to a mount that shears during this contact.
-        var pole=hit.collider.GetComponentInParent<BreakawayPole>();
-        if(pole&&normalSpeed>=pole.Threshold)deltaV=Mathf.Min(deltaV,normalSpeed-pole.ResidualSpeed(normalSpeed,Body.mass));
-        if(deltaV>3.5f||pole&&normalSpeed>pole.Threshold)crashTime=Time.time;
+        // A post that shears may already be hidden by the time this contact arrives.
+        var mount=hit.collider.GetComponentInParent<IShearingMount>(true);
+        if(mount!=null&&normalSpeed>=mount.Threshold)deltaV=Mathf.Min(deltaV,normalSpeed-mount.ResidualSpeed(normalSpeed,Body.mass));
+        if(deltaV>3.5f||mount!=null&&normalSpeed>mount.Threshold)crashTime=Time.time;
         if(deltaV>=3.5f&&!Away&&careerEntrySpeed>2.5f){collision++;lastImpact=(byte)Mathf.Clamp(Mathf.RoundToInt(deltaV),0,100);var career=FindAnyObjectByType<DriverCareer>();if(career&&career.Active)career.ReportImpact(career.owner,strongest.point,deltaV,careerEntrySpeed>2.5f);}
         if(deltaV<1.25f)return;
         float impact=Mathf.InverseLerp(1.25f,18,deltaV);

@@ -90,9 +90,12 @@ public sealed class DistrictFurniture : MonoBehaviour
         items[id]=new Item{prop=prop,basePoint=prop.transform.position,limit=Strength(kind)};
         var tile=prop.AddComponent<FurnitureTile>();tile.district=this;tile.standalone=id;
     }
-    internal void AddSignal(GameObject mast,Action extinguish){
-        var tile=mast.AddComponent<FurnitureTile>();tile.district=this;tile.standalone=items.Count;
-        items.Add(new Item{prop=mast,basePoint=mast.transform.position,limit=5,extinguish=extinguish});
+    internal void AddSignal(GameObject mast,Action extinguish)=>Append(mast,5,extinguish);
+    internal void AddSignPost(GameObject post)=>Append(post,3,null);
+    // IDs follow call order, which matches on both peers because placement is deterministic.
+    void Append(GameObject prop,int limit,Action extinguish){
+        var tile=prop.AddComponent<FurnitureTile>();tile.district=this;tile.standalone=items.Count;
+        items.Add(new Item{prop=prop,basePoint=prop.transform.position,limit=limit,extinguish=extinguish});
     }
     internal List<int> Nearby(Bounds bounds,string tile,bool signs){
         bounds.Expand(new Vector3(32,100,32));var list=new List<int>();
@@ -124,6 +127,12 @@ public sealed class DistrictFurniture : MonoBehaviour
         if(session.Link.IsGuest){
             if(requests.Count<16)requests.Enqueue((id+1,(ushort)(Mathf.Min(90,impact.magnitude)*100)));
         }else Break(id,impact,true);
+    }
+    // A guest clears a sheared post at once. The host's replicated break supplies the debris.
+    internal void Shear(int id,Vector3 impact){
+        if(!session.Ready||id<0||id>=items.Count||Broken(id))return;
+        Crash(id,impact);
+        if(session.Link.IsGuest&&items[id].prop)items[id].prop.SetActive(false);
     }
     void Break(int id,Vector3 push,bool show){
         var item=items[id];if(item.broken||item.limit==0)return;

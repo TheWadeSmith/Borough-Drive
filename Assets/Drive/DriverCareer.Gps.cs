@@ -7,7 +7,9 @@ public sealed partial class DriverCareer
     string maneuver="",navigationDetail="",routeName="";
     float nextGps;
     Vector3? manualPoint;
-    bool lastWalking;
+    bool lastWalking,noLegalRoute;
+    // Shorter wrong-way figures come from snapping a car or curb to the road centreline.
+    const float NoticeableWrongWay=8;
     Vector3 goal;
     internal string GpsInstruction=>maneuver;
     internal string GpsDestination{
@@ -47,11 +49,13 @@ public sealed partial class DriverCareer
         bool moved=(start-lastRouteOrigin).sqrMagnitude>(walk?2:16);
         if(changed||moved||guidance==null&&Time.unscaledTime>=routeAt){
             routeJob=id;goal=dest;lastWalking=walk;lastRouteOrigin=start;routeAt=Time.unscaledTime+2;
+            float wrongWay=0;
             if(walk){
                 var path=new NavMeshPath();guidance=null;
                 if(NavMesh.SamplePosition(start,out var from,6,PedestrianCrowd.ReturnMask)&&NavMesh.SamplePosition(dest,out var to,6,PedestrianCrowd.ReturnMask)&&NavMesh.CalculatePath(from.position,to.position,PedestrianCrowd.ReturnMask,path)&&path.status==NavMeshPathStatus.PathComplete)
                     guidance=new List<Vector3>(path.corners);
-            }else guidance=streets.Route(start,dest);
+            }else guidance=streets.LegalRoute(start,dest,out wrongWay,session.Car.transform.forward);
+            noLegalRoute=wrongWay>NoticeableWrongWay;
             routeName=job?j.Target.street:streets.Road(CareerStreets.Flat(dest)).street;
         }
         float near=Vector3.Distance(start,dest);
@@ -63,25 +67,26 @@ public sealed partial class DriverCareer
         }
         if(guidance==null||guidance.Count<2){maneuver="Return to a mapped "+(walk?"walkway":"street");return;}
         float total=CareerStreets.Length(guidance);if(walk){maneuver="Walk "+Units(total);return;}
+        string warning=noLegalRoute?"Against one-way · ":"";
         Vector3 previous=Vector3.zero;float distance=0;
         // The short first and last segments connect a car or curb to the road centreline.
         for(int i=2;i<guidance.Count-1;i++){
             var step=guidance[i]-guidance[i-1];step.y=0;float length=step.magnitude;if(length<1.5f)continue;
             if(previous==Vector3.zero){
                 var facing=session.Car.transform.forward;
-                if(Vector3.Dot(facing,step.normalized)<-.7f&&session.Car.Speed>1){maneuver="Turn around when safe";navigationDetail=routeName+" · "+Units(total)+" remaining";return;}
+                if(Vector3.Dot(facing,step.normalized)<-.7f&&session.Car.Speed>1){maneuver="Turn around when safe";navigationDetail=warning+routeName+" · "+Units(total)+" remaining";return;}
             }else{
                 float angle=Vector3.SignedAngle(previous,step,Vector3.up);
                 if(Mathf.Abs(angle)>=40){
                     string street=streets.Road(CareerStreets.Flat(guidance[i-1]+step*.5f)).street;
                     maneuver=(angle>0?"Turn right":"Turn left")+" in "+Units(distance);
-                    navigationDetail=street+" · "+Units(total)+" to destination";return;
+                    navigationDetail=warning+street+" · "+Units(total)+" to destination";return;
                 }
             }
             previous=step;distance+=length;
         }
         maneuver="Continue "+Units(total);
-        navigationDetail=(string.IsNullOrWhiteSpace(routeName)?"Destination":routeName)+" · "+(job?(j.ride?"Passenger curb":"Delivery stop"):"Waypoint");
+        navigationDetail=warning+(string.IsNullOrWhiteSpace(routeName)?"Destination":routeName)+" · "+(job?(j.ride?"Passenger curb":"Delivery stop"):"Waypoint");
     }
 }
 

@@ -55,7 +55,7 @@ public sealed partial class StreetFurnitureClearance
         if(count==obstacles.Length)return false;
         for(int i=0;i<count;i++){
             var hit=obstacles[i];
-            if(hit.transform.IsChildOf(own.transform))continue;
+            if(own&&hit.transform.IsChildOf(own.transform))continue;
             if(walking&&hit.transform.IsChildOf(geometry.transform)&&
                (hit.name.StartsWith("Sidewalks")||hit.name.StartsWith("Mapped paving")||hit.name.StartsWith("Surveyed paths")||hit.name.StartsWith("Walkways")))continue;
             // Moving actors cannot determine the layout on a peer or a later visit.
@@ -125,6 +125,57 @@ public sealed partial class StreetFurnitureClearance
             if(Bypass(pole,post,axis,out route)||Bypass(pole,post,-axis,out route))return true;
         }
         return false;
+    }
+    // Verges and yards off the pavement. The district's base road bed shows as asphalt wherever
+    // nothing covers it, so it counts as road even outside the mapped carriageway.
+    bool OpenGround(Vector2 p,out float y){
+        y=float.NegativeInfinity;bool paved=false;
+        float terrain=ground.Height(p.x,p.y);
+        int count=Physics.RaycastNonAlloc(new Vector3(p.x,terrain+1.5f,p.y),Vector3.down,groundHits,2.5f,1,QueryTriggerInteraction.Ignore);
+        if(count==groundHits.Length)return false;
+        for(int i=0;i<count;i++){
+            var hit=groundHits[i];
+            if(hit.normal.y<.9f||!hit.collider.transform.IsChildOf(geometry.transform)||hit.point.y<=y)continue;
+            y=hit.point.y;string n=hit.collider.name;
+            paved=n.StartsWith("Road bed")||n.StartsWith("Paved lots")||n.StartsWith("Service aprons")||n.StartsWith("Parking");
+        }
+        return !paved&&!float.IsNegativeInfinity(y);
+    }
+    // Regulatory posts added at load follow the street-name post rules: off traffic and crossings,
+    // clear of walls and fixtures, and beside a continuous walk when they stand on one.
+    // 'plate' is local to the post's foot. 'roadPoint' is the centreline it serves.
+    public static bool PostFits(StreetFixtures fixtures,Vector2 post,Vector2 roadPoint,Vector2 along,Bounds plate,Quaternion facing,out float floor){
+        floor=0;
+        return fixtureGuards.TryGetValue(fixtures,out var guard)&&guard.PostClear(post,roadPoint,along,plate,facing,out floor);
+    }
+    bool PostClear(Vector2 post,Vector2 roadPoint,Vector2 along,Bounds plate,Quaternion facing,out float floor){
+        floor=0;
+        const float shaft=.1f;
+        if(Intersects(Rectangle(post,along,shaft,shaft)))return false;
+        var outline=new List<Vector2>();
+        for(int i=0;i<4;i++){
+            var corner=plate.center+new Vector3((i&1)==0?-plate.extents.x:plate.extents.x,0,(i&2)==0?-plate.extents.z:plate.extents.z);
+            outline.Add(post+XY(facing*corner));
+        }
+        outline=Hull(outline);
+        if(Intersects(outline,true))return false;
+        if(crossings!=null)foreach(var c in crossings){
+            if(c==null||!float.IsFinite(c.dx+c.dz+c.x+c.z+c.reach))continue;
+            if(!CrossingClear(post.x,post.y,shaft,c.x,c.z,c.dx,c.dz,c.reach))return false;
+        }
+        bool walking=WalkFloor(post,out floor);
+        if(!walking&&!OpenGround(post,out floor))return false;
+        // Headroom under both ends of the plate.
+        foreach(var p in outline)if(WalkFloor(p,out var y)&&y>floor+plate.min.y-WalkHeadroom)return false;
+        float top=plate.max.y;
+        if(!ClearBox(null,new Vector3(post.x,floor+(top+.2f)*.5f,post.y),new Vector3(shaft,(top-.2f)*.5f,shaft),Quaternion.identity))return false;
+        var centre=facing*plate.center;
+        if(!ClearBox(null,new Vector3(post.x+centre.x,floor+centre.y,post.y+centre.z),plate.extents,facing))return false;
+        // Nothing static between the carriageway and the post rejects sites inside or behind walls.
+        var reach=post-roadPoint;
+        if(!ClearBox(null,new Vector3((post.x+roadPoint.x)*.5f,floor+1.5f,(post.y+roadPoint.y)*.5f),new Vector3(.04f,.04f,reach.magnitude*.5f),
+            Quaternion.LookRotation(new Vector3(reach.x,0,reach.y))))return false;
+        return !walking||Bypass(null,post,along,out _)||Bypass(null,post,-along,out _);
     }
     bool RecoverSign(BreakawayPole pole){
         var basePoints=new List<Vector2>();

@@ -13,7 +13,7 @@ public partial class DriveLink : MonoBehaviour
     public const int Port=47778;
     const int FrameSize=131+DriverPresence.Size+FlightPose.Bytes,MaxFrame=FrameSize+317+StreetTraffic.Capacity*49+48+129+255*21+PedestrianCrowd.MaxRecords*(25+11*14);
     const uint Magic=0x33445242;
-    const ushort Version=33;
+    const ushort Version=34;
     // Host publishes its selected pack. Guest publishes a suggestion only on
     // confirmation, and echoes whether it has the exact pack the host selected.
     internal ulong? TravelChoice {get;set;}
