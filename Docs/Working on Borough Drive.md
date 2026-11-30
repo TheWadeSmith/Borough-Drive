@@ -38,6 +38,14 @@ From PowerShell in the repository root, with the project closed in other Unity p
 
 The build postprocessor installs the Create Area worker alongside the game. See [Location Builder](../Location%20Builder.md) for location authoring. Some authoring and QA scripts reference the original workstation. Adjust those paths for your checkout. The released Windows ZIP is the previously accepted Frederick build. The source snapshot captures the editable project at handoff.
 
+## ALPHA versions
+
+Each first-parent commit on `main` advances the patch number by one from the Frederick release, `alpha-1.23.0-frederick`. For example, its first successor builds as **ALPHA v1.23.1**. Merging a pull request with a merge commit or squash counts as one update. Rebuilding a clean commit produces the same version on another Windows checkout. Keep the release branch history intact. A shallow checkout needs history back to Frederick. Git LFS assets must be available for a player build.
+
+Local gameplay, content, worker, build-tool or project settings edits preview the next patch. Uncommitted edits share that preview number. Branches can preview the same number before integration. For publication, build the clean merged commit on `main` and tag that commit `alpha-1.23.<patch>-<short-description>`. Use the same numeric version in the ZIP name. The Git tag records the release and the build calculates the number from history.
+
+Play mode, File → Build Profiles and `BuildDrive.WindowsBuild` resolve the version automatically. The title and pause menu read Unity’s player version. After the area worker is installed, its bundled Python checks the Windows launcher’s file and product versions against the number resolved at build start. It updates those version fields when necessary and preserves the other resource metadata before signing or packaging. The multiplayer protocol has its own compatibility version.
+
 ## Working together
 
 Make feature branches and open pull requests against `main`. Keep Unity assets and their `.meta` files together. The project includes third-party content under its original licenses. For changes needing a gameplay check, use Downtown Frederick and keep the check focused, muted and in the background.
