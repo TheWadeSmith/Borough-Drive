@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: 005f387881897c549a3208f58d97c7f0
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 334130
+  packageName: Realistic Blood VFX (Blood Effects,Blood, Blood VFX)
+  packageVersion: 4.0
+  assetPath: Assets/HIVEMIND/RealisticBloodVFX/HDRP(Default)/RealisticBlood/Decals/Materials/M_Decal_BloodPuddle_01.mat
+  uploadId: 860678

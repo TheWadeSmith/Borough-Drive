@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: 343a9f016d02623428de320639de808f
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 334130
+  packageName: Realistic Blood VFX (Blood Effects,Blood, Blood VFX)
+  packageVersion: 4.0
+  assetPath: Assets/HIVEMIND/RealisticBloodVFX/HDRP(Default)/Commons/Props/Mannequin/Materials/M_MannequinNoHead.mat
+  uploadId: 860678

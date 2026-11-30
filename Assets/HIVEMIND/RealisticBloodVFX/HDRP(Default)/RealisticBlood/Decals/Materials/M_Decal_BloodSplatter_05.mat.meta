@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: ba3125e06bf59e2449e81b7f2ca9577d
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 334130
+  packageName: Realistic Blood VFX (Blood Effects,Blood, Blood VFX)
+  packageVersion: 4.0
+  assetPath: Assets/HIVEMIND/RealisticBloodVFX/HDRP(Default)/RealisticBlood/Decals/Materials/M_Decal_BloodSplatter_05.mat
+  uploadId: 860678
