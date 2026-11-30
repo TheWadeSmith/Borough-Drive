@@ -158,7 +158,9 @@ public class DriveGraphics : MonoBehaviour
 
         if(map!=null){
             float band=Mathf.Clamp(Mathf.Min(map.WorldX,map.WorldZ)*.13f,16,65);
-            material.SetVector("_MapEdge",new Vector4(map.WorldX,map.WorldZ,band,1));
+            var boundary=map.Boundary?map.Boundary.DistanceField:null;
+            material.SetTexture("_BoundaryDistance",boundary?boundary:Texture2D.whiteTexture);
+            material.SetVector("_MapEdge",new Vector4(map.WorldX,map.WorldZ,band,boundary?2:1));
             var exits=session.Exits;
             material.SetInt("_ExitCount",exits?exits.Count:0);
             if(exits&&exits.Count>0)material.SetVectorArray("_Exits",exits.Portals);

@@ -46,6 +46,24 @@ Local gameplay, content, worker, build-tool or project settings edits preview th
 
 Play mode, File → Build Profiles and `BuildDrive.WindowsBuild` resolve the version automatically. The title and pause menu read Unity’s player version. After the area worker is installed, its bundled Python checks the Windows launcher’s file and product versions against the number resolved at build start. It updates those version fields when necessary and preserves the other resource metadata before signing or packaging. The multiplayer protocol has its own compatibility version.
 
+## Maintaining the in-game version log
+
+Edit `Assets/StreamingAssets/VersionLog.json` in the same change as the feature. Each entry has a version, a player-facing title and a list of short notes. Keep versions unique and newest first. Before merging, sync with main and use the version the resolver assigns the combined change. Combine features landing in one commit in one entry. If another commit lands first, update the number. For infrastructure-only updates, describe the observable build or compatibility change in one sentence.
+
+The title screen shows entries at or below the running player version. “This build” identifies the matching number. Build notes describe what is present in that build. A published release is recorded separately by the clean mainline tag and Windows artifact. Keep proposals out of the catalog. A dirty checkout may preview its next entry before publication.
+
+Every player build validates the catalog structure and ordering. A standard Windows build checks for every mainline entry from 1.23.1 through its resolved version, including any patch skipped between releases. For an explicit publication build, run this in PowerShell from the clean `main` checkout.
+
+```powershell
+$env:BOROUGH_RELEASE_BUILD = '1'
+& 'C:/Program Files/Unity/Hub/Editor/6000.6.7f1/Editor/Unity.exe' -batchmode -quit -projectPath (Get-Location).Path -executeMethod BuildDrive.WindowsBuild -logFile build.log
+Remove-Item Env:BOROUGH_RELEASE_BUILD
+```
+
+For an unpublished preview, select **Development Build** in Unity Build Profiles or set `BOROUGH_RELEASE_BUILD=0` for the batch command. These builds warn about missing entries and still reject malformed catalogs. Clear the environment variable after the build.
+
+Historical entries are grouped by the version stored in preserved Windows players. Separate named updates sometimes reused a number. Sources include the archived Controls and credits, local Windows packages and the handoffs in `Docs/Development`. Some early feature-level changes could not be recovered.
+
 ## Working together
 
 Make feature branches and open pull requests against `main`. Keep Unity assets and their `.meta` files together. The project includes third-party content under its original licenses. For changes needing a gameplay check, use Downtown Frederick and keep the check focused, muted and in the background.

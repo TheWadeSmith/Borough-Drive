@@ -35,5 +35,5 @@ public struct DriverPresence
     }
     public bool Valid=>ValidIn(null);
     public bool ValidIn(DistrictData map)=>(impact<=100)&&(!carStored||mode!=DriverMode.Driving)&&weapon<=FootDriver.Weapon.Katana&&mode<=DriverMode.Flying&&ride<=StreetTraffic.Capacity+1&&(request&127)<=StreetTraffic.Capacity&&model<DriveCar.Models.Length&&hp<=100&&peerHp<=100&&shield>=0&&shield<=4.1f&&peerShield>=0&&peerShield<=4.1f&&
-        Mathf.Abs(position.x)<(map?.HasTown==true?map.WorldX+100:900)&&Mathf.Abs(position.z)<(map?.HasTown==true?map.WorldZ+100:800)&&position.y>(map?.HasTown==true?-12000:-60)&&position.y<(map?.HasTown==true?12000:800)&&Mathf.Abs(yaw)<10000&&speed>=0&&speed<24&&aim.sqrMagnitude>.96f&&aim.sqrMagnitude<1.04f;
+        Mathf.Abs(position.x)<(map!=null?Mathf.Max(900,map.WorldX+100):900)&&Mathf.Abs(position.z)<(map!=null?Mathf.Max(800,map.WorldZ+100):800)&&position.y>(map?.HasTown==true?-12000:-60)&&position.y<(map?.HasTown==true?12000:800)&&Mathf.Abs(yaw)<10000&&speed>=0&&speed<24&&aim.sqrMagnitude>.96f&&aim.sqrMagnitude<1.04f;
 }

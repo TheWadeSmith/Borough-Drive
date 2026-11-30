@@ -168,7 +168,14 @@ def inventory(xml,nodes,ways,play,modeled):
 
 
 
-def append_municipal_exteriors(path, landmarks, height, datum):
+def district_mesh_budget(width, depth):
+    longest=max(width,depth)
+    if longest>3000:return 1792*1024*1024
+    if longest>1500:return 768*1024*1024
+    return 320*1024*1024
+
+
+def append_municipal_exteriors(path, landmarks, height, datum, mesh_budget):
     """Append the municipality's single exterior set to its core BD01 stream."""
     import struct
     from types import SimpleNamespace
@@ -192,13 +199,17 @@ def append_municipal_exteriors(path, landmarks, height, datum):
         if file.read(4)!=b"BD01":raise ValueError("Unexpected district stream")
         count=struct.unpack("<i",file.read(4))[0]
         file.seek(0,2)
-        for (name,x,z,collides),(vertices,indices,n) in groups.items():
-            title=f"{name} [{x},{z}]".encode()
+        entries=[(f"{name} [{x},{z}]".encode(),collides,vertices,indices,n)
+                 for (name,x,z,collides),(vertices,indices,n) in groups.items()]
+        extra=sum(11+len(title)+n*layout.itemsize+sum(block.nbytes for block in indices)
+                  for title,_,_,indices,n in entries)
+        if file.tell()+extra>mesh_budget:
+            raise ValueError("Municipal core exceeds the district geometry budget. Reduce the detailed width or depth.")
+        for title,collides,vertices,indices,n in entries:
             idx=np.concatenate(indices)
             file.write(struct.pack("<H",len(title))+title+struct.pack("<?ii",collides,n,len(idx)))
             file.write(np.concatenate(vertices).tobytes())
             file.write(idx.tobytes())
-        if file.tell()>320*1024*1024:raise ValueError("Municipal core exceeds the district geometry budget")
         file.seek(4)
         file.write(struct.pack("<i",count+len(groups)))
     return rows

@@ -40,20 +40,52 @@ def street_request(c):
     bounds=','.join(format(v,'.8f') for v in (lon-hx,lat-hz,lon+hx,lat+hz))
     return bounds,"https://api.openstreetmap.org/api/0.6/map?"+urlencode({"bbox":bounds})
 
+def edited_boundary(config):
+    points = config.get("boundary") or []
+    if not points:
+        return None
+    if not 3 <= len(points) <= 128:
+        raise ValueError("An edited boundary needs 3 to 128 control points.")
+    coords = [(float(p["x"]),float(p["y"])) for p in points]
+    if any(not math.isfinite(x+z) for x,z in coords):
+        raise ValueError("The edited boundary contains an invalid point.")
+    from shapely.geometry import Polygon,Point,box
+    outline = Polygon(coords)
+    if not outline.is_valid or outline.area < 12000 or not outline.covers(Point(0,0).buffer(8)):
+        raise ValueError("The edited boundary must form one area around its center without crossing itself.")
+    if not config.get("wholeTown"):
+        w,h=config["width"]/2,config["depth"]/2
+        if not box(-w-.02,-h-.02,w+.02,h+.02).covers(outline):
+            raise ValueError("Keep district points inside the selected width and depth.")
+    return outline
+
+
 def run(c):
     core_share(.70 if c.get("wholeTown") else 1)
     stage(1,"Checking area bounds")
     slug=c["id"]
     if not re.fullmatch(r"[a-z][a-z0-9-]{1,47}",slug):raise ValueError("Use a lowercase location ID with letters, numbers or dashes.")
-    if not (240<=c["width"]<=1500 and 240<=c["depth"]<=1500 and 1<=c["perZone"]<=100 and -80<=c["latitude"]<=80 and -180<=c["longitude"]<=180):raise ValueError("Check coordinates, size (240–1500 metres) and population (1–100 per zone).")
+    max_side = 5000
+    if not (240 <= c["width"] <= max_side and 240 <= c["depth"] <= max_side and
+            1 <= c["perZone"] <= 100 and -80 <= c["latitude"] <= 80 and -180 <= c["longitude"] <= 180):
+        raise ValueError(f"Check coordinates, size (240–{max_side} metres) and population (1–100 per zone).")
     if not c["name"].strip():raise ValueError("A display name is required.")
     job=os.environ.get("BOROUGH_AREA_JOB")
     source=Path(job)/"Source" if job else ROOT/"MapSource"/"Locations"/slug;source.mkdir(parents=True,exist_ok=True)
+    outline=edited_boundary(c)
     municipality=None
     if c.get("wholeTown"):
-        from municipal_map import boundary
-        municipality=boundary(c)
+        from municipal_map import apply_user_boundary,boundary
+        municipality=apply_user_boundary(boundary(c),c,outline)
         activity("Municipal boundary found · "+municipality[0])
+    if municipality or outline is not None:
+        import shapely
+        from shapely.geometry import mapping
+        if municipality:
+            origin=[c["longitude"],c["latitude"]]
+            scale=[111320*math.cos(math.radians(c["latitude"])),111070]
+            outline=shapely.transform(municipality[1],lambda xy:(xy-origin)*scale)
+        (source/"playable-boundary.json").write_text(json.dumps(mapping(outline)),encoding="utf8")
     cfg=source/"location.json"
     lon,lat=c["longitude"],c["latitude"]
     bounds,osm=street_request(c)

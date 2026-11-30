@@ -75,6 +75,9 @@ public sealed partial class StreetTraffic : MonoBehaviour
         session=owner;random=new System.Random(543+owner.MapId);
         var data=JsonUtility.FromJson<CircuitSet>(owner.Location.Load<TextAsset>("TrafficRoutes").text);
         routes=data.routes;controls=data.controls;
+        var boundary=owner.Map.Boundary;
+        if(boundary&&boundary.UsesMappedOutline)
+            routes=Array.FindAll(routes,route=>RouteInside(route,boundary));
         if(owner.Location.area!=null&&routes.Length>0){
             // Every circuit is equally likely at spawn. Limit the queue on lane
             // sections shared by many circuits, especially in very small maps.
@@ -96,6 +99,19 @@ public sealed partial class StreetTraffic : MonoBehaviour
 
         SetDensity(PopulationScale.Traffic,false);
     }
+    static bool RouteInside(TrafficCircuit route,DistrictBoundary boundary){
+        var points=route.points;
+        foreach(var point in points)if(!boundary.Contains(point,4))return false;
+        for(int i=0,j=points.Length-1;i<points.Length;j=i++){
+            // Saved routes normally sample every 1.75 m. Check longer legacy
+            // links too, so a chord across a notch cannot cross the barrier.
+            int checks=Mathf.CeilToInt(Vector2.Distance(points[j],points[i])/4);
+            for(int k=1;k<checks;k++)
+                if(!boundary.Contains(Vector2.Lerp(points[j],points[i],(float)k/checks),4))return false;
+        }
+        return true;
+    }
+
     void EnsureSlots(int count){
         for(int i=allocated;i<count;i++){
             var go=new GameObject("Local traffic "+(i+1));go.transform.SetParent(transform,false);go.layer=11;

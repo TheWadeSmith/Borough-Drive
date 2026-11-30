@@ -4,6 +4,7 @@ import io
 import json
 import math
 import struct
+import time
 from types import SimpleNamespace
 from modern_city import place as modern_city_sites
 from street_markings import dividers
@@ -14,9 +15,10 @@ import mapbox_vector_tile
 import numpy as np
 import shapely
 from PIL import Image, ImageDraw
+from google.protobuf.message import DecodeError
 from shapely.geometry import Point, Polygon, box, mapping, shape
 
-from area_downloads import TERRAIN_ATTRIBUTION, cache_entry, cached, fetch, save_cache, tiled_terrain
+from area_downloads import ServiceError, TERRAIN_ATTRIBUTION, cache_entry, cached, fetch, save_cache, tiled_terrain
 from area_progress import activity, stage
 
 TILES = "https://tiles.openfreemap.org/planet"
@@ -38,33 +40,117 @@ def download(url, limit):
     return raw
 
 
+def municipal_data(url, byte_limit, decode):
+    """Keep only decoded sources. Recover temporary service failures from a valid older response."""
+    key = cache_entry(url)
+    fresh = cached(key, 7)
+    stale = fresh or cached(key, 45)
+    older = None
+    if stale:
+        try:
+            older = decode(stale[0])
+        except (ValueError, TypeError, OSError, DecodeError):
+            pass
+        if older is not None and fresh:
+            return older
+    for attempt in range(3):
+        try:
+            raw = fetch(url, byte_limit, 35, activity)
+            result = decode(raw)
+            save_cache(key, raw, {"url": url})
+            return result
+        except (ValueError, TypeError, OSError, DecodeError, ServiceError) as error:
+            retryable = not isinstance(error, ServiceError) or error.status in (None, 408, 429, 500, 502, 503, 504)
+            if older is not None:
+                activity("Reusing a previously downloaded municipal source after " + str(error))
+                return older
+            if not retryable or attempt == 2:
+                raise ServiceError("Could not read a municipal source: " + str(error)) from error
+            time.sleep(1.5 * (attempt + 1))
+
+
+def json_shape(raw, expected):
+    payload = json.loads(raw)
+    if not isinstance(payload, expected):
+        raise ValueError("Unexpected municipal source response")
+    return payload
+
+
 def boundary(config):
     lon, lat = config["longitude"], config["latitude"]
+    point = Point(lon, lat)
+    requested = (config.get("municipality") or "").strip()
+    kinds = {"city", "town", "village", "municipality", "borough"}
+    if requested:
+        kinds.add("administrative")
+
+    def matching(item, name):
+        if (not isinstance(item, dict) or item.get("addresstype") not in kinds or
+                not item.get("name") or "osm_id" not in item or
+                (name and item["name"].casefold() != name.casefold())):
+            return None
+        try:
+            geom = shapely.make_valid(shape(item["geojson"]))
+            polygons = list(parts(geom, "Polygon"))
+            geom = shapely.union_all(polygons)
+            return geom if not geom.is_empty and geom.covers(point) else None
+        except (ValueError, TypeError, KeyError, shapely.errors.GEOSException):
+            return None
+
     url = "https://nominatim.openstreetmap.org/reverse?" + urlencode(dict(
         format="jsonv2", lon=lon, lat=lat, zoom=10, polygon_geojson=1, polygon_threshold=.00002))
-    record = json.loads(download(url, 16<<20))
-    geom = shape(record["geojson"]) if record.get("geojson") else None
-    requested=(config.get("municipality") or "").strip()
-    if requested and (record.get("name","").casefold()!=requested.casefold() or geom is None or "Polygon" not in geom.geom_type):
-        import time
+    reverse = None
+    try:
+        reverse = municipal_data(url, 16 << 20, lambda raw: json_shape(raw, dict))
+    except ServiceError:
+        if not requested:
+            raise
+    geom = matching(reverse, requested)
+    if geom is not None:
+        return reverse["name"], geom, url, reverse["osm_id"]
+
+    if not requested and reverse:
+        address = reverse.get("address", {})
+        requested = next((address[key] for key in ("city", "town", "village", "municipality") if address.get(key)), "")
+    if requested:
         time.sleep(1.1)
-        lookup="https://nominatim.openstreetmap.org/search?"+urlencode(dict(format="jsonv2",q=requested+", "+config["region"],limit=8,
-            polygon_geojson=1,polygon_threshold=.00002,dedupe=0))
-        matches=json.loads(download(lookup,16<<20))
+        region = config["region"].strip()
+        query = region if region.split(",")[0].strip().casefold() == requested.casefold() else requested + ", " + region
+        lookup = "https://nominatim.openstreetmap.org/search?" + urlencode(dict(
+            format="jsonv2", q=query, limit=8, polygon_geojson=1, polygon_threshold=.00002, dedupe=0))
+        matches = municipal_data(lookup, 16 << 20, lambda raw: json_shape(raw, list))
         for item in matches:
-            poly=shape(item["geojson"]) if item.get("geojson") else None
-            if (item.get("name","").casefold()==requested.casefold() and poly is not None and "Polygon" in poly.geom_type and
-                poly.covers(Point(lon,lat)) and item.get("addresstype") in ("city","town","village","municipality","borough","administrative")):
-                record,geom,url=item,poly,lookup
-                break
-        else:raise ValueError("Could not verify the mapped boundary for "+requested+". Choose its municipal search result or a district size.")
-    kinds={"city","town","village","municipality","borough"}
-    if requested:kinds.add("administrative")
-    if (geom is None or geom.geom_type not in ("Polygon","MultiPolygon") or
-        record.get("addresstype") not in kinds or
-        not geom.covers(Point(lon,lat))):
-        raise ValueError("No mapped town or city boundary contains this location. Choose a municipal place or a district size.")
-    return record["name"], geom, url, record["osm_id"]
+            geom = matching(item, requested)
+            if geom is not None:
+                return item["name"], geom, lookup, item["osm_id"]
+        raise ValueError("Could not verify the mapped boundary for " + requested + ". Choose its municipal search result.")
+
+    raise ValueError("No mapped town or city boundary contains this location. Choose a municipal place or a district size.")
+
+
+def vector_tile(raw):
+    data = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+    return mapbox_vector_tile.decode(data, default_options={"y_coord_down": True}) if data else {}
+
+
+def apply_user_boundary(source, config, outline):
+    if outline is None:
+        return source
+    name, official, url, relation = source
+    lon, lat = config["longitude"], config["latitude"]
+    scale = 111320*math.cos(math.radians(lat))
+    edited = shapely.transform(outline, lambda xy: xy / [scale,111070] + [lon,lat])
+    if not box(*official.bounds).buffer(.000001).covers(edited):
+        raise ValueError("Keep edited points within the displayed municipal extent.")
+    center = Point(lon,lat)
+    selected = []
+    for polygon in parts(official,"Polygon"):
+        if polygon.covers(center):
+            holes = shapely.union_all([Polygon(ring) for ring in polygon.interiors])
+            selected.append(edited.difference(holes))
+        else:
+            selected.append(polygon)
+    return name, shapely.union_all(selected), url, relation
 
 
 def parts(geom, kind):
@@ -191,7 +277,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None):
     hx=math.ceil(max(-west,east,c["width"]/2+80));hz=math.ceil(max(-south,north,c["depth"]/2+80))
     core=box(-c["width"]/2-67,-c["depth"]/2-63,c["width"]/2+67,c["depth"]/2+63)
     outer=perimeter.difference(core)
-    from real_landmarks import LandmarkDistrict, append_municipal_exteriors
+    from real_landmarks import LandmarkDistrict, append_municipal_exteriors, district_mesh_budget
     landmarks=LandmarkDistrict((lon,lat),(sx,sz),perimeter,perimeter,discovered)
     local_grid=streets["ground"].copy();local_grid["array"]=np.asarray(local_grid["values"]).reshape(local_grid["rows"],local_grid["cols"])
     step=max(40,math.ceil(max(east-west,north-south)/768/10)*10)
@@ -211,7 +297,13 @@ def build(c, streets, output, directory, source_boundary, discovered=None):
         t=np.clip(d/60,0,1)
         return sample(local_grid,x,z)*(1-t)+sample(regional,x,z)*t
 
-    meta=json.loads(download(TILES,2<<20));template=meta["tiles"][0]
+    def tile_index(raw):
+        catalog = json_shape(raw, dict)
+        tiles = catalog.get("tiles")
+        if not isinstance(tiles, list) or not tiles or not isinstance(tiles[0], str):
+            raise ValueError("Municipal tile catalog is missing its URL")
+        return catalog
+    meta=municipal_data(TILES,2<<20,tile_index);template=meta["tiles"][0]
     if not template.startswith("https://tiles.openfreemap.org/"):raise ValueError("Unexpected municipal tile source")
     w,s,e,n=geo.bounds;minx,miny=tile_xy(w,n);maxx,maxy=tile_xy(e,s)
     pages=[]
@@ -220,7 +312,10 @@ def build(c, streets, output, directory, source_boundary, discovered=None):
             left,top=lonlat(tx,ty);right,bottom=lonlat(tx+1,ty+1)
             rect=box((left-lon)*sx,(bottom-lat)*sz,(right-lon)*sx,(top-lat)*sz)
             mask=outer.intersection(rect)
-            if mask.area>1:pages.append((tx,ty,mask))
+            if mask.area>1:
+                pages.append((tx,ty,mask))
+                if len(pages)>16384:
+                    raise ValueError("This municipality needs too many sections. Edit the outline or choose a smaller area.")
     size=(max(8,round(2304*hx/max(hx,hz))),max(8,round(2304*hz/max(hx,hz))))
     atlas=Image.new("RGB",size,"#172b31");draw=ImageDraw.Draw(atlas)
     def pixel(x,z):return ((x/hx+1)*size[0]*.5,(1-z/hz)*size[1]*.5)
@@ -236,8 +331,10 @@ def build(c, streets, output, directory, source_boundary, discovered=None):
     trace_grass_area=trace_path_area=0.0
     for idx,(tx,ty,mask) in enumerate(pages):
         stage(65+int(29*idx/max(1,len(pages))),f"{name} \u00b7 rendering section {idx+1} of {len(pages)}")
-        data=download(template.format(z=ZOOM,x=tx,y=ty),12<<20)
-        tile=mapbox_vector_tile.decode(gzip.decompress(data) if data[:2]==b"\x1f\x8b" else data,default_options={"y_coord_down":True}) if data else {}
+        try:
+            tile=municipal_data(template.format(z=ZOOM,x=tx,y=ty),12<<20,vector_tile)
+        except ServiceError as error:
+            raise ValueError(f"{name} section {idx+1} of {len(pages)} could not be downloaded. Retry Whole City to reuse the completed downloads. {error}") from error
         groups=[Mesh() for _ in range(10)];roads=[]
         paint_roads=[];road_ends={};nominal_walks=[];roadside_walks=[];walk_axes=[]
         shells=[];architecture={};road_query=[];road_surfaces=[];protected=[];land_use=[]
@@ -484,7 +581,8 @@ def build(c, streets, output, directory, source_boundary, discovered=None):
         left,top=pixel(-c["width"]/2,c["depth"]/2);right,bottom=pixel(c["width"]/2,-c["depth"]/2)
         atlas.paste(coremap.resize((max(1,round(right)-round(left)),max(1,round(bottom)-round(top))),Image.Resampling.LANCZOS),(round(left),round(top)))
     atlas.save(output/"DistrictMap.png")
-    streets["landmarks"]=append_municipal_exteriors(output/"District.borough",landmarks,height,local_grid["datum"])
+    streets["landmarks"]=append_municipal_exteriors(output/"District.borough",landmarks,height,local_grid["datum"],
+        district_mesh_budget(c["width"],c["depth"]))
     modeled={r["osm"]:r["status"] for r in streets["landmarks"]}
     for row in streets.get("landmarkInventory",[]):
         if row["osm"] in modeled:row["status"]=modeled[row["osm"]]
@@ -494,5 +592,5 @@ def build(c, streets, output, directory, source_boundary, discovered=None):
     streets["town"]=dict(name=name,halfX=hx,halfZ=hz,pages=index)
     (output/"Streets.json").write_text(json.dumps(streets,separators=(",",":")),encoding="utf8")
     (directory/"sources.json").write_text(json.dumps(dict(municipality=name,boundaryURL=url,osmRelation=osm_id,
-        boundary=mapping(geo),groundReferences=reference_urls,tracedGrassM2=round(trace_grass_area),tracedPathM2=round(trace_path_area),tiles=template,zoom=ZOOM,credit=meta["attribution"],terrain=dem,terrainCredit=TERRAIN_ATTRIBUTION)),encoding="utf8")
+        boundary=mapping(geo),boundaryAdjusted=bool(c.get("boundary")),groundReferences=reference_urls,tracedGrassM2=round(trace_grass_area),tracedPathM2=round(trace_path_area),tiles=template,zoom=ZOOM,credit=meta["attribution"],terrain=dem,terrainCredit=TERRAIN_ATTRIBUTION)),encoding="utf8")
     return name

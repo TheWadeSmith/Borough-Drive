@@ -38,7 +38,7 @@ public sealed partial class DriveTitle
     void NavigateForm(){
         if(PadTextEntry.Open||BoroughPad.Blocked)return;
         var p=BoroughPad.Device;
-        if(p==null)return;
+        if(p==null||NavigateOutline(p))return;
         if(BoroughPad.Back){
             if(library&&confirmDelete){confirmDelete=false;feedback="";}
             else if(library)OpenBuilder();

@@ -21,7 +21,7 @@ public struct ParkedCar
         car=default;if(end-r.BaseStream.Position<35)return false;
         car=new ParkedCar{valid=true,position=new Vector3(r.ReadSingle(),r.ReadSingle(),r.ReadSingle()),
             yaw=r.ReadSingle(),condition=r.ReadSingle(),model=r.ReadByte(),paint=r.ReadByte(),spatter=r.ReadUInt64(),wear=r.ReadUInt32(),abandoned=r.ReadBoolean()};
-        return Mathf.Abs(car.position.x)<(map?.HasTown==true?map.WorldX+100:900)&&Mathf.Abs(car.position.z)<(map?.HasTown==true?map.WorldZ+100:800)&&Mathf.Abs(car.position.y)<(map?.HasTown==true?12000:800)&&
+        return Mathf.Abs(car.position.x)<(map!=null?Mathf.Max(900,map.WorldX+100):900)&&Mathf.Abs(car.position.z)<(map!=null?Mathf.Max(800,map.WorldZ+100):800)&&Mathf.Abs(car.position.y)<(map?.HasTown==true?12000:800)&&
             Mathf.Abs(car.yaw)<=361&&car.condition>=0&&car.condition<=100&&car.model<DriveCar.Models.Length&&car.paint<CoupeBody.PaintNames.Length&&VehicleWear.Valid(car.wear);
     }
 }

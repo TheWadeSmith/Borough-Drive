@@ -136,21 +136,44 @@ def osm_document(raw):
 
 def street_quadrants(url,bounds,activity):
     west,south,east,north=map(float,bounds.split(","))
-    midx,midy=(west+east)/2,(south+north)/2
     features={}
     urls=[]
-    for x0,x1 in ((west,midx),(midx,east)):
-        for y0,y1 in ((south,midy),(midy,north)):
-            tile=",".join(f"{v:.8f}" for v in (x0,y0,x1,y1))
-            endpoint=url.split("?")[0]+"?"+urlencode({"bbox":tile})
-            part=osm_document(fetch(endpoint,24*1024*1024,18,activity))
-            for feature in part:
-                if feature.tag not in ("node","way","relation"):continue
-                identity=(feature.tag,feature.attrib["id"])
-                current=features.get(identity)
-                if current is None or int(feature.get("version",0))>int(current.get("version",0)):
-                    features[identity]=feature
-            urls.append(endpoint)
+
+    def split(x0,y0,x1,y1,depth):
+        mx,my=(x0+x1)/2,(y0+y1)/2
+        for left,right in ((x0,mx),(mx,x1)):
+            for bottom,top in ((y0,my),(my,y1)):
+                read_tile(left,bottom,right,top,depth)
+
+    def read_tile(x0,y0,x1,y1,depth):
+        tile=",".join(f"{v:.8f}" for v in (x0,y0,x1,y1))
+        endpoint=url.split("?")[0]+"?"+urlencode({"bbox":tile})
+        key=cache_entry(endpoint)
+        saved=cached(key,2)
+        if saved:
+            try:
+                part=osm_document(saved[0])
+            except ServiceError:
+                saved=None
+        if not saved:
+            try:
+                raw=fetch(endpoint,24*1024*1024,18,activity)
+                part=osm_document(raw)
+                save_cache(key,raw,{"url":endpoint})
+            except ServiceError as error:
+                if depth>=3 or not (error.status==400 or "exceeded the download limit" in str(error)):
+                    raise
+                split(x0,y0,x1,y1,depth+1)
+                return
+        for feature in part:
+            if feature.tag not in ("node","way","relation"):continue
+            identity=(feature.tag,feature.attrib["id"])
+            current=features.get(identity)
+            if current is None or int(feature.get("version",0))>int(current.get("version",0)):
+                features[identity]=feature
+        urls.append(endpoint)
+
+    split(west,south,east,north,1)
     doc=ET.Element("osm",version="0.6",generator="Borough Drive")
     ET.SubElement(doc,"bounds",minlon=str(west),minlat=str(south),maxlon=str(east),maxlat=str(north))
     for kind in ("node","way","relation"):

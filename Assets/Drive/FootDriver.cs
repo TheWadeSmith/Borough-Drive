@@ -301,12 +301,16 @@ public sealed partial class FootDriver : MonoBehaviour
     internal bool MapTeleport(Vector2 target,out string message){
         message="Finish your current action first.";
         if(Health<=0||request!=0)return false;
+        var boundary=session.Map.Boundary;
+        if(boundary&&!boundary.Contains(target)){
+            message="Choose a point inside the map boundary.";return false;
+        }
         if(Mode==DriverMode.Walking){
             var guess=new Vector3(target.x,session.Map.ground.Height(target.x,target.y),target.y);
             bool walkable=NavMesh.SamplePosition(guess,out var hit,12,PedestrianCrowd.ReturnMask);
             if(walkable)guess=hit.position;
             else if(session.Town)walkable=session.Town.WalkableAt(guess);
-            if(!walkable||!Floor(guess,out var floor)||!Free(floor)){
+            if(!walkable||!Floor(guess,out var floor)||!Free(floor)||boundary&&!boundary.Contains(new Vector2(floor.x,floor.z),1)){
                 message="Choose a clear walking surface.";return false;
             }
             controller.enabled=false;actor.position=floor;controller.enabled=true;
@@ -329,7 +333,8 @@ public sealed partial class FootDriver : MonoBehaviour
             var basePoint=a+d*Mathf.Clamp01(Vector2.Dot(here-a,d)/d.sqrMagnitude);
             foreach(float step in steps){
                 var q=a+d*Mathf.Clamp01(Vector2.Dot(basePoint+d.normalized*step-a,d)/d.sqrMagnitude);float score=(q-here).sqrMagnitude;
-                if(score>=best||Mathf.Abs(q.x)>map.WorldX-4||Mathf.Abs(q.y)>map.WorldZ-4)continue;
+                if(score>=best||Mathf.Abs(q.x)>map.WorldX-4||Mathf.Abs(q.y)>map.WorldZ-4||
+                    map.Boundary&&!map.Boundary.Contains(q,4))continue;
                 var at=new Vector3(q.x,map.ground.Height(q.x,q.y)+.22f,q.y);
                 var dir=new Vector3(d.x,0,d.y).normalized;if(Vector3.Dot(dir,body.forward)<0)dir=-dir;
                 Quaternion angle=Quaternion.LookRotation(dir);

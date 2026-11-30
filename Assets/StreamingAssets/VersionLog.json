@@ -1,0 +1,275 @@
+{
+  "entries": [
+    {
+      "version": "1.23.2",
+      "title": "Custom boundaries and a version log",
+      "notes": [
+        "Choose the width and depth of a new playable area independently, up to 5,000 m per side. Adjust the boundary directly on the preview before generating it, with a mouse or controller.",
+        "Fixed a shoreline-data error that blocked generation in areas such as Middletown.",
+        "Open Version log from the title screen to browse changes with a mouse, keyboard or controller."
+      ]
+    },
+    {
+      "version": "1.23.1",
+      "title": "A version you can match to your build",
+      "notes": [
+        "The title, pause menu and Windows launcher use the version calculated from the game's mainline history. Each mainline update advances the patch number."
+      ]
+    },
+    {
+      "version": "1.23.0",
+      "title": "Flight, private rooms and Downtown Frederick",
+      "notes": [
+        "Flight and Controller added powered helicopters and planes, and extended controller support from the title and place-name keyboard to driving, flight, Dispatch and map navigation.",
+        "Private Lobby introduced private rooms. Five Character Invites made room codes shorter. Direct IP joining remains available.",
+        "RES2 Engines gave road vehicles distinct recorded engine sounds. Vehicle Finish added moving street reflections to painted panels while keeping tires matte.",
+        "Dispatch Focus highlighted the selected offer and its Accept action. Worker Data restored missing JSON files used by the area generator. The Large Area Hotfix raised the file-count and size limits for saved districts and fixed saving and reopening 1,500 m districts.",
+        "Frederick Street Materials, Surveyed Shop Joinery and Street Sign Clearance refined storefront openings, pavement, signs and sidewalks. Street Clearance moved obstructions clear of the road.",
+        "Street Planes and Traffic let planes spawn on clear streets and NPC drivers pass parked obstructions when there is room. Patrol Response refined witness calls and kept the same cruiser with the driver from the pull-over into a pursuit."
+      ]
+    },
+    {
+      "version": "1.22.3",
+      "title": "Sandbox sessions, breakaway cars and 4K menus",
+      "notes": [
+        "The host can pause a career in Explore / Sandbox and resume both drivers' jobs and clocks. The compact HUD has a wider route map.",
+        "Vehicle Collection, Breakaway Collision and Breakaway Panels updated the fleet, detachable panels, damage and repair.",
+        "Photographic Menus and 4K Menus use district photographs taken in the game, including Frederick and Lower Manhattan."
+      ]
+    },
+    {
+      "version": "1.22.2",
+      "title": "A quieter driving HUD",
+      "notes": [
+        "The frosted-glass career display brings route guidance and the next job together. It can be minimized for a compact view. A separate Vehicle Wrecks build updated damaged cars."
+      ]
+    },
+    {
+      "version": "1.22.1",
+      "title": "Clearer police stops and passenger exits",
+      "notes": [
+        "The final police warning gives drivers a fresh response window. Passenger requests for an early exit redirect GPS to a safe curb. Reviews and partial-fare receipts reflect the actual ride. Vehicle Collection also used this version."
+      ]
+    },
+    {
+      "version": "1.22.0",
+      "title": "Driver career",
+      "notes": [
+        "Carry restaurant orders to residential doors and take passenger fares. Speed, ride quality and recent ratings affect earnings and offers.",
+        "Witnesses can call the police. Yield or risk a pursuit while work is aboard. The shift runs from 9 AM to 5 AM and ends with an earnings and losses report."
+      ]
+    },
+    {
+      "version": "1.21.0",
+      "title": "Building recognizable places",
+      "notes": [
+        "Create Area, World Districts, Canvas and Color and Surface Check expanded district generation. Streets gained regional architecture, mapped sidewalks, parks, parking areas and fuel forecourts.",
+        "Frederick Facades, Shop Signs, Building Recognition, Decatur Row and the street survey updates refined windows, entrances, garage placement and street-facing walls. Street Combat was a separate build under this number."
+      ]
+    },
+    {
+      "version": "1.20.5",
+      "title": "Landmarks and traced neighborhoods",
+      "notes": [
+        "Create Area Landmarks, Neighborhoods, Generated Streetscapes and Map Icons added landmarks and recognizable map symbols. Traced ground cover and the 110 percent terrain edition refined neighborhood terrain."
+      ]
+    },
+    {
+      "version": "1.20.4",
+      "title": "Pedestrian reactions and street fixtures",
+      "notes": [
+        "The Pedestrian Reactions build changed how people respond to nearby incidents. Street furniture can break on impact."
+      ]
+    },
+    {
+      "version": "1.20.3",
+      "title": "Parked traffic and pedestrians",
+      "notes": [
+        "Updated parked-vehicle movement and how pedestrians find their way around obstacles."
+      ]
+    },
+    {
+      "version": "1.20.2",
+      "title": "More precise on-foot interactions",
+      "notes": [
+        "Updated on-foot aiming and how hits register on moving characters."
+      ]
+    },
+    {
+      "version": "1.20.1",
+      "title": "Traffic and terrain",
+      "notes": [
+        "Traffic drivers check for people at vehicle doors. This build also revised generated terrain and district geometry."
+      ]
+    },
+    {
+      "version": "1.20.0",
+      "title": "An archived Windows build",
+      "notes": [
+        "A Windows player was preserved under this number. The surviving release notes do not identify a distinct change for this patch."
+      ]
+    },
+    {
+      "version": "1.19.2",
+      "title": "Travel together and share maps",
+      "notes": [
+        "Travel Together and Map Sharing let friends travel between districts. Other updates under this number covered coastal terrain, traced ground, street finishes and modern city assets.",
+        "District Soundscapes, Pedestrian Voices, Combat Impact and Weapon Wheel updated audio and on-foot interactions."
+      ]
+    },
+    {
+      "version": "1.19.1",
+      "title": "Street damage and a map hotfix",
+      "notes": [
+        "Separate Windows editions revised street damage and corrected a map issue."
+      ]
+    },
+    {
+      "version": "1.19.0",
+      "title": "Crash visuals",
+      "notes": [
+        "The Crash Visual Fix build revised the appearance of vehicle impacts."
+      ]
+    },
+    {
+      "version": "1.18.0",
+      "title": "Damage and tires",
+      "notes": [
+        "Damage and Tires updated how cars look after impacts. This version also included revised street views in East Frederick and Manhattan."
+      ]
+    },
+    {
+      "version": "1.17.0",
+      "title": "Neighborhoods and the driving circuit",
+      "notes": [
+        "Archived views show Cambridgeport and Walnut Pond Court. Named builds also covered the Pulse Circuit, circuit feedback and an on-foot sidearm."
+      ]
+    },
+    {
+      "version": "1.16.1",
+      "title": "Walnut Pond",
+      "notes": [
+        "A Middletown location pack and matching Windows player captured the residential streets around Walnut Pond."
+      ]
+    },
+    {
+      "version": "1.16.0",
+      "title": "City fleet",
+      "notes": [
+        "City Fleet and Fleet Review updated the vehicles seen on city streets."
+      ]
+    },
+    {
+      "version": "1.15.0",
+      "title": "Regent Street and its rooflines",
+      "notes": [
+        "The Windows release documented the Pavilion, Regent Street and the surrounding rooflines."
+      ]
+    },
+    {
+      "version": "1.14.0",
+      "title": "Piccadilly Circus",
+      "notes": [
+        "A Piccadilly Circus district and Windows player were archived together. Asset Integration and the Pedestrian Voice Preview also used this version."
+      ]
+    },
+    {
+      "version": "1.13.0",
+      "title": "Storefronts at street level",
+      "notes": [
+        "Street-facing shops gained recessed doors and display bays. Water Street hotels and the 7 Hanover Square storefront drew on architectural references."
+      ]
+    },
+    {
+      "version": "1.12.0",
+      "title": "Pedestrians react to drivers",
+      "notes": [
+        "Pedestrians can dodge an approaching car, react to the horn, protest or take cover. Nearby witnesses have positional voice lines."
+      ]
+    },
+    {
+      "version": "1.11.0",
+      "title": "Choose an area's size",
+      "notes": [
+        "The area builder offered 360 m, 640 m, 1 km and 1.5 km presets, along with custom width and depth."
+      ]
+    },
+    {
+      "version": "1.10.0",
+      "title": "Personal car tuning",
+      "notes": [
+        "Set torque, steering lock, rear grip, braking and suspension for each vehicle model."
+      ]
+    },
+    {
+      "version": "1.9.0",
+      "title": "City traffic",
+      "notes": [
+        "City Traffic expanded the street fleet. World settings and a glass title menu appear in the archived Windows editions."
+      ]
+    },
+    {
+      "version": "1.8.0",
+      "title": "Create and share an area",
+      "notes": [
+        "Choose coordinates, dimensions and a pedestrian count. Generated districts can be reopened offline or shared as area files."
+      ]
+    },
+    {
+      "version": "1.7.2",
+      "title": "Street fronts and shared rides",
+      "notes": [
+        "Street Fronts, Square, Photos and Polish builds revised the appearance of streets and public squares. Players could ride with another driver or an NPC."
+      ]
+    },
+    {
+      "version": "1.7.1",
+      "title": "Civic landmarks",
+      "notes": [
+        "A Civic edition of the Windows player records work on civic architecture and the State Circle district."
+      ]
+    },
+    {
+      "version": "1.7.0",
+      "title": "Shared rides and location packs",
+      "notes": [
+        "Board a stopped car as driver or passenger, ask an NPC to stop and install additional districts such as Annapolis."
+      ]
+    },
+    {
+      "version": "1.6.0",
+      "title": "Street surfaces and elevation",
+      "notes": [
+        "A natural material style, revised driving tune and mapped building names and addresses made streets easier to recognize."
+      ]
+    },
+    {
+      "version": "1.5.1",
+      "title": "Downtown Frederick",
+      "notes": [
+        "Choose Frederick or Lower Manhattan on the title screen. The host can take both drivers to the other district during a session."
+      ]
+    },
+    {
+      "version": "1.4",
+      "title": "Multiplayer connections",
+      "notes": [
+        "The multiplayer menu supported direct hosting with optional automatic router port mapping. Hosts and guests shared fallen fixtures, lighting and ramps."
+      ]
+    },
+    {
+      "version": "1.3",
+      "title": "Drive Manhattan with a friend",
+      "notes": [
+        "The Financial District supported solo or two-player driving, three camera views, pedestrians, night lighting and ramps."
+      ]
+    },
+    {
+      "version": "1.2",
+      "title": "An early Manhattan drive",
+      "notes": [
+        "This early Windows player included driving, a cockpit camera and district pedestrians. Records for earlier builds are incomplete."
+      ]
+    }
+  ]
+}

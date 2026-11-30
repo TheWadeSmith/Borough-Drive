@@ -125,6 +125,13 @@ public sealed class CityAircraft {
             float halfWidth=Width[type]+2.5f,run=type==Helicopter?half:half+27;
             Vector3 reach=new Vector3(Mathf.Abs(along.x)*run+Mathf.Abs(across.x)*halfWidth,0,Mathf.Abs(along.z)*run+Mathf.Abs(across.z)*halfWidth);
             if(Mathf.Abs(at.x)+reach.x>map.WorldX-2||Mathf.Abs(at.z)+reach.z>map.WorldZ-2)return;
+            if(map.Boundary){
+                if(!map.Boundary.Contains(new Vector2(at.x,at.z)))return;
+                for(int end=-1;end<=1;end+=2)for(int side=-1;side<=1;side+=2){
+                    var corner=at+along*end*run+across*side*halfWidth;
+                    if(!map.Boundary.Contains(new Vector2(corner.x,corner.z),2))return;
+                }
+            }
             float baseY=map.ground.Height(at.x,at.z),high=baseY;
             for(int end=-1;end<=1;end++)for(int side=-1;side<=1;side++){
                 Vector3 point=at+along*end*half+across*side*halfWidth;
@@ -166,6 +173,7 @@ public sealed class CityAircraft {
     // Check actual collision geometry at a mapped road centerline. A rooftop, sidewalk
     // or bridge below a different street must not qualify as the placement surface.
     internal static bool RoadContact(DistrictData map,Vector2 point,out RaycastHit hit){
+        if(map.Boundary&&!map.Boundary.Contains(point,2)){hit=default;return false;}
         float height=map.ground.Height(point.x,point.y);
         return Physics.Raycast(new Vector3(point.x,height+2.5f,point.y),Vector3.down,out hit,5,1,QueryTriggerInteraction.Ignore)
             && hit.normal.y>.95f && hit.collider.name.StartsWith("Road bed",System.StringComparison.Ordinal);
@@ -248,8 +256,13 @@ public sealed class CityAircraft {
         vertical=Mathf.MoveTowards(vertical,Mathf.Sin(pitch*Mathf.Deg2Rad)*Speed*t-(1-t)*(Grounded?0:4.7f),dt*5);
         var planar=Quaternion.Euler(0,heading,0)*Vector3.forward;
         var ahead=hull.position+planar*(Speed*1.65f+4);
-        if(!Grounded&&(Mathf.Abs(ahead.x)>map.WorldX-6||Mathf.Abs(ahead.z)>map.WorldZ-6)){
-            float inward=Mathf.Atan2(-hull.position.x,-hull.position.z)*Mathf.Rad2Deg;
+        var aheadPoint=new Vector2(ahead.x,ahead.z);
+        var boundary=map.Boundary;
+        bool outside=boundary?!boundary.Contains(aheadPoint,6):Mathf.Abs(ahead.x)>map.WorldX-6||Mathf.Abs(ahead.z)>map.WorldZ-6;
+        if(!Grounded&&outside){
+            Vector2 towardInterior=boundary?boundary.ClosestEdge(aheadPoint)-aheadPoint:new Vector2(-hull.position.x,-hull.position.z);
+            if(boundary&&boundary.Contains(aheadPoint))towardInterior=-towardInterior;
+            float inward=Mathf.Atan2(towardInterior.x,towardInterior.y)*Mathf.Rad2Deg;
             heading=Mathf.MoveTowardsAngle(heading,inward,dt*48);
             planar=Quaternion.Euler(0,heading,0)*Vector3.forward;
         }
@@ -274,7 +287,12 @@ public sealed class CityAircraft {
     }
     void Move(float dt,Vector3 planarVelocity){
         var p=hull.position+dt*(planarVelocity+Vector3.up*vertical);
-        p.x=Mathf.Clamp(p.x,-map.WorldX+5,map.WorldX-5);p.z=Mathf.Clamp(p.z,-map.WorldZ+5,map.WorldZ-5);
+        if(map.Boundary){
+            var inside=map.Boundary.KeepInside(new Vector2(hull.position.x,hull.position.z),new Vector2(p.x,p.z),5);
+            p.x=inside.x;p.z=inside.y;
+        }else{
+            p.x=Mathf.Clamp(p.x,-map.WorldX+5,map.WorldX-5);p.z=Mathf.Clamp(p.z,-map.WorldZ+5,map.WorldZ-5);
+        }
         var floor=map.ground.Height(p.x,p.z);
         if(Physics.Raycast(new Vector3(p.x,hull.position.y+1.2f,p.z),Vector3.down,out var hit,2000,1,QueryTriggerInteraction.Ignore))floor=Mathf.Max(floor,hit.point.y);
         bool contact=p.y<=floor+GroundOffset+(vertical>0?0:.015f);

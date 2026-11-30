@@ -16,7 +16,7 @@ public sealed partial class DriveTitle : MonoBehaviour
         if(!session||session.Ready||!photograph)return;
         float scale=Mathf.Max(.15f,Mathf.Min(Screen.width/1280f,Screen.height/720f));
         float w=Screen.width/scale,h=Screen.height/scale,x=Mathf.Max(46,w*.074f);
-        Rect rect=creating?new Rect(x-22,(h-584)*.5f-10,668,600):TitlePane(x,(h-550)*.5f);
+        Rect rect=versionLogOpen?VersionLogPane(w,h):creating?new Rect(x-22,(h-584)*.5f-10,668,600):TitlePane(x,(h-550)*.5f);
         Rect norm=GlassPanel.Fraction(rect,w,h);
         if(photograph&&(cachedPhoto!=photograph||cachedPane!=norm||cachedAspect!=w/h)){
             glass.Capture(photograph,norm,w/h,rect.size,23,true,PhotoFocus);cachedPane=norm;cachedPhoto=photograph;cachedAspect=w/h;
@@ -75,11 +75,12 @@ public sealed partial class DriveTitle : MonoBehaviour
             return;
         }
         if(session.Loading||PadTextEntry.Open||BoroughPad.Blocked)return;
+        if(versionLogOpen){NavigateVersionLog();return;}
         if(creating){NavigateForm();if(creating)UpdateBuilder();return;}
         int previous=selected;
         var k=Keyboard.current;var pad=Gamepad.current;
-        if(k?.downArrowKey.wasPressedThisFrame==true||k?.sKey.wasPressedThisFrame==true||BoroughPad.Step.y<0)selected=(selected+1)%Items.Length;
-        if(k?.upArrowKey.wasPressedThisFrame==true||k?.wKey.wasPressedThisFrame==true||BoroughPad.Step.y>0)selected=(selected+Items.Length-1)%Items.Length;
+        if(k?.downArrowKey.wasPressedThisFrame==true||k?.sKey.wasPressedThisFrame==true||BoroughPad.Step.y<0)selected=(selected+1)%(Items.Length+1);
+        if(k?.upArrowKey.wasPressedThisFrame==true||k?.wKey.wasPressedThisFrame==true||BoroughPad.Step.y>0)selected=(selected+Items.Length)%(Items.Length+1);
         if(previous!=selected){session.Feel.Play(CityFeel.Cue.Navigate);menuVoice.PlayOneShot(CityAssetSet.Current.navigate,.25f);}
         if(selected==2){
             if(k?.leftArrowKey.wasPressedThisFrame==true||BoroughPad.Step.x<0)CycleMap(-1);
@@ -96,6 +97,7 @@ public sealed partial class DriveTitle : MonoBehaviour
         else if(selected==4){session.OpenCareer=true;byte chosen=mapId==0?(byte)1:mapId;string last=PlayerPrefs.GetString("Borough.Career.District","");
             if(mapId==0)for(int i=0;i<LocationCatalog.All.Count;i++)if(LocationCatalog.All[i].id==last){chosen=(byte)i;break;}
             session.Begin(false,chosen);}
+        else if(selected==Items.Length)OpenVersionLog();
         else Application.Quit();
     }
 
@@ -123,14 +125,8 @@ public sealed partial class DriveTitle : MonoBehaviour
         float w=Screen.width/scale,h=Screen.height/scale;
         var old=GUI.matrix;GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
         float x=Mathf.Max(46,w*.074f),y=(h-550)*.50f;
-        string release="ALPHA v"+Application.version;
-        type.font=regular;type.fontSize=16;
-        float badgeWidth=Mathf.Ceil(type.CalcSize(new GUIContent(release)).x)+24;
-        var badge=new Rect(w-badgeWidth-20,h-48,badgeWidth,28);
-        Fill(badge,new Color(.025f,.045f,.065f,.86f));
-        type.alignment=TextAnchor.MiddleCenter;
-        Label(badge,release,16,GlassPanel.Paper);
-        type.alignment=TextAnchor.MiddleLeft;
+        if(versionLogOpen){DrawVersionLog(w,h);GUI.matrix=old;return;}
+        DrawVersionBadge(w,h);
         if(creating){BeginForm();DrawBuilder(x,w,h);EndForm();if(BoroughPad.Active)Label(new Rect(x,h-38,640,26),"D-pad / stick   Move     "+BoroughPad.South+"   Select     "+BoroughPad.East+"   Back",16,Cream);GUI.matrix=old;return;}
         Card(TitlePane(x,y));
         Fill(new Rect(x,y+6,53,4),GlassPanel.Gold);

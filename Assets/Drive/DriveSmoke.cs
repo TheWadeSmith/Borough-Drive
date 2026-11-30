@@ -146,6 +146,7 @@ public partial class DriveSmoke : MonoBehaviour
         while(!s.Ready&&Time.realtimeSinceStartup<until)yield return null;
         if(!s.Ready){Debug.LogError("Generated area could not load");Application.Quit(3);yield break;}
         yield return new WaitForSecondsRealtime(1.2f);
+        if((File.Exists(Path.Combine(folder,"boundary-drag-check.txt"))||File.Exists(Path.Combine(folder,"boundary-pad-check.txt")))&&!CheckBoundary(s)){Application.Quit(43);yield break;}
         if(File.Exists(Path.Combine(folder,"town-check.txt"))){yield return TownCheck(s);yield break;}
         var first=s.Car.Body.position;string road=s.Street;var map=s.Map;
         InputSystem.QueueStateEvent(keyboard,new KeyboardState(Key.W));yield return new WaitForSecondsRealtime(1.6f);
@@ -189,9 +190,49 @@ public partial class DriveSmoke : MonoBehaviour
         float until=Time.realtimeSinceStartup+180;
         while(!form.BoundaryReady&&Time.realtimeSinceStartup<until)yield return null;
         if(!form.BoundaryReady){Debug.LogError("Map review unavailable");Application.Quit(19);yield break;}
+        if(File.Exists(Path.Combine(folder,"boundary-drag-check.txt"))&&!form.CheckOutlineDrag()){
+            Debug.LogError("Boundary drag did not move the selected point");Application.Quit(44);yield break;
+        }
+        if(File.Exists(Path.Combine(folder,"boundary-pad-check.txt"))){
+            yield return CheckPadBoundary(form);
+            yield break;
+        }
         ScreenCapture.CaptureScreenshot(Path.Combine(folder,"Boundary.png"));
         yield return new WaitForEndOfFrame();yield return accept;
     }
+    IEnumerator CheckPadBoundary(DriveTitle form){
+        var pad=CareerPad();pad.MakeCurrent();
+        InputSystem.QueueStateEvent(pad,new GamepadState{rightStick=Vector2.up});
+        yield return null;yield return null;
+        InputSystem.QueueStateEvent(pad,new GamepadState());
+        yield return null;yield return null;
+        IEnumerator TapPad(GamepadButton button){
+            InputSystem.QueueStateEvent(pad,new GamepadState().WithButton(button));yield return null;yield return null;
+            InputSystem.QueueStateEvent(pad,new GamepadState());yield return null;yield return null;
+        }
+        bool padWasActive=BoroughPad.Active;
+        yield return TapPad(GamepadButton.South);
+        bool entered=form.OutlinePadEditing;
+        yield return TapPad(GamepadButton.DpadRight);
+        int selected=form.OutlinePadPoint;
+        var start=form.OutlinePoint(selected);
+        InputSystem.QueueStateEvent(pad,new GamepadState{rightStick=Vector2.up});
+        yield return new WaitForSecondsRealtime(.25f);
+        InputSystem.QueueStateEvent(pad,new GamepadState());
+        yield return null;yield return null;
+        float moved=Vector2.Distance(start,form.OutlinePoint(selected));
+        yield return TapPad(GamepadButton.East);
+        bool left=!form.OutlinePadEditing&&form.BoundaryReady;
+        File.WriteAllText(Path.Combine(folder,"boundary-pad-result.txt"),$"Pad active {padWasActive}, entered {entered}, selected {selected}, moved {moved:F2} m, exited {left}");
+        if(!entered||selected!=1||moved<1||!left){
+            Debug.LogError("Gamepad outline edit failed");Application.Quit(45);yield break;
+        }
+        yield return TapPad(GamepadButton.DpadRight);
+        yield return TapPad(GamepadButton.DpadRight);
+        yield return TapPad(GamepadButton.South);
+        CheckPad=null;InputSystem.RemoveDevice(pad);
+    }
+
     void CaptureViews(DistrictSession session){
         var path=Path.Combine(folder,"views.json");
         if(!File.Exists(path))return;
@@ -261,6 +302,7 @@ public partial class DriveSmoke : MonoBehaviour
             while(!session.Ready&&session.Loading)yield return null;
             if(!session.Ready){Debug.LogError(session.AreaError);Application.Quit(3);yield break;}
             yield return new WaitForSecondsRealtime(1.2f);
+            if(File.Exists(Path.Combine(folder,"boundary-check.txt"))&&!CheckBoundary(session)){Application.Quit(43);yield break;}
             if(File.Exists(Path.Combine(folder,"map-icon-check.txt"))){yield return CheckMapIcons(session);yield break;}
             if(File.Exists(Path.Combine(folder,"ambience-check.txt"))){yield return AmbienceCheck(session);yield break;}
             if(File.Exists(Path.Combine(folder,"town-check.txt"))){yield return TownCheck(session);yield break;}

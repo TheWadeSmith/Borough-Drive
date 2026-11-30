@@ -10,6 +10,7 @@ using Object=UnityEngine.Object;
 public sealed class GeneratedArea
 {
     public static readonly string[] Required={"location.json","District.borough","Walks.bytes","Streets.json","TrafficRoutes.json","DistrictMap.png","StreetBlades.png","StreetBladeLayout.json","Storefronts.png","BuildingPlaques.png","CivicSigns.png"};
+    internal const int StreetDataLimit=192*1024*1024;
     public string path {get; internal set;}
     readonly Dictionary<string,Object> assets=new();
     readonly List<Object> native=new();
@@ -55,7 +56,10 @@ public sealed class GeneratedArea
         if(assets.TryGetValue(name,out var value)&&value)return (T)value;
         using var archive=ZipFile.OpenRead(path);
         if(typeof(T)==typeof(Texture2D))value=Texture(Read(archive,name+".png",24000000),name);
-        else if(typeof(T)==typeof(TextAsset))value=new TextAsset(Encoding.UTF8.GetString(Read(archive,name+".json",24000000)));
+        else if(typeof(T)==typeof(TextAsset)){
+            int limit=name=="Streets"?StreetDataLimit:24000000;
+            value=new TextAsset(Encoding.UTF8.GetString(Read(archive,name+".json",limit)));
+        }
         else throw new InvalidDataException("Missing generated asset "+name);
         assets[name]=value;return (T)value;
     }
@@ -83,7 +87,8 @@ public sealed class GeneratedArea
             if(map?.ground?.values==null||map.ground.cols<2||map.ground.rows<2||
                (long)map.ground.cols*map.ground.rows!=map.ground.values.Length||map.ground.step<=0||
                map.spawn?.Length!=3||map.roads==null||map.roads.Length==0||map.signs==null||map.lamps==null||
-               map.signs.Length+map.lamps.Length>255||map.places==null||map.ramps==null||map.halfX<100||map.halfZ<100)throw new InvalidDataException("Invalid street layout");
+               map.signs.Length+map.lamps.Length>255||map.places==null||map.ramps==null||map.halfX<100||map.halfZ<100||
+               map.halfX>2500||map.halfZ>2500||!float.IsFinite(map.halfX+map.halfZ))throw new InvalidDataException("Invalid street layout");
             if(map.HasTown){
                 var town=map.town;var grid=map.ground.regional;
                 if(town.halfX<map.halfX||town.halfZ<map.halfZ||!float.IsFinite(town.halfX+town.halfZ)||
@@ -108,9 +113,14 @@ public sealed class GeneratedArea
             street.SetTexture("_BDScans",Resources.Load<Texture2D>("ScannedSurfaces"));
             street.SetTexture("_BDNormals",Resources.Load<Texture2D>("SurfaceNormalsRoughness"));
             var foliage=new Material(leafShader){mainTexture=leaves};native.Add(foliage);
-            using(var mesh=new BinaryReader(new MemoryStream(Read(archive,"District.borough",320*1024*1024),false)))
+            var meshEntry=archive.GetEntry("District.borough");
+            float side=2*Mathf.Max(map.halfX,map.halfZ);
+            long meshLimit=(side>3000?1792L:side>1500?768L:320L)*1024*1024;
+            if(meshEntry==null||meshEntry.Length<8||meshEntry.Length>meshLimit)
+                throw new InvalidDataException("Missing or oversized District.borough");
+            using(var mesh=new BinaryReader(new BufferedStream(meshEntry.Open(),128*1024)))
                 DistrictGeometry.Build(mesh,geometry,map,street,foliage,(key,obj)=>native.Add(obj),null,Load<Texture2D>,signs,Resources.Load<Shader>("StoreGlass"),
-                    Resources.Load<Shader>("LandmarkExterior"),name=>Resources.Load<Texture2D>("LandmarkSurfaces/"+name));
+                    Resources.Load<Shader>("LandmarkExterior"),name=>Resources.Load<Texture2D>("LandmarkSurfaces/"+name),meshEntry.Length);
             using var walk=new BinaryReader(new MemoryStream(Read(archive,"Walks.bytes",96*1024*1024),false));
             var district=ScriptableObject.CreateInstance<PedestrianDistrict>();assets["WalkingDistrict"]=district;
             district.nav=DistrictNavigation.Build(walk,out district.destinations);native.Add(district.nav);

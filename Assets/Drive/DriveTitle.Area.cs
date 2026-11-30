@@ -14,6 +14,7 @@ public sealed partial class DriveTitle
         public double latitude,longitude;
         public int width,depth,perZone;
         public bool quickBuild,localPhotosOnly,wholeTown;
+        public Vector2[] boundary;
     }
     string areaName="",regionName="",latitude="",longitude="";
     readonly AreaPlaceSearch places=new();
@@ -22,18 +23,21 @@ public sealed partial class DriveTitle
     bool showMatches,manualCenter,wholeTown;
     int highlight;
     string municipality;
+    Request outlineFrame;
     bool quickBuild, localPhotosOnly, library, confirmDelete;
     static string SurveyPhotoFolder=>Environment.GetEnvironmentVariable("BOROUGH_SURVEY_PHOTOS")??Path.Combine(Application.persistentDataPath,"Survey Photos");
     int savedIndex;
     DriveLocation editing;
     string width="640",depth="640",population="60",feedback="",jobDir,finishedPath;
     static readonly int[] sizes={360,640,1000,1500};
+    const int WholeCityCoreSize=2400;
+    const int MaxAreaSide=5000;
     static readonly int[] presetWidths={73,135,98,100,175};
     static readonly string[] sizeLabels={"Block","Neighborhood","District","Large","Whole town / city"};
     int SizePreset=>wholeTown?sizes.Length:Array.FindIndex(sizes,v=>width==v.ToString()&&depth==width);
     void SetSize(int index){
         wholeTown=index==sizes.Length;
-        width=depth=(wholeTown?1500:sizes[index]).ToString();feedback="";
+        width=depth=(wholeTown?WholeCityCoreSize:sizes[index]).ToString();feedback="";
     }
     readonly object workerLock=new object();
     AreaBuildProgress buildProgress;
@@ -47,6 +51,7 @@ public sealed partial class DriveTitle
     // A recorded request can seed the same editable form in a player smoke run.
     internal void FillAreaForm(string json){
         var request=JsonUtility.FromJson<Request>(json);
+        RememberOutline(request);
         places.Dispose();chosen=null;manualCenter=true;showMatches=false;
         municipality=request.municipality;wholeTown=request.wholeTown;quickBuild=request.quickBuild;localPhotosOnly=request.localPhotosOnly;areaName=request.name;regionName=request.region;
         latitude=request.latitude.ToString("R",CultureInfo.InvariantCulture);
@@ -102,11 +107,21 @@ public sealed partial class DriveTitle
         using var zip=System.IO.Compression.ZipFile.OpenRead(old.area.path);
         if(zip.GetEntry("Sources/facade-photos.json")==null)return;
         var photos=GeneratedArea.Read(zip,"Sources/facade-photos.json",24*1024*1024);
-        var map=JsonUtility.FromJson<DistrictData>(System.Text.Encoding.UTF8.GetString(GeneratedArea.Read(zip,"Streets.json",24000000)));
+        var map=JsonUtility.FromJson<DistrictData>(System.Text.Encoding.UTF8.GetString(GeneratedArea.Read(zip,"Streets.json",GeneratedArea.StreetDataLimit)));
         var dir=Directory.CreateDirectory(Path.Combine(job,"Source"));
         File.WriteAllBytes(Path.Combine(dir.FullName,"previous-facades.json"),photos);
         File.WriteAllText(Path.Combine(dir.FullName,"previous-ground.json"),JsonUtility.ToJson(map.ground));
     }
+    static bool SameOutlineFrame(Request previous,Request next)=>
+        previous!=null&&previous.wholeTown==next.wholeTown&&
+        Math.Abs(previous.latitude-next.latitude)<1e-9&&Math.Abs(previous.longitude-next.longitude)<1e-9&&
+        (next.wholeTown||(previous.width==next.width&&previous.depth==next.depth));
+
+    void RememberOutline(Request request){
+        areaOutline=request.boundary;
+        outlineFrame=areaOutline==null?null:request;
+    }
+
     void Generate(){
         if(worker!=null)return;
         if(!manualCenter&&chosen==null){feedback="Select a place to center the district.";return;}
@@ -114,13 +129,18 @@ public sealed partial class DriveTitle
         if(!double.TryParse(latitude,NumberStyles.Float,CultureInfo.InvariantCulture,out var lat)||
             !double.TryParse(longitude,NumberStyles.Float,CultureInfo.InvariantCulture,out var lon)||
             !(lat>=-80&&lat<=80&&lon>=-180&&lon<=180)){feedback="Enter latitude and longitude in decimal degrees.";return;}
-        if(!int.TryParse(width,out var sx)||!int.TryParse(depth,out var sz)||sx<240||sx>1500||sz<240||sz>1500){feedback="Each side must measure 240 to 1,500 metres.";return;}
+        const int maxSide=MaxAreaSide;
+        if(!int.TryParse(width,out var sx)||!int.TryParse(depth,out var sz)||sx<240||sx>maxSide||sz<240||sz>maxSide){
+            feedback=$"Each side must measure 240 to {maxSide:N0} metres.";return;
+        }
         if(!int.TryParse(population,out var pop)||pop<1||pop>100){feedback="Choose 1 to 100 pedestrians per zone.";return;}
         string slug=Regex.Replace(areaName.Trim().ToLowerInvariant(),"[^a-z0-9]+","-").Trim('-');
         if(slug.Length>26)slug=slug.Substring(0,26);
         string id="area-"+slug+"-"+Guid.NewGuid().ToString("N").Substring(0,10);
         var config=new Request{countryCode=manualCenter?null:chosen?.countryCode,id=editing?.id??id,quickBuild=quickBuild,wholeTown=wholeTown,localPhotosOnly=localPhotosOnly,municipality=municipality,name=areaName.Trim(),region=string.IsNullOrWhiteSpace(regionName)?"Custom district":regionName.Trim(),latitude=lat,longitude=lon,width=sx,depth=sz,perZone=pop};
+        config.boundary=reviewing&&outlineEdited?editedOutline:SameOutlineFrame(outlineFrame,config)?areaOutline:null;
         if(!BoundaryReady){StartPreview(config);return;}
+        RememberOutline(config);
         ClearPreview();
         try{
             string tools=ToolFolder(),exe=Path.Combine(tools,"Runtime","python.exe");
@@ -307,7 +327,7 @@ public sealed partial class DriveTitle
             }
         }
         if(!showMatches||manualCenter){
-            GUI.enabled=editable&&!wholeTown;
+            GUI.enabled=editable;
             Field(wholeTown?"Detailed core width (m)":"Width (m)",ref width,x,y+300,184,4);Field(wholeTown?"Core depth (m)":"Depth (m)",ref depth,x+204,y+300,184,4);GUI.enabled=editable;Field("People per zone",ref population,x+408,y+300,203,3);
             float left=x;int preset=SizePreset;
             for(int i=0;i<sizeLabels.Length;i++){
@@ -318,7 +338,7 @@ public sealed partial class DriveTitle
             }
         }
         GUI.enabled=true;
-        if(wholeTown&&!showMatches)Label(new Rect(x,y+404,611,20),"Survey detail near the center · mapped terrain, streets and buildings across town",14,GlassPanel.Seafoam);
+        if(wholeTown&&!showMatches)Label(new Rect(x,y+404,611,20),"Detailed core · terrain, streets and buildings across the rest of the city",14,GlassPanel.Seafoam);
         string msg=feedback;
         if(string.IsNullOrEmpty(msg)&&!showMatches)msg="";
         if(editable&&(!showMatches||manualCenter)&&string.IsNullOrEmpty(msg)){

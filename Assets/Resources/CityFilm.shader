@@ -4,7 +4,7 @@ Shader "Hidden/Borough/CityFilm" {
  CGINCLUDE
  #include "UnityCG.cginc"
  #include "../Drive/MaritimeSky.cginc"
- sampler2D _MainTex,_LightBuffer;float4 _MainTex_TexelSize,_BlurAxis,_SunScreen,_Parameters,_Look;
+ sampler2D _MainTex,_LightBuffer,_BoundaryDistance;float4 _MainTex_TexelSize,_BlurAxis,_SunScreen,_Parameters,_Look;
  float _Fringing, _BDAirDensity;
  float4 _LandmarkMin[32],_LandmarkMax[32]; int _LandmarkCount;
  float4 _MapEdge, _MappedWater;
@@ -81,6 +81,11 @@ Shader "Hidden/Borough/CityFilm" {
         float2 exitDepth=(_MapEdge.xy-sign(ray.xz)*_EyeWorld.xz)/max(abs(ray.xz),.0001);
         float boundaryDepth=min(exitDepth.x,exitDepth.y);
         float remaining=boundaryDepth-z;
+        if(_MapEdge.w>1.5){
+            float2 projected=(_EyeWorld.xz+ray.xz*z)/(2*_MapEdge.xy)+.5;
+            float distanceToEdge=tex2D(_BoundaryDistance,saturate(projected)).r*127.5;
+            remaining=min(remaining,distanceToEdge/max(.75,length(ray.xz)));
+        }
         float scenicHaze=0;
         if(remaining<_MapEdge.z&&_ExitCount>0){
             float2 crossing=_EyeWorld.xz+ray.xz*boundaryDepth;

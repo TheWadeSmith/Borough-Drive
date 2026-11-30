@@ -5,8 +5,10 @@ import math
 from pathlib import Path
 import sys
 from PIL import Image,ImageDraw,ImageFont
+from shapely.geometry import Polygon,Point,box
+from shapely import transform
 from area_downloads import ServiceError,cache_entry,cached,save_cache,street_data,osm_document
-from create_location import street_request
+from create_location import edited_boundary,street_request
 from map_icons import ATLAS_KEYS,category
 
 def render(request):
@@ -22,12 +24,29 @@ def render(request):
     sx=111320*math.cos(math.radians(c["latitude"]));sz=111070
     xy=lambda lon,lat:((lon-c["longitude"])*sx,(lat-c["latitude"])*sz)
     w,h=c["width"]/2,c["depth"]/2
-    ring=[(-w,-h),(w,-h),(w,h),(-w,h),(-w,-h)]
-    rings=[ring]
+    core=box(-w,-h,w,h)
+    prepared=edited_boundary(c)
+    bounds=core
+    editable=[(-w,-h),(0,-h),(w,-h),(w,0),(w,h),(0,h),(-w,h),(-w,0)]
     if c.get("wholeTown"):
-        from municipal_map import boundary
-        geom=boundary(c)[1]
-        rings=[[xy(a,b) for a,b in p.exterior.coords] for p in getattr(geom,"geoms",[geom])]
+        from municipal_map import boundary, parts
+        geo=boundary(c)[1]
+        official=transform(geo,lambda coords:(coords-[c["longitude"],c["latitude"]])*[sx,sz])
+        primary=next((p for p in parts(official,"Polygon") if p.covers(Point(0,0))),None)
+        if primary is None:raise ValueError("No mapped city outline contains the selected center.")
+        simplified=primary
+        tolerance=8
+        while len(simplified.exterior.coords)>100:
+            simplified=primary.simplify(tolerance,preserve_topology=True)
+            tolerance*=1.5
+        editable=list(simplified.exterior.coords)[:-1]
+        bounds=official
+    else:
+        official=core
+    default_points=editable
+    if prepared is not None:editable=list(prepared.exterior.coords)[:-1]
+    polygons=list(getattr(bounds,"geoms",[bounds]))
+    rings=[list(r.coords) for p in polygons for r in (p.exterior,*p.interiors)]
     xs,ys=zip(*(v for g in rings for v in g))
     scale=min(690/max(1,max(xs)-min(xs)),352/max(1,max(ys)-min(ys)))
     cx=(max(xs)+min(xs))/2;cy=(max(ys)+min(ys))/2
@@ -67,7 +86,9 @@ def render(request):
             labels.append((math.dist(a,b),t["name"],((a[0]+b[0])//2,(a[1]+b[1])//2)))
     # Only the confirmed footprint receives pins. The surrounding streets give context.
     mask=Image.new("1",img.size);mask_draw=ImageDraw.Draw(mask)
-    for boundary_ring in rings:mask_draw.polygon([screen(v) for v in boundary_ring],fill=1)
+    for polygon in polygons:
+        mask_draw.polygon([screen(v) for v in polygon.exterior.coords],fill=1)
+        for hole in polygon.interiors:mask_draw.polygon([screen(v) for v in hole.coords],fill=0)
     pins=[];occupied=[]
     def priority(candidate):
         index,unnamed,title,(x,y)=candidate
@@ -97,8 +118,10 @@ def render(request):
         if overlaps(draw.textbbox((x,y),name,font=font,anchor="mm",stroke_width=2)):continue
         draw.text((x,y),name,font=font,anchor="mm",fill="white",stroke_width=2,stroke_fill="#293637")
         placed.append((x,y));names.add(name)
-    for g in rings:draw.line([screen(v) for v in g],fill="#57e1cd",width=4)
-    if c.get("wholeTown"):draw.line([screen(v) for v in ring],fill="#edd38f",width=2)
+    for g in rings:draw.line([screen(v) for v in g],fill="#46656b",width=2)
+    if c.get("wholeTown"):
+        for polygon in parts(official.intersection(core),"Polygon"):
+            draw.line([screen(v) for v in polygon.exterior.coords],fill="#edd38f",width=2)
     x,y=screen((0,0))
     if all((x-a)**2+(y-b)**2>12**2 for _,_,a,b in pins):
         draw.ellipse((x-4,y-4,x+4,y+4),fill="#ffcd69")
@@ -111,6 +134,10 @@ def render(request):
             img.paste(tile,(a-9,b-9),tile)
     draw.text((755,9),"N",font=font,fill="white")
     img.save(request.with_name("preview.png"))
+    request.with_name("preview-boundary.json").write_text(json.dumps(dict(
+        scale=scale, centerX=cx,centerZ=cy, points=[dict(x=x,y=z) for x,z in editable],
+        defaults=[dict(x=x,y=z) for x,z in default_points],
+        minX=min(xs),maxX=max(xs),minZ=min(ys),maxZ=max(ys))),encoding="utf8")
 
 if __name__=="__main__":
     try:render(Path(sys.argv[1]))

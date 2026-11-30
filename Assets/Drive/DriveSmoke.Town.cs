@@ -5,6 +5,29 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 
 public partial class DriveSmoke {
+    bool CheckBoundary(DistrictSession session){
+        var map=session.Map;
+        var edge=map.Boundary;
+        Vector2 center=new(map.spawn[0],map.spawn[1]),outside=default,inside=default;
+        bool found=false,wall=false;
+        for(int iz=-9;iz<=9&&!wall;iz++)for(int ix=-9;ix<=9&&!wall;ix++){
+            outside=new Vector2(map.WorldX*ix*.111f,map.WorldZ*iz*.111f);
+            if(edge.Contains(outside))continue;
+            found=true;
+            inside=edge.KeepInside(center,outside,3);
+            if(!edge.Contains(inside,2.9f))continue;
+            var direction=(outside-inside).normalized;
+            var horizontal=new Vector3(direction.x,0,direction.y);
+            var start=new Vector3(inside.x,map.ground.Height(inside.x,inside.y)+2,inside.y);
+            wall=edge.GetComponent<Collider>().Raycast(new Ray(start,horizontal),out _,12);
+        }
+        bool blocked=wall&&!session.Foot.MapTeleport(outside,out var message);
+        bool passed=found&&wall&&blocked&&edge.DistanceField;
+        File.WriteAllText(Path.Combine(folder,"boundary-result.txt"),
+            $"{(passed?"PASS":"FAIL")} | irregular edge {found} | wall hit {wall} | outside teleport rejected {blocked} | edge mist field {edge.DistanceField!=null} | {inside} toward {outside}");
+        return passed;
+    }
+
     IEnumerator TownCheck(DistrictSession session){
         InputSystem.settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;
         var keys=AddCheckKeyboard();var mouse=InputSystem.AddDevice<Mouse>();

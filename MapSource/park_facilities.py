@@ -6,12 +6,14 @@ from shapely.strtree import STRtree
 
 def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid, pieces, group, face):
     facilities=[]
+    occupied=None
     mapped=STRtree([Point(nodes[n]) for n,t in tags.items() if t.get("playground")])
     for key,t,p in polygons:
         what=t.get("leisure")
         if what not in ("pitch","playground","track") or t.get("access") in ("private","no") or t.get("indoor")=="yes" or t.get("layer","0")!="0":continue
         if not play.intersects(p):continue
-        available=p.intersection(play).difference(union_all([solids,water,roads,paths]))
+        if occupied is None:occupied=union_all([solids,water,roads,paths])
+        available=p.intersection(play).difference(occupied)
         if available.area<8:continue
         sport=t.get("sport","")
         surface=t.get("surface","")

@@ -546,7 +546,24 @@ if custom:
     known_paving=union_all([known_paving,traced_lots],grid_size=.025)
     walk_surface=mapped_sidewalk
     mapped_sand=unary_union([p for _,t,p in all_polys if t.get("natural") in ("beach","sand","dune","bare_rock")])
-    coast=state_cover.bare.union(mapped_sand).intersection(pavement).difference(known_paving).difference(mapped_walks).difference(building_union)
+    # Coastal cover is a surface. Empty and lower-dimensional fragments from
+    # clipping regional surveys must not be passed to GEOS as a coastal layer.
+    def coastal_surface(geometry):
+        if geometry.is_empty:return Polygon()
+        if geometry.geom_type in ("Polygon","MultiPolygon") and geometry.is_valid:return geometry
+        valid=geometry if geometry.is_valid else make_valid(geometry)
+        polygons=pieces(valid,"Polygon")
+        return union_all(polygons,grid_size=.025) if polygons else Polygon()
+    coastal_source=union_all([coastal_surface(state_cover.bare),coastal_surface(mapped_sand)],grid_size=.025)
+    pavement_surface=coastal_surface(pavement)
+    coast=Polygon()
+    if not coastal_source.is_empty and not pavement_surface.is_empty:
+        from shapely import intersection
+        coast=coastal_surface(intersection(coastal_source,pavement_surface,grid_size=.025))
+        for excluded in (known_paving,mapped_walks,building_union):
+            if coast.is_empty:break
+            surface=coastal_surface(excluded)
+            if not surface.is_empty:coast=coastal_surface(difference(coast,surface,grid_size=.025))
     lots=pavement.intersection(known_paving).difference(walk_surface).difference(building_union)
     if not surveys.hard.is_empty:
         lots=lots.difference(surveys.hard);coast=coast.difference(surveys.hard)
@@ -1814,16 +1831,25 @@ if custom:
         brickFraction=round(sum("brick" in material.lower() for material in known)/max(1,len(known)),4),
         typicalHeight=round(heights[len(heights)//2],2) if heights else 0)
 data["drivingSide"]="left" if left_hand else "right"
+traffic_area=PLAY
+if custom and (source/"playable-boundary.json").is_file():
+    from shapely.geometry import shape
+    playable_boundary=shape(json.loads((source/"playable-boundary.json").read_text(encoding="utf8")))
+    if not playable_boundary.covers(PLAY):
+        traffic_area=PLAY.intersection(playable_boundary)
 if custom:
     from parking_sites import build as build_parking
-    parking=build_parking(all_polys,ways,nodes,node_tags,road_query,PLAY,mapped_walks.union(transit_cut.buffer(.5)),water,buildings,ORIGIN,SCALE,ground,ground_photo,fuel_sites,left_hand,flat,group,face,parking_evidence,fuel_doors)
+    parking=build_parking(all_polys,ways,nodes,node_tags,road_query,traffic_area,mapped_walks.union(transit_cut.buffer(.5)),water,buildings,ORIGIN,SCALE,ground,ground_photo,fuel_sites,left_hand,flat,group,face,parking_evidence,fuel_doors)
     data["parkingLayout"]=json.dumps(parking,separators=(",",":"))
     print("Parking sites:",len(parking["lots"]),"parked vehicles:",len(parking["cars"]),"fuel sites:",len(parking["stations"]),flush=True)
 
 from traffic_routes import bake as bake_traffic,controls_for
-controls=controls_for(road_query,ways,nodes,node_tags,PLAY.buffer(-4),roads,building_union,left_hand)
+controls=controls_for(road_query,ways,nodes,node_tags,traffic_area.buffer(-4),roads,building_union,left_hand)
 from route_rules import Restrictions
-circuits=bake_traffic(road_query,ways,nodes,PLAY.buffer(-7),roads,controls,left_hand,Restrictions(xml),decks,ground)
+# Test the complete lane line against the playable surface, including curved
+# links whose endpoints might be inside a concave outline on either side.
+traffic_roads=roads if traffic_area is PLAY else roads.intersection(traffic_area.buffer(-5))
+circuits=bake_traffic(road_query,ways,nodes,traffic_area.buffer(-7),traffic_roads,controls,left_hand,Restrictions(xml),decks,ground)
 (RES/"TrafficRoutes.json").write_text(json.dumps({"controls":controls,"routes":circuits},separators=(",",":")))
 spawn_goal=Point(0,0) if custom else Point(((-74.00955-ORIGIN[0])*SCALE[0],(40.70376-ORIGIN[1])*SCALE[1]))
 spawn_options=[]
@@ -1862,10 +1888,11 @@ if custom:
         p=points[i];q=points[(i+1)%len(points)]
         yaw=math.atan2(q["x"]-p["x"],q["y"]-p["y"])
         return [p["x"],p["y"],math.degrees(yaw)]
+    spawn_area=PLAY if traffic_area is PLAY else traffic_area.buffer(-4)
     def fits(p):
         a=math.radians(p[2]);s,c=math.sin(a),math.cos(a)
         hull=Polygon([(p[0]+x*c+z*s,p[1]-x*s+z*c) for x,z in ((-1.05,-2.7),(1.05,-2.7),(1.05,2.7),(-1.05,2.7))])
-        return roads.covers(hull) and PLAY.covers(hull)
+        return roads.covers(hull) and spawn_area.covers(hull)
     for route in circuits:
         points=route["points"];gap=max(1,round(11/route["step"]))
         for i in range(0,len(points),3):
@@ -1889,7 +1916,7 @@ if custom:
                 if guest and (best is None or math.hypot(*host[:2])<best[0]):best=(math.hypot(*host[:2]),host,guest)
     if best is None:
         from open_district import find_starts
-        best=find_starts(road_query,roads,PLAY,building_union,mapped_walks,water,parking,decks,left_hand,ground)
+        best=find_starts(road_query,roads,spawn_area,building_union,mapped_walks,water,parking,decks,left_hand,ground)
         if best is None:raise ValueError("No clear public lane has room for both player starts. Enlarge or move this district.")
         if not circuits:data["trafficMode"]="open district"
     data["spawn"],data["guestSpawn"]=best[1:]
@@ -2194,9 +2221,10 @@ if custom:
 data["streetWeathering"]=weather_streets(PLAY,roads,obstacles,water,green,paths,already,data["streetObjects"],nodes,node_tags,group,face,pavement if custom else None)
 print("Vegetation:",data["vegetation"],flush=True)
 data["landmarks"]=[] if custom and custom.get("wholeTown") else landmarks.build(ground,group,face)
-# The player accepts 320 MiB per generated mesh. On exceptionally dense maps
-# retain continuous detailed blocks around spawn first; the textured physical
-# shells underneath every elevation remain available at every distance.
+# Give the larger Whole City core room for facade geometry while keeping a
+# bounded mesh. Prioritize continuous detail near spawn if a core is very dense.
+from real_landmarks import district_mesh_budget
+mesh_budget=district_mesh_budget(HX*2,HZ*2)
 def chunk_bytes(entry):
     (name,x,z,coll),(vv,ii)=entry
     return len(f"{name} [{x},{z}]".encode())+11+len(vv.buffer)+ii.itemsize*len(ii)
@@ -2204,14 +2232,14 @@ detail=[(k,v) for k,v in chunks.items() if k[0]=="Upper facade bays"]
 size=8+sum(chunk_bytes(e) for e in chunks.items() if e[0][0]!="Upper facade bays")
 for tile,buffers in sorted(detail,key=lambda e:(e[0][1]*96+48-data["spawn"][0])**2+(e[0][2]*96+48-data["spawn"][1])**2):
     cost=chunk_bytes((tile,buffers))
-    if custom and size+cost>319*1024*1024:
+    if custom and size+cost>mesh_budget-1024*1024:
         del chunks[tile]
         continue
     size+=cost
     for key,count in window_tiles[tile[1:3]].items():
         record=architecture[key]
         record["modeledUpperWindows"]=record.get("modeledUpperWindows",0)+count
-if custom and size>320*1024*1024:
+if custom and size>mesh_budget:
     raise ValueError("This district exceeds the player mesh budget. Reduce its width or depth.")
 # Conservative cells allow native terrain to meet the original surveyed mesh at roads and shorelines.
 if custom:
@@ -2270,7 +2298,8 @@ with open(RES/"District.borough","wb") as fp:
         fp.write(verts.buffer);fp.write(inds.tobytes())
 (RES/"Streets.json").write_text(json.dumps(data,separators=(",",":")),encoding="utf-8")
 # North-up locator artwork uses the exact same metres and extent as the player's position.
-size=(round(4*HX),round(4*HZ))
+map_scale=min(2,4096/(2*max(HX,HZ)))
+size=(round(2*HX*map_scale),round(2*HZ*map_scale))
 img=Image.new("RGB",size,"#213236");draw=ImageDraw.Draw(img)
 def px(coord):return (round((coord[0]+HX)*size[0]/(2*HX)),round((HZ-coord[1])*size[1]/(2*HZ)))
 def map_poly(p,color):

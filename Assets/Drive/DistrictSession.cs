@@ -65,7 +65,7 @@ using UnityEngine.Rendering;
         return setting;
     }
 }
-[Serializable] public class DistrictData {public string furnitureTraffic;public string parkingLayout;public CareerStreets.Building[] buildings;public StreetscapeSetting streetscape;public string drivingSide;public CrossingApproaches.Crossing[] curbCrossings;public DistrictLandmark[] landmarks;public bool landmarkWater;public float landmarkWaterY;public ModernCityPlacement[] modernCity,londonRoofs;public GaiaLandCover gaiaTerrain;public string groundBlend,roadCells;public int roadCols,roadRows;public TownExtent town;public bool HasTown=>town?.pages!=null&&!string.IsNullOrEmpty(town.name);public float WorldX=>HasTown?town.halfX:halfX;public float WorldZ=>HasTown?town.halfZ:halfZ;public float halfX,halfZ;public string spawnStreet;public float[] spawn,guestSpawn;public StreetLine[] roads;public StreetSign[] signs;public Vector2[] lamps;public RampSite[] ramps;public DistrictGround ground;public DistrictPlace[] places,parks,treeLocations;public StreetObject[] streetObjects,parkStops;public ParkCircuit[] parkCircuits;public ParkFacility[] parkFacilities;public ShopSign[] shopSigns,shopBlades,plaques,civicSigns,facadePhotos;}
+[Serializable] public class DistrictData {public string furnitureTraffic;public string parkingLayout;public CareerStreets.Building[] buildings;public StreetscapeSetting streetscape;public string drivingSide;public CrossingApproaches.Crossing[] curbCrossings;public DistrictLandmark[] landmarks;public bool landmarkWater;public float landmarkWaterY;public ModernCityPlacement[] modernCity,londonRoofs;public GaiaLandCover gaiaTerrain;public string groundBlend,roadCells;public int roadCols,roadRows;public TownExtent town;[NonSerialized] public DistrictBoundary Boundary;public bool HasTown=>town?.pages!=null&&!string.IsNullOrEmpty(town.name);public float WorldX=>HasTown?town.halfX:halfX;public float WorldZ=>HasTown?town.halfZ:halfZ;public float halfX,halfZ;public string spawnStreet;public float[] spawn,guestSpawn;public StreetLine[] roads;public StreetSign[] signs;public Vector2[] lamps;public RampSite[] ramps;public DistrictGround ground;public DistrictPlace[] places,parks,treeLocations;public StreetObject[] streetObjects,parkStops;public ParkCircuit[] parkCircuits;public ParkFacility[] parkFacilities;public ShopSign[] shopSigns,shopBlades,plaques,civicSigns,facadePhotos;}
 
 public class DistrictSession : MonoBehaviour
 {
@@ -245,6 +245,10 @@ public class DistrictSession : MonoBehaviour
             properties.SetTexture("_MainTex",texture);
             renderer.SetPropertyBlock(properties);
         }
+        var edge=new GameObject("District boundary");
+        edge.transform.SetParent(districtRoot.transform,false);
+        Map.Boundary=edge.AddComponent<DistrictBoundary>();
+        Map.Boundary.Initialize(Map,activeArea);
         if(Map.HasTown){
             Town=districtRoot.AddComponent<TownPages>();Town.Initialize(this,streetSurface);
         }

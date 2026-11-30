@@ -82,18 +82,26 @@ def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,
             sign=dict(x=p.x,y=ground.height(p.x,p.y)+plate_height,z=p.y,nx=nx,nz=nz,w=width,h=h)
             if plaque_name or addr:signs.append(sign);labels.append((plaque_name,addr,width,h))
         places.append(dict(osm="building/"+osm,x=rec["x"],z=rec["z"],name=name,address=addr))
-    columns=16;tw,th=176,56;rows=max(1,math.ceil(len(signs)/columns))
+    columns=16
+    tw,board_height=176,56
+    th=board_height
+    rows=max(1,math.ceil(len(signs)/columns))
+    if rows*th>8192 or columns*tw*rows*th>24_000_000:
+        columns=max(columns,math.ceil(math.sqrt(len(signs)*th/tw)))
+        rows=math.ceil(len(signs)/columns)
+        scale=min(1,8192/max(columns*tw,rows*th),math.sqrt(24_000_000/(columns*tw*rows*th)))
+        tw=max(4,int(tw*scale));th=max(4,int(th*scale))
     atlas=Image.new("RGB",(columns*tw,rows*th),"#263031")
     fontpath=root/"Assets/Resources/Interface.ttf"
     fonts={s:ImageFont.truetype(str(fontpath),s) for s in range(8,43,2)}
     for i,(sign,(name,address,width,h)) in enumerate(zip(signs,labels)):
         x,y=i%columns*tw,i//columns*th
-        board=Image.new("RGB",(max(80,round(th*width/h)),th),"#303736")
+        board=Image.new("RGB",(max(80,round(board_height*width/h)),board_height),"#303736")
         d=ImageDraw.Draw(board); w=board.width; ink="#eee1c1"
-        d.rectangle((2,2,w-3,th-3),outline="#a59673",width=2)
+        d.rectangle((2,2,w-3,board_height-3),outline="#a59673",width=2)
         title=name if name else address.split(" ")[0]
         font=next((f for s,f in reversed(fonts.items()) if f.getlength(title)<w-9),fonts[8])
-        d.text((w/2,19 if name and address else th/2),title,font=font,fill=ink,anchor="mm")
+        d.text((w/2,19 if name and address else board_height/2),title,font=font,fill=ink,anchor="mm")
         if name and address:
             small=next((fonts[s] for s in (14,12,10,8) if fonts[s].getlength(address)<w-8),fonts[8])
             d.text((w/2,42),address,font=small,fill=ink,anchor="mm")

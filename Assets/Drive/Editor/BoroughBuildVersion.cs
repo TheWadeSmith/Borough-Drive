@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using UnityEditor;
@@ -59,14 +60,12 @@ public sealed class BoroughBuildVersion : BuildPlayerProcessor
         return "1.23." + updates.ToString(CultureInfo.InvariantCulture);
     }
 
-    static string SetForSession()
+    static void SetForSession(string version)
     {
-        string version = Resolve();
         if (SessionState.GetString(Original, "") == "")
             SessionState.SetString(Original, PlayerSettings.bundleVersion);
         if (PlayerSettings.bundleVersion != version) PlayerSettings.bundleVersion = version;
         UnityEngine.Debug.Log("Borough Drive ALPHA v" + version);
-        return version;
     }
 
     static void Restore()
@@ -82,7 +81,7 @@ public sealed class BoroughBuildVersion : BuildPlayerProcessor
     static void Register()
     {
         EditorApplication.playModeStateChanged += state => {
-            if (state == PlayModeStateChange.ExitingEditMode) SetForSession();
+            if (state == PlayModeStateChange.ExitingEditMode) SetForSession(Resolve());
             if (state == PlayModeStateChange.EnteredEditMode) Restore();
         };
         // Postprocess callbacks may be skipped on a cancelled or failed build.
@@ -92,9 +91,36 @@ public sealed class BoroughBuildVersion : BuildPlayerProcessor
         };
     }
 
+    static void CheckVersionNotes(string version, BuildPlayerOptions build)
+    {
+        var catalog = BoroughVersionLog.Read(Path.Combine(Application.dataPath, "StreamingAssets"));
+        var recorded = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in catalog.entries) recorded.Add(entry.version);
+
+        int patch = new Version(version).Build;
+        var missing = new List<string>();
+        for (int i = 1; i <= patch; i++) {
+            string number = "1.23." + i.ToString(CultureInfo.InvariantCulture);
+            if (!recorded.Contains(number)) missing.Add(number);
+        }
+        if (missing.Count == 0) return;
+
+        string message = "Add notes for ALPHA " + string.Join(", ", missing) +
+            " to Assets/StreamingAssets/VersionLog.json.";
+        string release = Environment.GetEnvironmentVariable("BOROUGH_RELEASE_BUILD");
+        bool productionWindows = build.target == BuildTarget.StandaloneWindows64 &&
+            (build.options & BuildOptions.Development) == 0;
+        if (release == "1" || (release != "0" && productionWindows))
+            throw new BuildFailedException(message);
+        UnityEngine.Debug.LogWarning(message);
+    }
+
     public override void PrepareForBuild(BuildPlayerContext context)
     {
-        SessionState.SetString(Expected, SetForSession());
+        string version = Resolve();
+        CheckVersionNotes(version, context.BuildPlayerOptions);
+        SetForSession(version);
+        SessionState.SetString(Expected, version);
     }
 
     [PostProcessBuild(1000)]

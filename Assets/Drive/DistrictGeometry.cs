@@ -16,26 +16,33 @@ public static class DistrictGeometry
         _ => key
     };
     public static void Build(BinaryReader file, GameObject root, DistrictData map, Material material, Material foliage,
-        System.Action<string,Object> save, System.Action<Mesh> prepareCollision, System.Func<string,Texture2D> atlas, Shader signShader, Shader glassShader, Shader landmarkShader, System.Func<string,Texture2D> landmarkTexture)
+        System.Action<string,Object> save, System.Action<Mesh> prepareCollision, System.Func<string,Texture2D> atlas, Shader signShader, Shader glassShader, Shader landmarkShader, System.Func<string,Texture2D> landmarkTexture, long? meshLength=null)
     {
+        long remaining=(meshLength??(file.BaseStream.Length-file.BaseStream.Position))-8;
         if(Encoding.ASCII.GetString(file.ReadBytes(4))!="BD01")throw new InvalidDataException("Unrecognized district mesh format");
         ParkedFleetSites.Build(root,map);
         var fixtures=new FixtureMeshes(map);
         var finishes=new FacadeFinish();
         int count = file.ReadInt32();
-        if(count<1||count>40000)throw new InvalidDataException("Invalid district tile count");
+        float side=2*Mathf.Max(map.halfX,map.halfZ);
+        int limit=side>3000?140000:40000;
+        if(count<1||count>limit)throw new InvalidDataException("Invalid district tile count");
         var meshNames=new HashSet<string>();
         Material glass=null,fineLeaves=null;
         var districtFinishes=new Dictionary<string,Material>();
         var landmarkMaterials=new Dictionary<string,Material>();
         for (int i=0; i<count; i++)
         {
-            var title = Encoding.UTF8.GetString(file.ReadBytes(file.ReadUInt16()));
+            int nameLength=file.ReadUInt16();
+            var title=Encoding.UTF8.GetString(file.ReadBytes(nameLength));
+            remaining-=nameLength+11;
             bool collides = file.ReadBoolean();
             if(!meshNames.Add(title))title+=collides?" solid":" details";
             int vc = file.ReadInt32(), ic = file.ReadInt32();
-            if(vc<0||vc>2000000||ic<0||ic>6000000||ic%3!=0||24L*vc+4L*ic>file.BaseStream.Length-file.BaseStream.Position)
+            long bytes=24L*vc+4L*ic;
+            if(vc<0||vc>2000000||ic<0||ic>6000000||ic%3!=0||bytes>remaining)
                 throw new InvalidDataException("Invalid district geometry lengths");
+            remaining-=bytes;
             var pos = new Vector3[vc];
             var uv = new Vector2[vc];
             var colors = new Color32[vc];
