@@ -1,0 +1,9 @@
+{
+  "id": "annapolis",
+  "name": "State Circle",
+  "region": "Annapolis, Maryland",
+  "columns": 3,
+  "rows": 3,
+  "perZone": 30,
+  "schema": 1
+}

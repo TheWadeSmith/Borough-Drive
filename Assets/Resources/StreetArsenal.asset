@@ -1,0 +1,41 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 03c7b8ae1e1796841ba50c9f49e26ef2, type: 3}
+  m_Name: StreetArsenal
+  m_EditorClassIdentifier: Assembly-CSharp::StreetArsenal
+  models:
+  - {fileID: 1858675239711822, guid: 566cbe97bff34a04bae3e241252f8e89, type: 3}
+  - {fileID: 1234532006680446, guid: abf7ca9ddee52564c9fb4abe052e112a, type: 3}
+  - {fileID: 1011737453354250, guid: 464cd0487e0a0c348a2b7caeab761eaf, type: 3}
+  - {fileID: 1191530842639686, guid: 35d5ef1723d0fa44caa06ae67c7e14f6, type: 3}
+  - {fileID: 1594909693289340, guid: 13162827a0662964a99958d9841ae532, type: 3}
+  - {fileID: 1632532216499868, guid: add7213b7f8a881468c07da60148ae37, type: 3}
+  - {fileID: 1472804731065908, guid: 8e775b702f1c0254d92041066645b426, type: 3}
+  reports:
+  - {fileID: 8300000, guid: c68140d9497b69a4db62ec9f7cc06294, type: 3}
+  - {fileID: 8300000, guid: 4e0289fdcad6f084c9f2205df1409c61, type: 3}
+  - {fileID: 8300000, guid: 80fcb1a77cae6c0498a4ab521473acb6, type: 3}
+  - {fileID: 8300000, guid: 464d9ffcfc79d5341a20f414d8230b18, type: 3}
+  - {fileID: 8300000, guid: bb3498fbf38cd464f89589913e396da2, type: 3}
+  - {fileID: 8300000, guid: 92d17451534a9324b99dd85514c3766e, type: 3}
+  - {fileID: 8300000, guid: cd94d10648b63e642ae89ad1ac224e30, type: 3}
+  reloads:
+  - {fileID: 8300000, guid: 6d0d43ca67e9d59459d023ecf662d622, type: 3}
+  - {fileID: 8300000, guid: 3fefdf2b57ed3ed47a146224d007e6ec, type: 3}
+  - {fileID: 8300000, guid: 05a51e063197fd1469bae48e78534280, type: 3}
+  - {fileID: 8300000, guid: a32da5028a457304fb362f2917e1b2cc, type: 3}
+  - {fileID: 8300000, guid: c771a50525491b549887e7f37db0023a, type: 3}
+  - {fileID: 8300000, guid: 989c0c3c555549c49aa1a3db897d2f92, type: 3}
+  - {fileID: 8300000, guid: f92025692fa852a4cbb1ff909027ff05, type: 3}
+  burst: {fileID: 8300000, guid: aa716a8c1a62fef4caa5c7bc34957889, type: 3}
+  explosion: {fileID: 1000011797152326, guid: 9b43267a080ff2c489213393f24f8e7b, type: 3}
+  flame: {fileID: 2100000, guid: 193dd190fcbe38a4e99ce81d66c50cf6, type: 2}

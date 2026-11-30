@@ -1,0 +1,78 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f7e228d8e3f249289924f28b78eaf4fc, type: 3}
+  m_Name: CityAssetSet
+  m_EditorClassIdentifier: 
+  navigate: {fileID: 8300000, guid: 8c258dca7e08fb1438113b0b75348f71, type: 3}
+  confirm: {fileID: 8300000, guid: 030515f205b54fc478961cbe39c4e75e, type: 3}
+  ready: {fileID: 8300000, guid: 32d4b1811dda14a6cb9e059ee8ad17d2, type: 3}
+  shelteredWind: {fileID: 8300000, guid: c835372ae07e27c46a6657643e2409c7, type: 3}
+  openWind: {fileID: 8300000, guid: 8b4d965444b581a498c5a63ae9362347, type: 3}
+  publicChatter: {fileID: 8300000, guid: 3c243549b9e723842ae2f6319da5a78c, type: 3}
+  nearbyWater: {fileID: 8300000, guid: 957c6f1c5f572c446a003db0ff6bd6f5, type: 3}
+  birdCalls:
+  - {fileID: 8300000, guid: ce068ba47b414c94aaa071aafd6d692e, type: 3}
+  - {fileID: 8300000, guid: 223d5b77c8e1f8d4fbef2d5405f05610, type: 3}
+  - {fileID: 8300000, guid: f740c4f326b187248ac5dc2d5a0ff50e, type: 3}
+  - {fileID: 8300000, guid: 03dad8e9ad8ecd943a4f23db525430ec, type: 3}
+  cricketCalls:
+  - {fileID: 8300000, guid: 19d80d1c21bfce246a9d6fc7655277ef, type: 3}
+  - {fileID: 8300000, guid: b5535000ab4332747b85f05aa8e90afe, type: 3}
+  - {fileID: 8300000, guid: 1a7ddbc8271fcb94a97e5e739f92a854, type: 3}
+  pavement:
+  - {fileID: 8300000, guid: 429adddfb3d6d2a4e8c13e0a2f40b76c, type: 3}
+  - {fileID: 8300000, guid: 98401dd29e1efa94897fccbcdbbfb4fe, type: 3}
+  - {fileID: 8300000, guid: 03b64312c7327cf4d8c6470c11ada2cc, type: 3}
+  - {fileID: 8300000, guid: 85b31250787b9444ca7cfd5dbe5b5213, type: 3}
+  turf: {fileID: 2800000, guid: b39336e67b68db14aa4a8a7f883e5aff, type: 3}
+  splatter: {fileID: 2800000, guid: d26118d01af94ed09eb4306faac099ac, type: 3}
+  noticeFont: {fileID: 11400000, guid: 5e48c6b5155ab684092ac6890f8f3af4, type: 2}
+  noticeShape: {fileID: 4800000, guid: c3ad3c95986384babb26b010d516a47b, type: 3}
+  trafficCone: {fileID: 4300000, guid: edebac3a1276a544b93e171c53fb29c8, type: 3}
+  curbBin: {fileID: 6618363990855977372, guid: 250ff04efb4093946a6a02b2d5ff2906, type: 3}
+  streetAtlas: {fileID: 2100000, guid: 59aa769bd1562c543b982eedfb107b96, type: 2}
+  modernCityMeshes:
+  - {fileID: 4300000, guid: d339821715c96734ea068bbf87a512d9, type: 3}
+  - {fileID: 4300000, guid: 0a9d5dc7d79fac34cb712543410a9594, type: 3}
+  - {fileID: 4300000, guid: 465807bd42797a647be4b85039bded4b, type: 3}
+  - {fileID: 4300000, guid: 851cca8252cb1f24c9fd580c745bac92, type: 3}
+  - {fileID: 4300000, guid: f62dd95845abb51468642bffd9fc3523, type: 3}
+  - {fileID: 4300000, guid: f76154eaaf4ccc84da31ba081fbf468f, type: 3}
+  - {fileID: 4300000, guid: ef64fdb81a8a05946ad7e78ab7603982, type: 3}
+  - {fileID: 4300000, guid: bace37f38592cd648851dd9f75000b74, type: 3}
+  - {fileID: 4300000, guid: d7257bd2f569a5c45bbf063a14da3c0c, type: 3}
+  - {fileID: 4300000, guid: 1aaaea0a57f400a468cbb102a72d7fbb, type: 3}
+  - {fileID: 4300000, guid: c374a00615eb8a943aeea0b58d50eb7f, type: 3}
+  - {fileID: 4300000, guid: 0922df567401cb144af6600deb5c2e64, type: 3}
+  - {fileID: 4300000, guid: ce06d30128ff1334985f45cbae91e82b, type: 3}
+  - {fileID: 4300000, guid: b0dead7e96d4a774294205ef27867a21, type: 3}
+  - {fileID: 4300000, guid: 04d3feb25b079c246a38336a920b4278, type: 3}
+  modernBuildings: {fileID: 2100000, guid: d236dfe7d2e277a499d8d1dcb5a16ab8, type: 2}
+  modernStreetProps: {fileID: 2100000, guid: f786e38a0e77e4f4195f036c16c4ad49, type: 2}
+  modernFurniture: {fileID: 2100000, guid: 75d0b85fce3f1a14dbd3a0829d52bb51, type: 2}
+  londonPhone: {fileID: 3777018150606575989, guid: df5db919953da9b4491f7dede595ec63, type: 3}
+  londonPillar: {fileID: 2177727519851094329, guid: b5348e3547f526c44b9846353a8efa20, type: 3}
+  londonBin: {fileID: 487021938294606252, guid: 41b765638e2fc874aa1d9ddd9bc6077e, type: 3}
+  londonRoofA: {fileID: 149126209570071602, guid: cf0a96bd1ce912844a444dbc006a30e3, type: 3}
+  londonRoofB: {fileID: 3028657099075542546, guid: 39dab01b5eae600439967df5f2c2a158, type: 3}
+  gaiaShrub: {fileID: 9113730417010421536, guid: 1e3bb6482e6c4a0458ef45873d180837, type: 3}
+  gaiaGrass: {fileID: 2100000, guid: 5c86e5d3e01870b48a1a56d5a5c1d884, type: 2}
+  gaiaSoil: {fileID: 2100000, guid: ecb74e70bd844534ab88f46d2a3d1f9d, type: 2}
+  gaiaSand: {fileID: 2100000, guid: 51c0d2ebf9e766d4898e480ec2ef0733, type: 2}
+  gaiaLeaves: {fileID: 2100000, guid: 9027ea36653c3b141944718850c8ab9e, type: 2}
+  urbanGround: {fileID: 2100000, guid: f9345ff17097474428b679676d03a2b7, type: 2}
+  urbanPavingLayer: {fileID: 8574412962073106934, guid: da94ac2648403f04a8c5a1d2a2031ba9, type: 2}
+  gaiaTerrainLayers:
+  - {fileID: 8574412962073106934, guid: 43aa6bbac8d3ad54a9733ffc4719487c, type: 2}
+  - {fileID: 8574412962073106934, guid: 9d29540a820701f41bd40ee29f07ef39, type: 2}
+  - {fileID: 8574412962073106934, guid: 8ce577cd69212d24aaf6fc0ae6a01fdd, type: 2}
+  gaiaTerrainMaterial: {fileID: 2100000, guid: 1a91c389ea2894848b0c870e4b3d08e2, type: 2}

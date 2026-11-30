@@ -1,0 +1,320 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 10736b67b46f9ce438bc1e213a1ad314, type: 3}
+  m_Name: CityFleet
+  m_EditorClassIdentifier: Assembly-CSharp::CityFleet
+  vehicles:
+  - shell: {fileID: 4300000, guid: b193e18fe3a63b74a9fa17616f1afb11, type: 2}
+    leftDoor: {fileID: 4300000, guid: f23c6ec4341f41a4bbea49c356b8b2e8, type: 2}
+    rightDoor: {fileID: 4300000, guid: ca7c6c0d70e34e14aa436848ca3d89a7, type: 2}
+    lamps: {fileID: 0}
+    combined: {fileID: 4300000, guid: 3aa005212072c65499afb9056d9a904b, type: 2}
+    openShell: {fileID: 4300000, guid: 50b6d399521edc348b86db201f67cafa, type: 2}
+    openTraffic: {fileID: 4300000, guid: a77a51fdf89f7024f9b413a381c2edb8, type: 2}
+    breakaway:
+    - {fileID: 4300000, guid: 07d6344b7a3f78540abf2628c4f53449, type: 2}
+    - {fileID: 4300000, guid: c389318f76d18e94695f50080424cb19, type: 2}
+    - {fileID: 4300000, guid: 71293e4da0feffa4a9d2d22c035f74d1, type: 2}
+    hoodHinge: {x: 0, y: 1.07, z: 1.0947233}
+    wheels:
+    - {fileID: 4300000, guid: 7c45e37b61c70244abefc8d84797b75d, type: 2}
+    - {fileID: 4300000, guid: bd94b151cf07c1e459e04c83df27459a, type: 2}
+    - {fileID: 4300000, guid: 617e16f514359f844af6b65c43bb6baf, type: 2}
+    - {fileID: 4300000, guid: 01c3b1a39c4f3ea40996b63697ed4393, type: 2}
+    materials:
+    - {fileID: 2100000, guid: e01a2487e4deb0748bbff0bf1a3a26cb, type: 2}
+    - {fileID: 2100000, guid: d125a230d9edef645a00b5fa38f0e708, type: 2}
+    wheelCenters:
+    - {x: -0.8585346, y: 0.39353865, z: 1.4758711}
+    - {x: 0.85853434, y: 0.39353865, z: 1.4758719}
+    - {x: -0.8379557, y: 0.39353848, z: -1.4054658}
+    - {x: 0.8379568, y: 0.39353848, z: -1.4054661}
+    leftHinge: {x: -0.9819739, y: 0.7931254, z: 0.863317}
+    rightHinge: {x: 0.9819724, y: 0.7931254, z: 0.8633167}
+    entry: {x: -1.6559074, y: 0.000000039115548, z: -0.2557857}
+    passengerEntry: {x: 1.6559097, y: 0.000000044703484, z: -0.25578535}
+    bounds:
+      m_Center: {x: -0.00000166893, y: 0.7768416, z: -0.01340127}
+      m_Extent: {x: 1.1167738, y: 0.7769299, z: 2.5281246}
+    roof: 1.5537715
+  - shell: {fileID: 4300000, guid: df1261e0d9dbb2a45a28e52ce3dc53d6, type: 2}
+    leftDoor: {fileID: 4300000, guid: a96ffaad30432b64483b87a7f509eee1, type: 2}
+    rightDoor: {fileID: 4300000, guid: 0877887a01c096049a3c52a09df5f202, type: 2}
+    lamps: {fileID: 0}
+    combined: {fileID: 4300000, guid: 3f282ca9bd8e96146bd01935f2a38aea, type: 2}
+    openShell: {fileID: 4300000, guid: b59df739dd65a58438c769f8fb35f75b, type: 2}
+    openTraffic: {fileID: 4300000, guid: 0182fe7a1bb93884ba6fa137b0bb59b6, type: 2}
+    breakaway:
+    - {fileID: 4300000, guid: 1a0105272fa2ee34b935a507fbf30689, type: 2}
+    - {fileID: 4300000, guid: fdd2e0a1d8482784a878224a6aed122d, type: 2}
+    - {fileID: 4300000, guid: 9d6df4db2dc035b4583d89d161c0cf31, type: 2}
+    hoodHinge: {x: 0, y: 0.88, z: 1.0295837}
+    wheels:
+    - {fileID: 4300000, guid: e15e79a291aead54db2601c23b4979f4, type: 2}
+    - {fileID: 4300000, guid: 2878ac2ff2e5aaf429366714dc671c2e, type: 2}
+    - {fileID: 4300000, guid: aef604e999ef7a44ca0542f4c5b83d30, type: 2}
+    - {fileID: 4300000, guid: d0a898c18186113459d08c431b576c0a, type: 2}
+    materials:
+    - {fileID: 2100000, guid: e6481f99ed2d43f44b1aeac58a0f6706, type: 2}
+    - {fileID: 2100000, guid: d125a230d9edef645a00b5fa38f0e708, type: 2}
+    wheelCenters:
+    - {x: -0.8506032, y: 0.35752028, z: 1.2068822}
+    - {x: 0.85060316, y: 0.35752028, z: 1.2068818}
+    - {x: -0.8889765, y: 0.3641787, z: -1.30533}
+    - {x: 0.88897693, y: 0.3641787, z: -1.3053305}
+    leftHinge: {x: -0.9093823, y: 0.56846887, z: 0.72650534}
+    rightHinge: {x: 0.9182226, y: 0.56846887, z: 0.72650474}
+    entry: {x: -1.5797141, y: 0.000000037252903, z: -0.35313356}
+    passengerEntry: {x: 1.5797107, y: 0.000000044703484, z: -0.35313368}
+    bounds:
+      m_Center: {x: -0.00000047683716, y: 0.6432388, z: 0.07432675}
+      m_Extent: {x: 1.0899264, y: 0.6442064, z: 2.255257}
+    roof: 1.2874452
+  - shell: {fileID: 4300000, guid: 41df386f3bf839047b999e46feb09ebc, type: 2}
+    leftDoor: {fileID: 4300000, guid: 6048a5098cb2d3d4f98f192cc42dbdfb, type: 2}
+    rightDoor: {fileID: 4300000, guid: 34c3d55c3e6165642b838ca5de3f18c5, type: 2}
+    lamps: {fileID: 0}
+    combined: {fileID: 4300000, guid: 4b20383aa0226024ebf4bfbadaf7b8e4, type: 2}
+    openShell: {fileID: 4300000, guid: d66c58a09d8d4df408748361ccbe8438, type: 2}
+    openTraffic: {fileID: 4300000, guid: 4de57350d56359b4f8ac109872914a37, type: 2}
+    breakaway:
+    - {fileID: 4300000, guid: 411243380f80e2442807906268715240, type: 2}
+    - {fileID: 4300000, guid: 6c5f59656919c4e4b8746fd3283a6cdf, type: 2}
+    - {fileID: 4300000, guid: 8d0c3223862563144ab871e92d2a0498, type: 2}
+    hoodHinge: {x: 0, y: 1.07, z: 0.9033885}
+    wheels:
+    - {fileID: 4300000, guid: 1f092ed18c39d2e499e241b8cb4a3317, type: 2}
+    - {fileID: 4300000, guid: bec8bd7b759332b40b34ad0e128c3969, type: 2}
+    - {fileID: 4300000, guid: fd864178f5cc28f4fbc443a92a399c6d, type: 2}
+    - {fileID: 4300000, guid: 448d988e271a00d4e8ab8c696adc9adb, type: 2}
+    materials:
+    - {fileID: 2100000, guid: 0477f1ea4b2df6148b252c63757210ee, type: 2}
+    - {fileID: 2100000, guid: d125a230d9edef645a00b5fa38f0e708, type: 2}
+    wheelCenters:
+    - {x: -0.7886534, y: 0.38530907, z: 1.5345584}
+    - {x: 0.78865355, y: 0.38530907, z: 1.5345584}
+    - {x: -0.7886534, y: 0.38530907, z: -1.4691354}
+    - {x: 0.78865355, y: 0.38530907, z: -1.4691354}
+    leftHinge: {x: -0.8729658, y: 0.69196135, z: 0.91748786}
+    rightHinge: {x: 0.8729658, y: 0.69196135, z: 0.91748786}
+    entry: {x: -1.6013925, y: 0.000000038858133, z: -0.5578142}
+    passengerEntry: {x: 1.60139, y: 0.0000000439782, z: -0.5578149}
+    bounds:
+      m_Center: {x: 0, y: 0.7378225, z: -0.08654511}
+      m_Extent: {x: 0.9798185, y: 0.72697634, z: 2.4499335}
+    roof: 1.4647988
+  - shell: {fileID: 4300000, guid: 9b989f7d2e806a044b9cca6cfcaaa69d, type: 2}
+    leftDoor: {fileID: 4300000, guid: ca01e5ce8a1eac4449f0b6f1f1237f39, type: 2}
+    rightDoor: {fileID: 4300000, guid: eae19d9580512e04abe0fb53b335f407, type: 2}
+    lamps: {fileID: 0}
+    combined: {fileID: 4300000, guid: 189f1303c9b9c9b428f01559a196c58b, type: 2}
+    openShell: {fileID: 4300000, guid: d044da64eac60cd4e8a2cf07a2220c89, type: 2}
+    openTraffic: {fileID: 4300000, guid: 3238ba80c26162e428d655d8868c579d, type: 2}
+    breakaway:
+    - {fileID: 4300000, guid: 533f5aafc2f96614799c27e80e1533a8, type: 2}
+    - {fileID: 4300000, guid: 488ae790e882ef440a111b2a576caef1, type: 2}
+    - {fileID: 4300000, guid: fe74f5ca78c8757499a184ed09fa97f9, type: 2}
+    hoodHinge: {x: 0, y: 1.51, z: 1.889749}
+    wheels:
+    - {fileID: 4300000, guid: 500b36f0d9997e64ab7de159fadb074c, type: 2}
+    - {fileID: 4300000, guid: 8ee8bac1eb154074b8ae46c143734d54, type: 2}
+    - {fileID: 4300000, guid: 3245d8a4289f62442bd2a548022808e5, type: 2}
+    - {fileID: 4300000, guid: fc3c6963089890544a5c1fdad5db862b, type: 2}
+    materials:
+    - {fileID: 2100000, guid: f15b1b5a67f125746b9859c1d28fa9e6, type: 2}
+    - {fileID: 2100000, guid: d125a230d9edef645a00b5fa38f0e708, type: 2}
+    wheelCenters:
+    - {x: -0.88850915, y: 0.41131687, z: 1.7843913}
+    - {x: 0.8885082, y: 0.41131687, z: 1.7843913}
+    - {x: -0.8456018, y: 0.41131687, z: -1.7142301}
+    - {x: 0.84560096, y: 0.41131675, z: -1.7142304}
+    leftHinge: {x: -1.0575185, y: 1.3610857, z: 0.6874888}
+    rightHinge: {x: 1.057519, y: 1.3610855, z: 0.6874895}
+    entry: {x: -1.7612754, y: 0.000000044703484, z: 0.6176841}
+    passengerEntry: {x: 1.7612797, y: 0.000000044703484, z: 0.6176846}
+    bounds:
+      m_Center: {x: -0.0000004172325, y: 1.2657322, z: -0.41722727}
+      m_Extent: {x: 1.2981088, y: 1.2452604, z: 2.8369763}
+    roof: 2.5109925
+  - shell: {fileID: 4300000, guid: 7981bfb7d641988489f2fbc73811c08c, type: 2}
+    leftDoor: {fileID: 4300000, guid: a3cf1d3e2c6238645b3bb78720fc88cc, type: 2}
+    rightDoor: {fileID: 4300000, guid: dba2d407298e16548978c64cebbc8c27, type: 2}
+    lamps: {fileID: 0}
+    combined: {fileID: 4300000, guid: 55cf1fd4f6b6de840b2128504f905437, type: 2}
+    openShell: {fileID: 4300000, guid: 0297addfeb4e21c4bafabe55083a5e16, type: 2}
+    openTraffic: {fileID: 4300000, guid: 9fa2a4e35ac945a4bbf2bb191b5c1f92, type: 2}
+    breakaway:
+    - {fileID: 4300000, guid: 80aac8e6df9ee5f4e80dc71c8319bef7, type: 2}
+    - {fileID: 4300000, guid: 3491d86922c35294f9bbdb330f602737, type: 2}
+    - {fileID: 4300000, guid: d798789d960539f40a2f69b9c40c422a, type: 2}
+    hoodHinge: {x: 0, y: 1.28, z: 1.5808212}
+    wheels:
+    - {fileID: 4300000, guid: e64fd6a915ed8c54b8a0df3f67a9f6b6, type: 2}
+    - {fileID: 4300000, guid: ac73b590edba6604aae15f4fee3d284f, type: 2}
+    - {fileID: 4300000, guid: d09f59511875531478149b13630ecedb, type: 2}
+    - {fileID: 4300000, guid: 949add97c8e0ea34abb6dd6269cc9545, type: 2}
+    materials:
+    - {fileID: 2100000, guid: 47eaad57f6ec26548b743ac45bb920d4, type: 2}
+    - {fileID: 2100000, guid: d125a230d9edef645a00b5fa38f0e708, type: 2}
+    wheelCenters:
+    - {x: -0.8143722, y: 0.40411097, z: 1.6370435}
+    - {x: 0.81437206, y: 0.40411097, z: 1.6370454}
+    - {x: -0.81437206, y: 0.40411103, z: -1.5779448}
+    - {x: 0.81437147, y: 0.40411103, z: -1.5779446}
+    leftHinge: {x: -0.9665605, y: 1.1564151, z: 1.4215639}
+    rightHinge: {x: 0.9665605, y: 1.1564151, z: 1.4215643}
+    entry: {x: -1.6699446, y: 0.000000044703484, z: 0.4274714}
+    passengerEntry: {x: 1.6699404, y: 0.000000044703484, z: 0.42747152}
+    bounds:
+      m_Center: {x: -0.000000059604645, y: 0.9926412, z: -0.23429537}
+      m_Extent: {x: 1.1111984, y: 0.95996714, z: 2.4651165}
+    roof: 1.9526083
+  - shell: {fileID: 4300000, guid: 1c00d0032edd00e42afbe7e122f2bf04, type: 2}
+    leftDoor: {fileID: 4300000, guid: fa583fe8d43516942bf31edcb558035b, type: 2}
+    rightDoor: {fileID: 4300000, guid: 02cf4f9f52ac4444191e5c3695a65d4d, type: 2}
+    lamps: {fileID: 0}
+    combined: {fileID: 4300000, guid: 29e508aace7f87449a53e4e7dd6b37cd, type: 2}
+    openShell: {fileID: 4300000, guid: c90e67be32a354743b1d456e9c013c38, type: 2}
+    openTraffic: {fileID: 4300000, guid: 7b36ace6035ce7143bea5a4047088759, type: 2}
+    breakaway:
+    - {fileID: 4300000, guid: 0259dd2c45337d1409353829d27621f4, type: 2}
+    - {fileID: 4300000, guid: da0339bd1ac7c9240998ea699466889f, type: 2}
+    - {fileID: 4300000, guid: 070e5f72d8db49b4f997ca063699698a, type: 2}
+    hoodHinge: {x: 0, y: 1.22, z: 0.8185649}
+    wheels:
+    - {fileID: 4300000, guid: 56a66023833374347ba752ae8a71d482, type: 2}
+    - {fileID: 4300000, guid: 44acd314e5164db42b8fb0693945d3f9, type: 2}
+    - {fileID: 4300000, guid: 8185183358145054793a3c5ac888780c, type: 2}
+    - {fileID: 4300000, guid: 6630f936b3111844c87ef73b1cc15ade, type: 2}
+    materials:
+    - {fileID: 2100000, guid: cbbccde33c096cc47807c6e33ac02c23, type: 2}
+    - {fileID: 2100000, guid: d125a230d9edef645a00b5fa38f0e708, type: 2}
+    wheelCenters:
+    - {x: -0.89528453, y: 0.3654063, z: 1.5103188}
+    - {x: 0.89528453, y: 0.3654063, z: 1.5103188}
+    - {x: -0.89528453, y: 0.3654063, z: -1.4914885}
+    - {x: 0.89528453, y: 0.3654063, z: -1.4914885}
+    leftHinge: {x: -0.97048986, y: 0.97900146, z: 0.49023056}
+    rightHinge: {x: 0.9704898, y: 0.9790015, z: 0.49023056}
+    entry: {x: -1.6276215, y: 0.000000038858133, z: -0.5126276}
+    passengerEntry: {x: 1.6276199, y: 0.0000000439782, z: -0.51262856}
+    bounds:
+      m_Center: {x: -0.000000059604645, y: 0.8881403, z: -0.18901026}
+      m_Extent: {x: 1.1186075, y: 0.8911301, z: 2.717575}
+    roof: 1.7792704
+  - shell: {fileID: 4300000, guid: e768ff98d6a855d4085b3729a98c53d4, type: 2}
+    leftDoor: {fileID: 4300000, guid: 4d0ef718b050ffe49afa6aba566470e7, type: 2}
+    rightDoor: {fileID: 4300000, guid: a593e3f02f1b2a042b7cb6daec33c53a, type: 2}
+    lamps: {fileID: 0}
+    combined: {fileID: 4300000, guid: b0653bb6b370e8d41af3c258fe8eaed6, type: 2}
+    openShell: {fileID: 4300000, guid: ee4900e7d46696a4b874850cfdd6e14d, type: 2}
+    openTraffic: {fileID: 4300000, guid: 52bbf215e0a41e448bffd23c08790802, type: 2}
+    breakaway:
+    - {fileID: 4300000, guid: 6ffc9b98c944e6a4e82aff83a5b950c8, type: 2}
+    - {fileID: 4300000, guid: 6a92a1c8e40b38942b5649c8eec45b65, type: 2}
+    - {fileID: 4300000, guid: 65c984872b4e2644588e7658a7d9899e, type: 2}
+    hoodHinge: {x: 0, y: 1.35, z: 1.0527972}
+    wheels:
+    - {fileID: 4300000, guid: 28a121c2c02dc1c40a60a3017b04e2ad, type: 2}
+    - {fileID: 4300000, guid: 6c21e9cc3e3765a4cbbae8066a37e668, type: 2}
+    - {fileID: 4300000, guid: 44109de30bd6a994ab2b82d0cc1fa246, type: 2}
+    - {fileID: 4300000, guid: 8583e97a8847dbe4282a4795da4c086b, type: 2}
+    materials:
+    - {fileID: 2100000, guid: 27100fd18676b954980354949dbb3be0, type: 2}
+    - {fileID: 2100000, guid: d125a230d9edef645a00b5fa38f0e708, type: 2}
+    wheelCenters:
+    - {x: -0.8322015, y: 0.4281001, z: 1.5248091}
+    - {x: 0.83220136, y: 0.4281001, z: 1.5248086}
+    - {x: -0.83220124, y: 0.4281001, z: -1.486959}
+    - {x: 0.8322016, y: 0.4281001, z: -1.4869595}
+    leftHinge: {x: -0.9306379, y: 0.8018586, z: 0.84632355}
+    rightHinge: {x: 0.93063754, y: 0.8018586, z: 0.8463231}
+    entry: {x: -1.6674644, y: 0.000000037252903, z: -0.38520575}
+    passengerEntry: {x: 1.6674602, y: 0.000000044703484, z: -0.38520753}
+    bounds:
+      m_Center: {x: -0.00000023841858, y: 0.9219193, z: -0.04823017}
+      m_Extent: {x: 1.1770968, y: 0.90870076, z: 2.5210273}
+    roof: 1.83062
+  - shell: {fileID: 4300000, guid: 3198cc17c014d4f44baab9a501a42812, type: 2}
+    leftDoor: {fileID: 4300000, guid: 5a73328ba953adf47b47d77ded2ef133, type: 2}
+    rightDoor: {fileID: 4300000, guid: bd49cb1193d243d4db174d19a4ae2492, type: 2}
+    lamps: {fileID: 0}
+    combined: {fileID: 4300000, guid: e8017a1411bac114e86ef92557aa140f, type: 2}
+    openShell: {fileID: 4300000, guid: a5082e4d3ee7c6747a8592814b085f0d, type: 2}
+    openTraffic: {fileID: 4300000, guid: 08b53444902170c45bf18ff3291ee5d5, type: 2}
+    breakaway:
+    - {fileID: 4300000, guid: 202683d499f2d204594497c8a73b7ba0, type: 2}
+    - {fileID: 4300000, guid: deac38745755db743b21a6be680b437f, type: 2}
+    - {fileID: 4300000, guid: f4e1bda5c5b4c074c87d259b5ef42e5b, type: 2}
+    hoodHinge: {x: 0, y: 0.99, z: 0.5834583}
+    wheels:
+    - {fileID: 4300000, guid: 9a39d711bc3366345bb55196a46d8992, type: 2}
+    - {fileID: 4300000, guid: f18055a2aa0404f40be74bcfade074cd, type: 2}
+    - {fileID: 4300000, guid: be5709a4c6977e645a5a53b08304e328, type: 2}
+    - {fileID: 4300000, guid: d27ffa3baf9f3b34c88cb1d0f21fa76f, type: 2}
+    materials:
+    - {fileID: 2100000, guid: af4dc0cd341f5b144bacd90642a2ac24, type: 2}
+    - {fileID: 2100000, guid: d125a230d9edef645a00b5fa38f0e708, type: 2}
+    wheelCenters:
+    - {x: -0.68996227, y: 0.35489452, z: 1.218229}
+    - {x: 0.6899626, y: 0.35489452, z: 1.218229}
+    - {x: -0.6498956, y: 0.3548944, z: -1.2600474}
+    - {x: 0.62639797, y: 0.3548944, z: -1.2600474}
+    leftHinge: {x: -0.79117596, y: 0.6352533, z: 0.31838542}
+    rightHinge: {x: 0.7911761, y: 0.63525325, z: 0.31838542}
+    entry: {x: -1.6488513, y: 0.000000038858133, z: -0.890412}
+    passengerEntry: {x: 1.64885, y: 0.0000000439782, z: -0.8904126}
+    bounds:
+      m_Center: {x: -0.0029798746, y: 0.698804, z: -0.16105026}
+      m_Extent: {x: 1.0568967, y: 0.703547, z: 2.1245086}
+    roof: 1.402351
+  - shell: {fileID: 4300000, guid: a5221164fb7043b4aada65e1c71a8f0d, type: 2}
+    leftDoor: {fileID: 4300000, guid: 6023db6257861c843b529e7c805d9cbb, type: 2}
+    rightDoor: {fileID: 4300000, guid: a51f2b48684dddf4a95a9fca176341b0, type: 2}
+    lamps: {fileID: 0}
+    combined: {fileID: 4300000, guid: d547d439e06ab3b4da3f8eb05b76d1c7, type: 2}
+    openShell: {fileID: 4300000, guid: 263e56a6ff5f8df4e8d05779af55173b, type: 2}
+    openTraffic: {fileID: 4300000, guid: 36e9ea6a1d56bf84b9d943b3ff392897, type: 2}
+    breakaway:
+    - {fileID: 4300000, guid: 33744f141d117e9418d4901346ccade2, type: 2}
+    - {fileID: 4300000, guid: 1898eb32a0570794298603b1ffd8b5fd, type: 2}
+    - {fileID: 4300000, guid: 993e419cbed264a448ee572acb8cb1b3, type: 2}
+    hoodHinge: {x: 0, y: 1.16, z: 1.0133849}
+    wheels:
+    - {fileID: 4300000, guid: 92e64f48d5ecd5d4d8e6e3d99e293cf0, type: 2}
+    - {fileID: 4300000, guid: ab1aa27be1b720e4eb7fb72ef38665e1, type: 2}
+    - {fileID: 4300000, guid: 23053ed41759d8b44b5ac19e949da0cb, type: 2}
+    - {fileID: 4300000, guid: bfc5dba43cbf24e41a0419363ba7dee7, type: 2}
+    materials:
+    - {fileID: 2100000, guid: 503ac27ff3d343444bebc6b266fcb2e8, type: 2}
+    - {fileID: 2100000, guid: d125a230d9edef645a00b5fa38f0e708, type: 2}
+    wheelCenters:
+    - {x: -0.8685225, y: 0.3824086, z: 1.632831}
+    - {x: 0.9465546, y: 0.3824086, z: 1.6328291}
+    - {x: -0.8685224, y: 0.3824086, z: -1.6081603}
+    - {x: 0.9465543, y: 0.3824086, z: -1.6081599}
+    leftHinge: {x: -1.1007352, y: 0.98200744, z: 0.96084803}
+    rightHinge: {x: 1.1007348, y: 0.98200744, z: 0.9608493}
+    entry: {x: -1.6276221, y: 0.000000039115548, z: -0.40522587}
+    passengerEntry: {x: 1.6276201, y: 0.00000004377216, z: -0.40522575}
+    bounds:
+      m_Center: {x: -0.0028057694, y: 0.91373515, z: 0.073735476}
+      m_Extent: {x: 1.1980784, y: 0.8998052, z: 2.8496494}
+    roof: 1.8135403
+  host: {fileID: 100108, guid: b1fe671aaadc6f743b57d716c7f153ff, type: 3}
+  guest: {fileID: 100050, guid: 3fc686f8b47a30349a1d2bcef7c879d2, type: 3}
+  aircraft:
+  - {fileID: 3225034664409823504, guid: 92624006fff747546ae323a2efe7394a, type: 3}
+  - {fileID: 3619066083566740575, guid: efac3f233e82e6b4a94403da86168f16, type: 3}
+  - {fileID: 6326157594967103866, guid: b2047ac981fd4c549a2037db2611e28b, type: 3}
+  - {fileID: 5956157838544889500, guid: 5d229f22aedee734290c64d1fc224e2e, type: 3}
+  - {fileID: 2512165044866669851, guid: 628465c9e9feee4499431902774ec157, type: 3}
