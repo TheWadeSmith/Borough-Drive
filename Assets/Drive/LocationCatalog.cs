@@ -101,19 +101,9 @@ public static class LocationCatalog
     public static DriveLocation ReadArea(string file,byte[] verifiedDigest=null){
         if(new FileInfo(file).Length>16L*1024*1024*1024)throw new InvalidDataException("Location package exceeds 16 GiB");
         using var archive=System.IO.Compression.ZipFile.OpenRead(file);
-        bool municipal=archive.GetEntry("Town/sources.json")!=null;
-        long maxBytes=(municipal?16384L:512L)*1024*1024;
-        // Six street finishes and three regional trims can each contribute three maps.
-        const int districtEntries=80+3*(6+3);
-        // Count each approved finish and one optional municipal road survey. All previous
-        // limits continue to apply to the rest of the location package.
-        var optionalEntries=new HashSet<string>(StringComparer.Ordinal);
-        foreach(var entry in archive.Entries){
-            if(System.Text.RegularExpressions.Regex.IsMatch(entry.FullName,
-                @"^(?:Finishes/(?:(?:brownstoneashlar|limestoneband|canvaswine|coursedstone|limestucco)-(?:color|normal|surface)|(?:canvasspruce|canvasflax|buffarch|ivoryenamel|ironenamel|umberenamel|ivorybase|ironbase|umberbase)-color)\.png|Sources/area-[a-z0-9-]+-[a-f0-9]{10}-road-survey\.json\.gz)$"))
-                optionalEntries.Add(entry.FullName.EndsWith("-road-survey.json.gz",StringComparison.Ordinal) ? "road survey" : entry.FullName);
-        }
-        if(new FileInfo(file).Length>maxBytes||archive.Entries.Count>(municipal?16464:districtEntries)+optionalEntries.Count)throw new InvalidDataException("Location package exceeds its size limit");
+        // The largest town can include 16,384 geometry pages plus shared assets and source records.
+        const int maxArchiveEntries=16384+128;
+        if(archive.Entries.Count>maxArchiveEntries)throw new InvalidDataException("Location package contains too many files");
         foreach(var entry in GeneratedArea.Required)if(archive.GetEntry(entry)==null)throw new InvalidDataException("Missing "+entry);
         var d=JsonUtility.FromJson<DriveLocation>(System.Text.Encoding.UTF8.GetString(GeneratedArea.Read(archive,"location.json",4096)));
         if(d==null||d.schema!=1||string.IsNullOrEmpty(d.id)||!System.Text.RegularExpressions.Regex.IsMatch(d.id,@"^[a-z][a-z0-9-]{1,47}$")||
