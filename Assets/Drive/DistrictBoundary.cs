@@ -7,13 +7,14 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-// World X/Z contours shared by the limits for walking, driving, flying and edge mist.
+// World X/Z contours shared by the limits for walking, driving and edge mist.
 public sealed class DistrictBoundary : MonoBehaviour
 {
     const int VertexLimit=40000;
     readonly List<Vector2[]> rings=new();
     float halfX,halfZ;
     Mesh wall;
+    public Collider WallCollider {get;private set;}
     public Texture2D DistanceField {get;private set;}
     public bool UsesMappedOutline {get;private set;}
 
@@ -209,7 +210,8 @@ public sealed class DistrictBoundary : MonoBehaviour
         }
         wall=new Mesh{name="Map boundary",indexFormat=IndexFormat.UInt32};
         wall.SetVertices(vertices);wall.SetTriangles(faces,0);
-        gameObject.AddComponent<MeshCollider>().sharedMesh=wall;
+        var collider=gameObject.AddComponent<MeshCollider>();
+        collider.sharedMesh=wall;WallCollider=collider;
     }
 
     Texture2D BakeDistanceField()

@@ -3,38 +3,23 @@ using UnityEngine.InputSystem;
 
 public sealed partial class FootDriver {
     internal CityAircraft Aircraft {get;private set;}
-    Vector3 returnPoint;
     float orbitYaw,orbitPitch,lastOrbit;
     internal string SpawnAircraft(int type){
         if(type<0||type>=CityFleet.AircraftNames.Length)return "Unknown aircraft.";
         if(Health==0||request!=0||Mode!=DriverMode.Driving&&Mode!=DriverMode.Walking)return "Finish your current action before requesting an aircraft.";
-        bool street=CityAircraft.StreetPlane(type);
-        if(session.Car.Speed>1.2f&&!Out)return street?"Stop the car before requesting a plane.":"Stop the car to transfer to the airstrip.";
-        if(!street&&session.Link.Together&&session.Link.Friend.ride==1)return "Let your passenger out before transferring.";
-        if(!CityAircraft.Locate(session.Map,Position,type,session.Link.IsGuest,out var center,out var direction,Heading))return street?"No clear street nearby for this plane. Try a wider, quieter road.":"There is no clear airstrip of that size in this area.";
-        if(!street&&(Aircraft==null||CityAircraft.StreetPlane(Aircraft.Type)||Mode==DriverMode.Driving||Vector3.Distance(actor.position,Aircraft.Door)>10))
-            returnPoint=Out?Position:session.Car.transform.TransformPoint(CityFleet.Road(session.Car.ModelType).entry);
+        if(session.Car.Speed>1.2f&&!Out)return "Stop the car before requesting an aircraft.";
+        if(!CityAircraft.Locate(session.Map,Position,type,Heading,out var center,out var direction))
+            return "No clear street nearby for this aircraft. Try a wider, quieter road.";
         var old=Aircraft;Aircraft=new CityAircraft(transform,session.Map,type,center,direction);old?.Dispose();
         Physics.SyncTransforms();
-        if(street){
-            string note=CityFleet.AircraftNames[type]+" on street · "+Mathf.RoundToInt(Vector3.Distance(Position,center))+" m";
-            session.GetComponent<DriveHud>()?.StreetPlaneNotice(note);return note;
-        }
-        StandAt(Aircraft.Door);
-        return (session.Car.PadActive?BoroughPad.West+" to board ":"F to board ")+CityFleet.AircraftNames[type]+". "+(session.Car.PadActive?BoroughPad.East:"B")+" beside the aircraft returns you to the street.";
+        string note=CityFleet.AircraftNames[type]+" on street · "+Mathf.RoundToInt(Vector3.Distance(Position,center))+" m";
+        session.GetComponent<DriveHud>()?.StreetAircraftNotice(note);return note;
     }
     void StandAt(Vector3 p){
         Holster();controller.enabled=false;actor.SetParent(transform,true);actor.position=p+Vector3.up*.07f;
         rig?.Upright();EnsureRig();rig.Visible(true);Mode=DriverMode.Walking;Ride=0;Seated=0;Door=0;
         Speed=0;vertical=-1.8f;planarVelocity=Vector3.zero;session.Car.SetAway(true);
         controller.enabled=true;yaw=actor.eulerAngles.y;pitch=6;
-    }
-    void ReturnFromStrip(){
-        for(int ring=0;ring<=3;ring++)for(int side=0;side<(ring==0?1:8);side++){
-            var at=returnPoint+Quaternion.Euler(0,45*side,0)*Vector3.forward*(ring*.9f);
-            if(Floor(at,out var foot)&&Free(foot)){StandAt(foot);return;}
-        }
-        Show("The street transfer point is blocked.");
     }
     bool BoardAircraft(){
         if(Aircraft==null||Mode!=DriverMode.Walking||(actor.position-Aircraft.Door).sqrMagnitude>11)return false;
@@ -47,11 +32,15 @@ public sealed partial class FootDriver {
     bool ExitAircraft(){
         if(!Aircraft.Grounded||Aircraft.Speed>1){Show("Land and stop before exiting.");return false;}
         var hull=Aircraft.hull;
+        var boundary=session.Map.Boundary;
+        if(boundary&&!boundary.Contains(new Vector2(hull.position.x,hull.position.z))){
+            Show("Return inside the map before exiting.");return false;
+        }
         foreach(float distance in ExitDistances)foreach(float side in ExitSides){
             var p=hull.TransformPoint(new Vector3(side*distance,0,Aircraft.PilotSeat.z));
             if(!Physics.Raycast(p+Vector3.up*2,Vector3.down,out var hit,4.5f,1,QueryTriggerInteraction.Ignore)||hit.normal.y<.72f)continue;
             Vector3 foot=hit.point+Vector3.up*.045f;
-            if(!Free(foot))continue;
+            if(!Free(foot)||boundary&&!boundary.Contains(new Vector2(foot.x,foot.z),.5f))continue;
             Aircraft.Park();StandAt(foot);return true;
         }
         Show("No clear footing beside the aircraft. Taxi to a clear surface.");return false;

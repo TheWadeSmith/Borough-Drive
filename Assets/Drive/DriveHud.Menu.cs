@@ -87,7 +87,7 @@ public partial class DriveHud
                 Row(row,new Rect(left+(row%2)*(cw+10),top+(row/2)*47,cw,40),CityFleet.AircraftNames[a]);
             }
             Row(DriveCar.Models.Length+CityFleet.AircraftNames.Length,new Rect(left,top+((DriveCar.Models.Length+CityFleet.AircraftNames.Length+1)/2)*47,sw,40),"Back to vehicle");
-            hint="Choose a vehicle. Planes spawn on a clear street nearby.";
+            hint="Choose a vehicle. Aircraft spawn on a clear street nearby.";
         }else if(tuningOpen){
             for(int i=0;i<CarTuning.Names.Length;i++){
                 var setting=(CarTuning.Setting)i;

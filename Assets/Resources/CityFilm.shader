@@ -67,7 +67,7 @@ Shader "Hidden/Borough/CityFilm" {
         float veil=(ray/12)*radial*(1-light.a*.83)*smoothstep(3,22,z);
         c+=float3(1,.78,.49)*veil*(_SunScreen.z==1?.14:.25);
     }
-    if(_MapEdge.w>.5){
+    if(abs(_MapEdge.w)>.5){
         float2 ndc=depthUV(uv)*2-1;
         float3 ray=_ViewForward+ndc.x*_ViewRight+ndc.y*_ViewUp;
         // Integrate towards the edge in view. A street parallel to a boundary stays clear.
@@ -98,7 +98,7 @@ Shader "Hidden/Borough/CityFilm" {
             scenicHaze=.32*smoothstep(-4,32,-remaining)*saturate(extension/25);
             remaining+=extension;
         }
-        float edge=max(scenicHaze,1-smoothstep(.8,_MapEdge.z,remaining));
+        float edge=_MapEdge.w>0?max(scenicHaze,1-smoothstep(.8,_MapEdge.z,remaining)):0;
         if(edge>.0001){
             float3 dir=normalize(ray);
             float horizon=1-smoothstep(.025,.29,dir.y);

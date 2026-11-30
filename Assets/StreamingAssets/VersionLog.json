@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.3",
+      "title": "Road takeoffs and open skies",
+      "notes": [
+        "All five aircraft spawn on a clear road nearby. Walk to the aircraft and board it from the street.",
+        "Fly beyond the map boundary and return on your own heading. Come back inside the map to land and get out.",
+        "Both players need this update to fly together in multiplayer."
+      ]
+    },
+    {
       "version": "1.23.2",
       "title": "Custom boundaries and a version log",
       "notes": [

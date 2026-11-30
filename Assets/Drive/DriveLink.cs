@@ -13,7 +13,7 @@ public partial class DriveLink : MonoBehaviour
     public const int Port=47778;
     const int FrameSize=131+DriverPresence.Size+FlightPose.Bytes,MaxFrame=FrameSize+317+StreetTraffic.Capacity*49+48+129+255*21+PedestrianCrowd.MaxRecords*(25+11*14);
     const uint Magic=0x33445242;
-    const ushort Version=32;
+    const ushort Version=33;
     // Host publishes its selected pack. Guest publishes a suggestion only on
     // confirmation, and echoes whether it has the exact pack the host selected.
     internal ulong? TravelChoice {get;set;}
@@ -255,6 +255,7 @@ public partial class DriveLink : MonoBehaviour
             return true;
         }
         if(!s.driver.ValidIn(Session.Map))return false;
+        if(s.driver.mode==DriverMode.Flying&&(s.driver.position-s.flight.position).sqrMagnitude>64)return false;
         ulong? offered=(travel&1)!=0?choice:(ulong?)null;
         if(FriendChoice!=offered){
             FriendChoice=offered;
@@ -393,12 +394,12 @@ public class RemoteCoupe : MonoBehaviour
     }
     void OnDestroy(){Plane?.Dispose();model?.Dispose();if(avatar)Destroy(avatar.gameObject);}
     public void Step(Vector3 p,Quaternion q,DriveLink.Snapshot s){
-        if(Plane!=null&&(s.flight.kind!=Plane.Type+1||(s.flight.strip-Plane.State.strip).sqrMagnitude>.01f)){
+        if(Plane!=null&&(s.flight.kind!=Plane.Type+1||(s.flight.launch-Plane.State.launch).sqrMagnitude>.01f)){
             if(avatar&&avatar.parent==Plane.hull)avatar.SetParent(null,true);
             Plane.Dispose();Plane=null;
         }
         if(s.flight.kind!=0){
-            Plane??=new CityAircraft(session.transform,session.Map,s.flight.kind-1,s.flight.strip,s.flight.stripYaw);
+            Plane??=new CityAircraft(session.transform,session.Map,s.flight.kind-1,s.flight.launch,s.flight.launchYaw);
             Plane.Remote(s.flight,Time.fixedDeltaTime);
         }
         bool pilot=s.driver.mode==DriverMode.Flying&&Plane!=null;

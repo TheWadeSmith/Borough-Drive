@@ -217,7 +217,7 @@ public sealed partial class CollectionPlayCheck:MonoBehaviour {
     IEnumerator Flights(bool pair,int first=0,int count=4){
         for(int type=first;type<first+count;type++){
             string result=s.Foot.SpawnAircraft(type);Require(s.Foot.Aircraft?.Type==type,result);
-            if(CityAircraft.StreetPlane(type)){
+            {
                 if(s.Foot.Mode==DriverMode.Driving){yield return Tap(Key.F);yield return WaitFor(()=>s.Foot.Mode==DriverMode.Walking,"leave car");}
                 Stand(s.Foot.Aircraft.Door,s.Foot.Aircraft.hull.rotation);
             }

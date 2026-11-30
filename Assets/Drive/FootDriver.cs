@@ -183,7 +183,6 @@ public sealed partial class FootDriver : MonoBehaviour
         if(k?.uKey.wasPressedThisFrame==true)Unstuck();
         if(k?.fKey.wasPressedThisFrame==true||pad?.buttonWest.wasPressedThisFrame==true)Interact();
         if(Mode==DriverMode.Flying){Fly(Application.isFocused?k:DriveSmoke.CheckKeyboard);return;}
-        if(Mode==DriverMode.Walking&&Aircraft!=null&&!CityAircraft.StreetPlane(Aircraft.Type)&&(k?.bKey.wasPressedThisFrame==true||pad?.buttonEast.wasPressedThisFrame==true)&&(Vector3.Distance(actor.position,Aircraft.Door)<10||Vector3.Distance(actor.position,Aircraft.State.strip)<55)){ReturnFromStrip();return;}
         if(k?.gKey.wasPressedThisFrame==true||pad?.dpad.up.wasPressedThisFrame==true)PassengerInteract();
         if(!Out){SeatDriver();return;}
         if(Mode==DriverMode.Passenger){PassengerLook();return;}

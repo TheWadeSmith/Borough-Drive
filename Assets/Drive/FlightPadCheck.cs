@@ -93,6 +93,11 @@ public sealed class FlightPadCheck : MonoBehaviour {
             else{yield return Until(()=>File.Exists(port),"Pilot ready",90);session.Link.Join("127.0.0.1",int.Parse(File.ReadAllText(port)));}
             yield return Until(()=>session.Link.Together&&session.Link.FramesReceived>5,"Connected",90);
         }
+        if(DriverCareer.Arg("-flightBoundaryCheck")=="yes"){
+            if(observer)yield return ObserveBoundaries();
+            else yield return CheckBoundaries();
+            Note("PASS");Application.Quit();yield break;
+        }
         if(observer){yield return Observe();Application.Quit();yield break;}
         yield return Tap(GamepadButton.Start);yield return Until(()=>session.Car.Paused,"Pause menu");
         yield return Tap(GamepadButton.RightShoulder);yield return Tap(GamepadButton.DpadUp);yield return Tap(GamepadButton.South);
@@ -113,8 +118,8 @@ public sealed class FlightPadCheck : MonoBehaviour {
         yield return new WaitForSecondsRealtime(.45f);yield return Tap(GamepadButton.South);
         yield return Until(()=>session.Foot.Aircraft?.Type==Kind&&!session.Car.Paused,"Aircraft spawned");
         craft=session.Foot.Aircraft;
-        if(!helicopter){
-            Require(session.Foot.Mode==requestMode&&Vector3.Distance(session.Foot.Position,requestPosition)<1,"Plane request kept player in place");
+        {
+            Require(session.Foot.Mode==requestMode&&Vector3.Distance(session.Foot.Position,requestPosition)<1,"Aircraft request kept player in place");
             RoadProof(craft,"Spawn");
             if(session.Foot.Mode==DriverMode.Driving){yield return Tap(GamepadButton.West);yield return Until(()=>session.Foot.Mode==DriverMode.Walking,"Leave car");}
             float end=Time.realtimeSinceStartup+65;
@@ -130,7 +135,7 @@ public sealed class FlightPadCheck : MonoBehaviour {
                 yield return null;
             }
             Input(default);
-            Require(Vector3.Distance(session.Foot.Position,craft.Door)<3.3f,"Reached street plane");
+            Require(Vector3.Distance(session.Foot.Position,craft.Door)<3.3f,"Reached street aircraft");
         }
         yield return new WaitForSecondsRealtime(.35f);
         yield return Tap(GamepadButton.West);yield return Until(()=>session.Foot.Mode==DriverMode.Flying,"Board");
@@ -156,10 +161,9 @@ public sealed class FlightPadCheck : MonoBehaviour {
             Input(new GamepadState{leftTrigger=1,leftStick=new Vector2(0,.65f)}.WithButton(GamepadButton.South),Key.LeftCtrl,Key.S,Key.LeftShift);
         }
         yield return Until(()=>craft.Grounded,"Touchdown",65);
-        var landing=Quaternion.Euler(0,-craft.State.stripYaw,0)*(craft.hull.position-craft.State.strip);
+        var landing=Quaternion.Euler(0,-craft.State.launchYaw,0)*(craft.hull.position-craft.State.launch);
         Note("Touchdown offset "+landing+" speed="+craft.Speed);
-        if(helicopter)Require(Mathf.Abs(landing.x)<8.4f&&Mathf.Abs(landing.y)<.3f&&Mathf.Abs(landing.z)<8.6f,"Touchdown on pad");
-        else RoadProof(craft,"Landing");
+        RoadProof(craft,"Landing");
         if(!helicopter)Require(craft.Speed>5,"Plane rolled on street");
         Input(new GamepadState{leftTrigger=1}.WithButton(GamepadButton.South),Key.S,Key.LeftShift);
         yield return Until(()=>craft.Speed<.5f,"Ground stop",45);
@@ -169,8 +173,8 @@ public sealed class FlightPadCheck : MonoBehaviour {
         yield return Tap(GamepadButton.West);yield return Until(()=>session.Foot.Mode==DriverMode.Walking,"Exit");
         if(paired)yield return Until(()=>File.Exists(Path.Combine(folder,"peer-pass")),"Observer confirmed",60);
         yield return new WaitForSecondsRealtime(.6f);
-        var doorPosition=session.Foot.Position;yield return Tap(GamepadButton.East);if(helicopter)Require(Vector3.Distance(doorPosition,session.Foot.Position)>2,"Street transfer");
-        else Require(Vector3.Distance(doorPosition,session.Foot.Position)<1,"Street exit remained beside plane");
+        var doorPosition=session.Foot.Position;yield return Tap(GamepadButton.East);
+        Require(Vector3.Distance(doorPosition,session.Foot.Position)<1,"Street exit remained beside aircraft");
         yield return new WaitForSecondsRealtime(.4f);recording=false;sound?.Finish();
         if(DriverCareer.Arg("-flightControls")=="yes"){
             yield return Tap(GamepadButton.Start);
@@ -184,16 +188,95 @@ public sealed class FlightPadCheck : MonoBehaviour {
         }
         Note("PASS");yield return null;Application.Quit();
     }
+    IEnumerator CheckBoundaries(){
+        Require(session.Location.id=="frederick","Downtown Frederick");
+        foreach(int kind in new[]{1,2,3,0,CityAircraft.Helicopter}){
+            Vector3 at=session.Foot.Position;var mode=session.Foot.Mode;
+            string result=session.Foot.SpawnAircraft(kind);
+            craft=session.Foot.Aircraft;
+            Require(craft?.Type==kind&&craft.Grounded,result);
+            Require(session.Foot.Mode==mode&&Vector3.Distance(at,session.Foot.Position)<.1f,"Aircraft request leaves player in place");
+            RoadProof(craft,CityFleet.AircraftNames[kind]);
+            yield return Until(()=>File.Exists(Path.Combine(folder,"road-"+kind)),"Peer road spawn "+kind);
+        }
+        yield return Tap(GamepadButton.West);
+        yield return Until(()=>session.Foot.Mode==DriverMode.Walking,"Leave car");
+        foreach(int kind in new[]{CityAircraft.Helicopter,0}){
+            if(craft.Type!=kind){
+                string result=session.Foot.SpawnAircraft(kind);craft=session.Foot.Aircraft;
+                Require(craft.Type==kind,result);
+            }
+            // Start next to the selected aircraft for this focused boundary case.
+            PutAtDoor();
+            yield return Tap(GamepadButton.West);
+            yield return Until(()=>session.Foot.Mode==DriverMode.Flying,"Board "+kind);
+            bool heli=kind==CityAircraft.Helicopter;
+            Input(heli?new GamepadState{rightTrigger=1}:new GamepadState{rightTrigger=1,leftStick=new Vector2(0,-.7f)});
+            yield return Until(()=>!craft.Grounded&&craft.HeightAboveGround>2,"Road takeoff "+kind);
+            Input(default);
+            var map=session.Map;
+            float air=map.ground.Height(map.WorldX-15,0)+80;
+            var headingField=typeof(CityAircraft).GetField("heading",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            headingField.SetValue(craft,90f);
+            craft.hull.SetPositionAndRotation(new Vector3(map.WorldX-18,air,0),Quaternion.Euler(0,90,0));
+            Input(heli?new GamepadState{leftStick=new Vector2(0,1)}:default);
+            yield return Until(()=>craft.hull.position.x>map.WorldX+110,"Cleared invisible wall "+kind,20);
+            Require(Mathf.Abs(Mathf.DeltaAngle(craft.hull.eulerAngles.y,90))<2,"Heading remains under pilot control");
+            float far=Mathf.Max(915,map.WorldX+140);
+            yield return Until(()=>craft.hull.position.x>far,"Beyond previous peer validation limit "+kind,55);
+            Require(!craft.Grounded&&!craft.HasGroundBelow,"No landing surface in open air");
+            yield return Until(()=>File.Exists(Path.Combine(folder,"outside-"+kind)),"Peer saw outside flight "+kind,8);
+            Input(new GamepadState{leftStick=heli?Vector2.zero:new Vector2(1,0)}.WithButton(GamepadButton.RightShoulder));
+            yield return Until(()=>Mathf.Abs(Mathf.DeltaAngle(craft.hull.eulerAngles.y,270))<4,"Pilot U-turn "+kind,12);
+            Input(heli?new GamepadState{leftStick=new Vector2(0,1)}:default);
+            yield return Until(()=>map.Boundary.Contains(new Vector2(craft.hull.position.x,craft.hull.position.z)),"Re-entered district "+kind,55);
+            yield return new WaitForSecondsRealtime(.35f);
+            File.WriteAllText(Path.Combine(folder,"inside-"+kind),"ok");
+            Input(default);
+            if(!heli)break;
+            // After the boundary checks, restore the helicopter above its real
+            // launch road to check normal touchdown and exit before the plane run.
+            yield return Until(()=>craft.Speed<.1f,"Helicopter hover before approach");
+            var pose=craft.State;
+            craft.hull.SetPositionAndRotation(pose.launch+Vector3.up*7,Quaternion.Euler(0,pose.launchYaw,0));
+            yield return new WaitForSecondsRealtime(.5f);
+            Input(new GamepadState{leftTrigger=.7f});
+            yield return Until(()=>craft.Grounded,"Helicopter returned to road surface");
+            Input(default);RoadProof(craft,"Helicopter landing");
+            yield return Tap(GamepadButton.West);yield return Until(()=>session.Foot.Mode==DriverMode.Walking,"Helicopter exit");
+        }
+    }
+    void PutAtDoor(){
+        var actor=session.Foot.Avatar;
+        var controller=actor.GetComponent<CharacterController>();controller.enabled=false;
+        actor.position=craft.Door+Vector3.up*.07f;controller.enabled=true;Physics.SyncTransforms();
+    }
+    IEnumerator ObserveBoundaries(){
+        foreach(int kind in new[]{1,2,3,0,CityAircraft.Helicopter}){
+            yield return Until(()=>session.Link.Peer?.Plane?.Type==kind,"Peer aircraft "+kind,45);
+            RoadProof(session.Link.Peer.Plane,"Peer spawn "+kind);
+            File.WriteAllText(Path.Combine(folder,"road-"+kind),"ok");
+        }
+        foreach(int kind in new[]{CityAircraft.Helicopter,0}){
+            float far=Mathf.Max(910,session.Map.WorldX+135);
+            yield return Until(()=>session.Link.Peer?.Plane?.Type==kind&&session.Link.Peer.Plane.hull.position.x>far&&
+                session.Link.Friend.mode==DriverMode.Flying&&session.Link.Peer.Avatar.parent==session.Link.Peer.Plane.hull,"Peer cockpit outside "+kind,75);
+            File.WriteAllText(Path.Combine(folder,"outside-"+kind),"ok");
+            yield return Until(()=>File.Exists(Path.Combine(folder,"inside-"+kind))&&session.Link.Together&&
+                session.Link.Peer.Plane.hull.position.x<session.Map.WorldX,"Peer re-entry "+kind,75);
+        }
+    }
     void RoadProof(CityAircraft plane,string stage){
         Require(!GameObject.Find(CityFleet.AircraftNames[plane.Type]+" airstrip"),stage+" no platform");
         var at=plane.hull.position;
         Require(CityAircraft.RoadContact(session.Map,new Vector2(at.x,at.z),out var contact)&&Mathf.Abs(at.y-contact.point.y)<.15f,stage+" on mapped road surface");
+        if(stage!="Landing"&&stage!="Helicopter landing")Require(CityAircraft.RoadSupports(session.Map,contact.point,Quaternion.Euler(0,plane.hull.eulerAngles.y,0),plane.Type),stage+" all gear on mapped road");
         Note(stage+" "+contact.collider.name+" wheel datum offset="+(at.y-contact.point.y).ToString("F3")+" m");
     }
     IEnumerator Observe(){
         CityAircraft other=null;
         yield return Until(()=>{other=session.Link.Peer?.Plane;return other!=null&&other.Type==Kind&&session.Link.Friend.mode==DriverMode.Flying;},"Remote aircraft and seated pilot",75);
-        if(!helicopter)RoadProof(other,"Peer spawn");
+        RoadProof(other,"Peer spawn");
         yield return Until(()=>!other.Grounded&&other.Throttle>.3f,"Remote lift and power",60);
         Note("Remote airborne "+other.hull.position+" power="+other.Throttle+" speed="+other.Speed);
         yield return Until(()=>other.Grounded&&other.Speed<1&&session.Link.Friend.mode==DriverMode.Walking,"Remote landing and pilot exit",90);

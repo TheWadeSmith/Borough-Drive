@@ -168,7 +168,7 @@ public sealed partial class CollectionPlayCheck
         string name=CityFleet.AircraftNames[type];
         string result=s.Foot.SpawnAircraft(type);Note(result);
         yield return WaitFor(()=>s.Foot.Aircraft?.Type==type,"spawn "+name);
-        if(CityAircraft.StreetPlane(type)){
+        {
             if(s.Foot.Mode==DriverMode.Driving){yield return Tap(Key.F);yield return WaitFor(()=>s.Foot.Mode==DriverMode.Walking,"leave car");}
             var feet=s.Foot.Avatar.GetComponent<CharacterController>();feet.enabled=false;
             s.Foot.Avatar.position=s.Foot.Aircraft.Door+Vector3.up*.07f;feet.enabled=true;Physics.SyncTransforms();
