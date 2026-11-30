@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.4",
+      "title": "Police on foot",
+      "notes": [
+        "Police reach you faster. When no patrol is nearby, a unit drives in from a road out of view, and a stuck cruiser backs out, tries another way or hands over to a fresh unit.",
+        "Officers leave the cruiser to chase you on foot, walk up to your window at a roadside stop and arrest you when they catch you. Afterwards they walk back and the cruiser rejoins traffic.",
+        "Officers fire only while you flee or are armed, and stop at once when you surrender. Surrender with K or from the Dispatch menu on a controller.",
+        "The police panel shows when an officer is on foot and what they want you to do, with dialogue muted too. Both players need this update to see the same officers in multiplayer."
+      ]
+    },
+    {
       "version": "1.23.3",
       "title": "Road takeoffs and open skies",
       "notes": [

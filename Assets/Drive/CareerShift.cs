@@ -61,6 +61,8 @@ public enum CareerHeat { Clear,Investigate,Signal,Roadside,Pursuit,Backup,Search
     public float heading,backupHeading;
     public int patrolSlot=-1,backupSlot=-1,shotSerial;
     public Vector3 shotStart,shotEnd,officerAt;public bool officerOut;
+    // What the officer on foot is doing, shared with the guest so both players read the same intent.
+    public byte officerTask;public bool officerArmed;
     [NonSerialized] public float nextShot,returnFireUntil;
     [NonSerialized] public float pressure,lastIncidentAt=-1000;
     [NonSerialized] public Vector3 lastIncidentPoint;

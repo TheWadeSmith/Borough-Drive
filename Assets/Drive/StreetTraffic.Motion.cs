@@ -17,28 +17,40 @@ public sealed partial class StreetTraffic
         return slot>=0&&slot<Count&&VehicleTransform(slot)&&!Parked(slot)&&ModelAt(slot)==8&&
             !cars[slot].wear.Burning&&cars[slot].wear.Condition>0&&!cars[slot].wantsOut;
     }
-    internal int FindPatrol(Vector3 near){
+    internal int FindPatrol(Vector3 near,int exclude=-1){
         int best=-1;float distance=float.MaxValue;
         for(int i=0;i<Count;i++){
-            if(!PatrolAvailable(i)||cars[i].responding||IsRidden(i))continue;
+            if(i==exclude||!PatrolAvailable(i)||cars[i].responding||IsRidden(i))continue;
             float d=(cars[i].body.position-near).sqrMagnitude;
             if(d<distance){distance=d;best=i;}
         }
         return best;
     }
-    internal int DispatchPatrol(Vector3 near){
-        int existing=FindPatrol(near);
-        if(existing>=0||Watching||routes.Length==0)return existing;
+    // A routine cruiser this close answers the call; a farther one would take too long, so a unit
+    // enters on a reachable lane just outside the scene instead.
+    const float NearbyPatrol=150,EntryDistance=70;
+    internal int DispatchPatrol(Vector3 near,int exclude=-1){
+        int existing=FindPatrol(near,exclude);
+        if(Watching||routes.Length==0)return existing;
+        if(existing>=0&&(cars[existing].body.position-near).sqrMagnitude<NearbyPatrol*NearbyPatrol)return existing;
+        int entered=EnterPatrol(near);
+        return entered>=0?entered:existing;
+    }
+    int EnterPatrol(Vector3 near){
         // Reserve one real traffic slot for an emergency even with ambient traffic switched off.
         int slot=0;while(slot<Capacity&&(TrafficBody.Model(slot,session.Location.key)!=8||
             slot<Count&&VehicleTransform(slot)))slot++;
         if(slot==Capacity)return -1;
         EnsureSlots(slot+1);var car=cars[slot];float best=float.MaxValue;int route=-1;float distance=0;
+        var eye=near+Vector3.up*1.6f;
         for(int i=0;i<routes.Length;i++){
             var r=routes[i];car.route=i;
             for(int j=0;j<r.points.Length;j+=3){
                 car.distance=j*r.step;var p=Position(car,0);float gap=Vector3.Distance(p,near);
-                float cost=Mathf.Abs(gap-45);if(gap<30||cost>=best)continue;
+                float cost=Mathf.Abs(gap-EntryDistance);if(gap<40||cost>=best)continue;
+                // Enter out of the player's line of sight rather than appearing in view.
+                if(!Physics.Linecast(eye,p+Vector3.up*1.2f,1,QueryTriggerInteraction.Ignore))cost+=60;
+                if(cost>=best)continue;
                 var q=Rotation(car);
                 if(Physics.CheckBox(p+q*car.hull.center,car.hull.size*.53f,q,Physics.AllLayers,QueryTriggerInteraction.Ignore))continue;
                 best=cost;route=i;distance=car.distance;
