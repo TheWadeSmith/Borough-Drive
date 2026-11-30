@@ -1,0 +1,459 @@
+"""Street-facing entrances, window reveals and documented landmark frontage details."""
+import opening_clearance as clearance
+import math
+from shapely.geometry import Point, LineString
+from shapely.geometry.polygon import orient
+from shapely.strtree import STRtree
+
+
+class Frontages:
+    def __init__(self, buildings, roads):
+        self.solids=STRtree([p for _,_,p in buildings])
+        self.roads=STRtree([line for _,_,line,_,_ in roads])
+        self.edges=0
+
+    def frontage(self,a,b):
+        length=math.dist(a,b)
+        if length<.25:return False,False
+        nx,nz=(b[1]-a[1])/length,(a[0]-b[0])/length
+        mid=Point((a[0]+b[0])*.5,(a[1]+b[1])*.5)
+        outside=Point(mid.x+nx*.38,mid.y+nz*.38)
+        party=bool(len(self.solids.query(outside,predicate="within")))
+        if party:return False,True
+        for i in self.roads.query(mid,predicate="dwithin",distance=30):
+            road=self.roads.geometries[i]
+            dest=road.interpolate(road.project(mid))
+            if (dest.x-mid.x)*nx+(dest.y-mid.y)*nz<max(1,mid.distance(dest)*.42):continue
+            if not len(self.solids.query(LineString([outside,dest]),predicate="intersects")):return True,False
+        return False,False
+
+    def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=()):
+        ring=list(orient(poly,1).exterior.coords)
+        if landmark in ("citizens","square","acnb","jeweler"):
+            ring=list(orient(poly.simplify(.17,preserve_topology=True),1).exterior.coords)
+            edges={(a,b):self.frontage(a,b) for a,b in zip(ring,ring[1:])}
+        trim=tuple(round(v*.73) for v in color)
+        eligible=[edge for edge,(front,party) in edges.items() if front and not party and math.dist(*edge)>=3]
+        primary=max(eligible,key=lambda e:math.dist(*e),default=None)
+        metal=(55,61,60)
+        for a,b in zip(ring,ring[1:]):
+            length=math.dist(a,b)
+            if (a,b) in reserved:continue
+            short_corner=landmark in ("delmonico","pavilion","criterion")
+            if length<(.28 if short_corner else 1.8) or not edges.get((a,b),(False,False))[0]:continue
+            dx,dz=(b[0]-a[0])/length,(b[1]-a[1])/length
+            nx,nz=dz,-dx
+            self.edges+=1
+            g=group("Architectural relief",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
+            def vertex(u,y,d):return (a[0]+dx*u+nx*d,y,a[1]+dz*u+nz*d)
+            def panel(points,col,material=0,uvs=None):
+                # A clockwise elevation faces the street. Triangulate convex panels only.
+                verts=[vertex(*pt) for pt in points]
+                face(g,verts,uvs if uvs is not None else [(u,y) for u,y,d in points],col,material,[v for i in range(1,len(verts)-1) for v in (0,i,i+1)])
+            def box(l,r,lo,hi,d,col,back=.008,material=0):
+                if hi<=lo or r<=l:return
+                panel([(l,lo,d),(l,hi,d),(r,hi,d),(r,lo,d)],col,material)
+                shade=tuple(round(v*.78) for v in col)
+                wrap=material if material>=64 else 0
+                inset=abs(d-back) if wrap else 0
+                panel([(l,hi,d),(l,hi,back),(r,hi,back),(r,hi,d)],col,wrap,[(l,hi),(l,hi+inset),(r,hi+inset),(r,hi)])
+                panel([(l,lo,back),(l,hi,back),(l,hi,d),(l,lo,d)],shade,wrap,[(l-inset,lo),(l-inset,hi),(l,hi),(l,lo)])
+                panel([(r,lo,d),(r,hi,d),(r,hi,back),(r,lo,back)],shade,wrap,[(r,lo),(r,hi),(r+inset,hi),(r+inset,lo)])
+                panel([(l,lo,back),(l,lo,d),(r,lo,d),(r,lo,back)],shade,wrap,[(l,lo-inset),(l,lo),(r,lo),(r,lo-inset)])
+            def arch(center,half,lo,spring,d,col,material=0):
+                points=[(center-half,lo,d)]
+                for i in range(13):
+                    angle=math.pi*(1-i/12)
+                    points.append((center+half*math.cos(angle),spring+half*math.sin(angle),d))
+                points.append((center+half,lo,d))
+                panel(points,col,material)
+            def column(u,lo,hi,r):
+                for i in range(10):
+                    a1=math.pi*i/10;a2=math.pi*(i+1)/10
+                    l=u-r*math.cos(a1);rr=u-r*math.cos(a2)
+                    dl=.07+r*math.sin(a1);dr=.07+r*math.sin(a2)
+                    panel([(l,lo,dl),(l,hi,dl),(rr,hi,dr),(rr,lo,dr)],color)
+                box(u-r*1.18,u+r*1.18,lo,lo+.18,r+.12,color)
+                box(u-r*1.28,u+r*1.28,hi-.20,hi,r+.16,color)
+            def sash(l,r,lo,hi,d):
+                box(l,r,lo,hi,d,(52,70,70),back=d-.045,material=23)
+                mid=(r+l)*.5
+                box(mid-.034,mid+.034,lo,hi,d+.025,metal,back=d)
+                rail=lo+(hi-lo)*.68
+                box(l,mid-.034,rail,rail+.065,d+.025,metal,back=d)
+                box(mid+.034,r,rail,rail+.065,d+.025,metal,back=d)
+
+            if landmark in ("criterion","pavilion"):
+                # Historic England 1265753 and 1226674. The Pavilion's long
+                # street fronts have giant porticos and mezzanine oculi.
+                pavilion=landmark=="pavilion"
+                ornate=(nx<.35 or nz<-.35) if pavilion else nz>.35
+                if length<2.2:
+                    for lo,hi,d in ((.015,.032,.15),(.296,.31,.38),(.706,.717,.27),(.936,.95,.44)):
+                        box(0,length,height*lo,height*hi,d,color)
+                    continue
+                stone=color;dark=(58,68,70)
+                ground_top=height*.30
+                box(.01,length-.01,.18,height,.045,stone)
+                box(.01,length-.01,.18,.55,.18,trim)
+                bays=max(1,round(length/(4.2 if pavilion else 3.8)))
+                if pavilion and ornate and length>30:bays=9 if nz<-.6 else 11
+                if not pavilion and nz>.72 and length>15:bays=5
+                pitch=length/bays
+                for j in range(bays):
+                    u=(j+.5)*pitch;r=min(1.49,pitch*.37)
+                    arch(u,r,.24,ground_top-r-.27,.12,dark,23)
+                    spring=ground_top-r-.27
+                    # Glazed storefront under the original arched stone opening.
+                    # Jambs, voussoirs and the fanlight have separate shadow planes.
+                    for side in (-1,1):
+                        edge=u+side*r
+                        box(edge-.085,edge+.085,.22,spring,.27,stone,back=.09)
+                    for k in range(13):
+                        aa=k*math.pi/13+.008;bb=(k+1)*math.pi/13-.008
+                        def at(angle,radius,d):return (u+math.cos(angle)*radius,spring+math.sin(angle)*radius,d)
+                        panel([at(bb,r+.14,.28),at(aa,r+.14,.28),at(aa,r,.28),at(bb,r,.28)],stone)
+                        panel([at(bb,r,.28),at(aa,r,.28),at(aa,r,.12),at(bb,r,.12)],trim)
+                    frame=(66,71,68)
+                    box(u-r+.08,u+r-.08,.21,.48,.21,trim,back=.09)
+                    box(u-r+.05,u+r-.05,spring-.075,spring+.035,.205,frame,back=.09)
+                    transom=min(spring-.22,2.75)
+                    box(u-r+.05,u+r-.05,transom,transom+.09,.202,frame,back=.09)
+                    for offset in (-.40,.40):
+                        bar=u+r*offset
+                        box(bar-.033,bar+.033,.48,spring,.19,frame,back=.09)
+                    if j==bays//2 or j==0:
+                        box(u-r*.38,u+r*.38,.19,transom,.157,(77,90,90),back=.11,material=23)
+                        box(u-.025,u+.025,.19,transom,.19,frame,back=.13)
+                        for side in (-1,1):
+                            box(u+side*.12-.018,u+side*.12+.018,.90,1.38,.25,(163,150,116),back=.16)
+                    for offset in (-.50,0,.50):
+                        bar=u+r*offset
+                        box(bar-.026,bar+.026,spring,spring+math.sqrt(r*r-(r*offset)**2)-.06,.18,frame,back=.10)
+                    if pavilion and ornate:
+                        arch(u,r,height*.34,height*.68-r,.12,dark,23)
+                        box(u-.035,u+.035,height*.34,height*.62,.165,metal,back=.10)
+                        cy=height*.63;ry=min(.75,pitch*.16)
+                        for rad,depth,tone in ((ry+.14,.135,trim),(ry,.15,dark)):
+                            panel([(u+rad*math.cos(-i*math.tau/20),cy+rad*math.sin(-i*math.tau/20),depth) for i in range(20)],tone)
+                        sash(u-r*.77,u+r*.77,height*.76,height*.90,.14)
+                        if j<bays-1:column((j+1)*pitch,height*.33,height*.68,min(.23,pitch*.055))
+                    else:
+                        sash(u-r,u+r,height*.38,height*.56,.14)
+                        arch(u,r,height*.65,height*.89-r,.14,dark,23)
+                    if j and ornate:
+                        column(j*pitch,height*(.48 if pavilion else .62),height*.92,min(.37,pitch*.083))
+                for level,thickness,projection in ((.30,.26,.53),(.71 if pavilion else .60,.19,.33),(.94,.36,.55)):
+                    box(.015,length-.015,height*level,height*level+thickness,projection,stone)
+                if ornate:
+                    for j in range(max(1,round(length/.82))):
+                        u=(j+.5)*length/max(1,round(length/.82))
+                        box(u-.09,u+.09,height*.94-.18,height*.94,.34,trim)
+                    if pavilion:
+                        box(.04,length-.04,height*.30+.79,height*.30+.88,.50,stone,back=.34)
+                        for j in range(round(length/.55)):
+                            u=(j+.5)*length/round(length/.55)
+                            box(u-.075,u+.075,height*.30+.26,height*.30+.79,.46,stone,back=.34)
+                if ornate and length>9:
+                    span=min(length*.40,15) if pavilion else min(pitch,4.8)
+                    centers=[length*.5] if pavilion else [pitch*.5,length-pitch*.5]
+                    for u in centers:
+                        peak=height+min(2.1,span*.21)
+                        panel([(u-span*.5,height*.96,.62),(u,peak,.62),(u+span*.5,height*.96,.62)],stone)
+                        for sign in (-1,1):
+                            far=u+sign*span*.5
+                            slope=[(far,height*.96,.66),(u,peak+.03,.66),(u,peak+.03,-.9),(far,height*.96,-.9)]
+                            panel(slope[::-1] if sign<0 else slope,trim)
+                        if pavilion:
+                            for off in (-.46,-.155,.155,.46):column(u+off*span,height*.48,height*.94,.38)
+                        else:
+                            box(max(.02,u-span*.50),min(length-.02,u+span*.50),3.4,3.66,1.28,(73,77,72))
+                continue
+
+            if length>=3 and landmark not in ("citizens","square","jeweler","acnb","exchange","delmonico","tower","treasury","inn"):
+                hotel=landmark in ("indigo","express")
+                indigo=landmark=="indigo"
+                hanover=landmark=="hanover"
+                top=min(height-.18,6.2 if indigo else 5.35 if hanover else 4.3 if hotel else 3.68)
+                signs=[s for s in tenants if tuple(s["edge"][0])==a and tuple(s["edge"][1])==b]
+                def glass(points):
+                    tile=group("Storefront glazing",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
+                    face(tile,[vertex(*pt) for pt in points],[(u,y) for u,y,d in points],(165,195,196),0,[0,1,2,0,2,3])
+                def display(l,r,lo,hi):
+                    if r-l<.14 or hi-lo<.2:return
+                    interior=(147,115,81) if hotel else (115,109,93)
+                    lining=-.98
+                    box(l,r,lo,hi,lining,interior,back=-1.07)
+                    box(l,r,lo,min(lo+.26,hi),-.44,(89,76,63),back=lining)
+                    box(l,r,hi-.12,hi,-.21,(172,166,145),back=lining)
+                    if r-l>1.2:
+                        box(l+.14,r-.18,lo+.22,lo+.39,-.70,(124,105,78),back=-.95)
+                        box(l+.18,r-.24,hi-.31,hi-.27,-.70,(235,209,155))
+                        if hanover and any(s.get("mark")=="hallmark" for s in signs):
+                            inks=((207,155,139),(143,169,167),(180,148,157),(192,174,128))
+                            count=max(3,int((r-l-.35)/.20))
+                            for row in range(3):
+                                base=lo+.32+row*.24
+                                depth=-.39-row*.08
+                                box(l+.12,r-.12,base-.035,base,depth+.02,(164,144,112),back=depth-.14)
+                                for j in range(count):
+                                    u=l+.17+(j+.5)*(r-l-.34)/count
+                                    box(u-.073,u+.073,base,base+.20,depth,inks[(row+j)%4],back=depth-.025)
+                                    box(u-.035,u+.035,base+.11,base+.14,depth+.003,(230,217,187),back=depth)
+                    glass([(l,lo,-.12),(l,hi,-.12),(r,hi,-.12),(r,lo,-.12)])
+                    box(l,r,hi-.065,hi,-.10,metal,back=-.18)
+                def along(sign):return (sign["x"]-a[0])*dx+(sign["z"]-a[1])*dz
+                portals=sorted(entrances.get((a,b),[]))
+                if not entrances and allow_fallback:
+                    portals=sorted(along(s) for s in signs)
+                    if hotel and signs:portals=[length*(.70 if indigo else .73)]
+                    if not tenants and (a,b)==primary:portals=[length*.5]
+                # Place one lobby or shop door at each tenant's own position. Lay out
+                # the window bays in the remaining spans so a mullion cannot bisect a door.
+                bays=[]
+                start=.08
+                for i,u in enumerate(portals):
+                    half=min(.94 if retail else .65,length*.18)
+                    stop=(u+portals[i+1])*.5 if i+1<len(portals) else length-.08
+                    left,right=max(start,u-half),min(stop,u+half)
+                    if right<=left:continue
+                    bays.append((start,left,False));bays.append((left,right,True));start=right
+                bays.append((start,length-.08,False))
+                if (a,b) not in display_fronts:
+                    for l,r,isdoor in bays:
+                        if isdoor:clearance.reserve((a,b),"entrance",l,r,.10,top-.29)
+                trimcol=(135,91,75) if hanover else (83,87,87) if hotel or kind==2 else trim
+                plinth=(93,97,94) if kind==2 or hotel else tuple(round(v*.75) for v in color)
+                cladding=64+kind if kind in (1,3,10,13) and not hotel else 0
+                wall_tint=color if cladding else trimcol
+                box(.01,length-.01,top-.24,top,.14,wall_tint,back=-.36,material=cladding)
+                if (a,b) in display_fronts:bays=[]
+                for left,right,door in bays:
+                    if right-left<.12:continue
+                    n=1 if door else max(1,round((right-left)/(3.2 if retail else 2.6)))
+                    for j in range(n):
+                        l=left+(right-left)*j/n;r=left+(right-left)*(j+1)/n
+                        if r-l<.24:continue
+                        pier=min(.17 if retail else .27,(r-l)*.17)
+                        box(l,l+pier,.10,top-.16,.08,wall_tint,back=-.36,material=cladding)
+                        box(r-pier,r,.10,top-.16,.08,wall_tint,back=-.36,material=cladding)
+                        l+=pier;r-=pier
+                        if door:
+                            # Walkable-grade sill and a shaded door behind the facade plane.
+                            box(l,r,.10,.19,.10,plinth,back=-.35)
+                            box(l,r,.19,2.55,-.25,metal,back=-.35)
+                            if retail or hotel:
+                                sash(l+.05,r-.05,.39,2.45,-.205)
+                                for side in (-1,1):
+                                    mid=(l+r)/2+side*(r-l)*.14
+                                    box(mid-.018,mid+.018,.95,1.41,-.13,(179,171,146),back=-.20)
+                            else:
+                                box(l+.07,r-.07,.27,2.44,-.19,(85,69,53),back=-.24)
+                                sash(l+.15,r-.15,1.30,2.30,-.15)
+                            sash(l,r,2.58,top-.29,-.21)
+                        else:
+                            sill=.48 if retail or hotel else 1.03
+                            box(l,r,.10,sill,.055,color if cladding else plinth,back=-.36,material=cladding)
+                            if not clearance.window((a,b),l-.02,r+.02,sill-.085,top-.31):
+                                fit=clearance.free_span((a,b),l-.02,r+.02,sill-.085,top-.31)
+                                if not fit:
+                                    box(l,r,sill,top-.31,.055,color,back=-.36);continue
+                                new_l,new_r=fit[0]+.02,fit[1]-.02
+                                box(l,new_l,sill,top-.31,.055,color,back=-.36)
+                                box(new_r,r,sill,top-.31,.055,color,back=-.36)
+                                l,r=new_l,new_r
+                            if retail:
+                                display(l,r,sill,top-.31)
+                                box((l+r)/2-.027,(l+r)/2+.027,sill,top-.31,-.08,metal,back=-.16)
+                            else:sash(l,r,sill,top-.31,-.17)
+                            box(l-.02,r+.02,sill-.085,sill,.11,trimcol,back=-.20)
+                if hanover and signs:
+                    box(.025,length-.025,2.80,4.06,.20,(64,68,66),back=-.10)
+                    box(.025,length-.025,4.06,4.15,.26,(148,140,123))
+                for sign in signs:
+                    u=along(sign);half=sign["w"]*.5
+                    # Box backing ends just behind the sign face, which sits 23 cm from the wall.
+                    if not hanover and not hotel:
+                        backing=(208,208,200) if sign.get("mark") in ("Q487907","Q5310380") else trimcol
+                        box(u-half-.035,u+half+.035,2.735,3.565,.215,backing,back=-.02)
+                    if sign["kind"]=="bank" and sign["tenant"]=="Bank of America":
+                        side=min(length-.64,u+half+.64)
+                        if side>u+1:
+                            box(side-.38,side+.38,.48,1.98,.20,metal)
+                            box(side-.25,side+.25,1.18,1.56,.22,(91,123,138))
+                            box(side-.15,side+.15,.87,.94,.25,(166,169,165))
+                if hanover:
+                    box(.01,length-.01,top-.18,top,.14,(106,103,95))
+                if hotel and signs:
+                    # Glazed canopies and steelwork follow street-level reference photos at 120 and 126 Water.
+                    left=.05 if indigo else length*.53;right=length-.04
+                    eave=4.39 if indigo else 3.63
+                    steel=(85,51,64) if indigo else (123,133,134)
+                    glass([(left,eave,.02),(left,eave,1.26),(right,eave,1.26),(right,eave,.02)])
+                    box(left,right,eave-.08,eave+.035,1.28,steel,back=1.18)
+                    for u in [left+.07+(right-left-.14)*j/4 for j in range(5)]:
+                        box(u-.044,u+.044,eave-.09,eave+.035,1.27,steel,back=.01)
+                    if not indigo:
+                        box(.03,length*.54,2.68,3.65,.17,(182,179,167))
+                        for u in (length*.53,length*.93):
+                            box(u-.23,u+.23,.18,.79,.37,(150,147,129))
+                    else:
+                        for l,r in ((.12,length*.19),(length*.39,length*.27),(length*.39,length*.55),(length-.30,length*.90)):
+                            panel([(l,.18,.19),(r,top,.19),(r+.29,top,.19),(l+.26,.18,.19)],steel)
+                        for l,r in ((length*.04,length*.16),(length*.48,length*.66)):
+                            box(l,r,2.90,eave-.10,.16,(152,150,143),back=.07)
+                            for slat in range(12):
+                                y=3.00+slat*.095
+                                box(l+.075,r-.075,y,y+.047,.18,(69,70,67),back=.16)
+                        for u in (length*.12,length*.55,length*.91):
+                            box(u-.11,u+.11,2.48,2.66,.22,(210,181,139))
+                        # The completed hotel has a projecting upper lounge and small glass balconies.
+                        for level in range(5,25,3):
+                            y=height*level/28
+                            box(length*.71,length-.1,y,y+.13,.65,trimcol)
+                            box(length*.71,length-.1,y+.13,y+.95,.61,(111,139,146),back=.56,material=23)
+                        y=height*24/28
+                        box(.08,length-.08,y,y+.30,1.10,trimcol)
+                continue
+
+            if landmark in ("citizens","square"):
+                # Stone bank halls with tall openings. The 1908 bank has a chamfered,
+                # columned entrance; the northwest bank has round-headed windows.
+                citizens=landmark=="citizens"
+                entry=citizens and nx<-.35 and nz>.32
+                n=1 if entry else max(1,round(length/(5.1 if citizens else 4.3)))
+                pitch=length/n
+                top=height*(.81 if citizens else .65)
+                box(.01,length-.01,.22,height,.035,color)
+                box(.02,length-.02,.28,.87,.18,tuple(round(v*.86) for v in color))
+                for j in range(n):
+                    center=(j+.5)*pitch
+                    half=min(pitch*.32,1.7)
+                    bottom=.28 if entry else 1.15
+                    if citizens:
+                        sash(center-half,center+half,bottom,top-.18,.10)
+                        box(center-half,center+half,top*.66,top*.66+.14,.15,metal)
+                        if entry:
+                            # The limestone portal surrounds a single pair of bronze doors.
+                            box(center-half*.90,center+half*.90,.24,top*.62,.175,(172,167,150))
+                            sash(center-half*.64,center+half*.64,.30,top*.53,.20)
+                            box(center-half*.68,center+half*.68,top*.48,top*.54,.23,(75,69,56))
+                            for side in (-1,1):
+                                box(center+side*.16-.025,center+side*.16+.025,1.05,1.34,.27,(165,149,105))
+                            box(center-half*.97,center+half*.97,top*.59,top*.63,.26,color)
+                            # Round clock in the transom, separate from the door glazing.
+                            y=top*.82;r=min(half*.51,top*.105)
+                            for radius,col,depth in [(r,(71,63,48),.19),(r*.83,(187,184,153),.20)]:
+                                panel([(center+radius*math.cos(-i*math.tau/24),y+radius*math.sin(-i*math.tau/24),depth) for i in range(24)],col)
+                            box(center-.027,center+.027,y,y+r*.63,.22,metal)
+                            box(center,center+r*.44,y-.025,y+.025,.22,metal)
+                    else:
+                        arch(center,half+.13,bottom-.06,top-half,.09,trim)
+                        arch(center,half,bottom,top-half,.13,(51,65,66),23)
+                        box(center-.036,center+.036,bottom,top-.06,.15,metal)
+                        box(center-half,center+half,top-half-.06,top-half+.04,.15,metal)
+                    if n>1 and j<n-1:column((j+1)*pitch,.88,top+.22,min(.39,pitch*.095))
+                    if not citizens:
+                        sash(center-half*.7,center+half*.7,height*.73,height*.86,.11)
+                if entry or citizens:
+                    for u in (.42,length-.42):column(u,.88,top+.22,.31)
+                box(.02,length-.02,top+.17,top+.43,.25,color)
+                box(.02,length-.02,height-.64,height-.30,.32,color)
+                if citizens and not entry and length>5:
+                    spacing=length/max(2,round(length/.46))
+                    for baluster in range(int(round(length/spacing))):
+                        u=(baluster+.5)*spacing
+                        box(u-.095,u+.095,height-.32,height-.09,.16,trim)
+                continue
+
+            # A glazed ground floor belongs on an occupied street front. Rear
+            # walls and party walls get their own surface modes in the baker.
+            bays=max(1,round(length/bay_width));width=length/bays
+            if landmark=="acnb":
+                box(.02,length-.02,2.81,3.75,.16,(208,202,185))
+                box(.03,length-.03,2.77,2.89,.68,(80,87,91))
+            if landmark=="jeweler":
+                n=max(1,round(length/3.8))
+                for j in range(n):
+                    u=(j+.5)*length/n;half=min(length/n*.35,1.35)
+                    arch(u,half+.11,.54,2.90,.081,color)
+                    arch(u,half,.59,2.90,.105,(62,78,76),23)
+                    box(u-.034,u+.034,.59,2.88,.13,metal)
+                continue
+            if landmark in ("exchange","delmonico","tower"):
+                stone=(156,136,117) if landmark=="delmonico" else (156,151,142)
+                base=min(height*.34,7.6)
+                box(.01,length-.01,.24,base,.065,stone)
+                n=max(1,round(length/4.0))
+                for j in range(n):
+                    center=(j+.5)*length/n;half=min(1.3,length/n*.32)
+                    if landmark=="delmonico":
+                        if length<2:continue
+                        arch(center,half,.38,base-1.85,.11,(64,66,60),23)
+                    else:sash(center-half,center+half,.85,base-.76,.115)
+                box(.01,length-.01,base-.22,base,.21,stone)
+                continue
+            if landmark=="inn":
+                box(.01,length-.01,height-.29,height-.08,.16,(89,66,58))
+            elif kind!=2 and length>5:
+                box(.02,length-.02,height-.12,height,.10,trim)
+            if length<3:continue
+            center=(bays//2+.5)*width
+            door=(49,55,51) if retail else (87,72,60)
+            if landmark=="treasury":door=(79,66,48)
+            box(center-.54,center+.54,.20,2.38,.055,door)
+            if retail:
+                sash(center-.41,center+.41,.47,2.23,.071)
+                for j in range(bays):
+                    if j==bays//2:continue
+                    # Solid kickplate and narrow framing give the display bay a base.
+                    box(j*width+.06,(j+1)*width-.06,.24,.49,.065,trim)
+            else:
+                for j in (0,1):box(center-.37+j*.40,center-.05+j*.40,.49,1.35,.069,trim)
+            box(center+.33,center+.37,.93,1.16,.112,(152,135,100))
+
+
+def porch_axis(poly):
+    # Outward bisector of the two long street walls at Beaver and South William.
+    nx,nz=.86,.5103
+    coords=list(poly.exterior.coords)
+    # Use the middle of the surveyed rounded nose, excluding the two side walls.
+    tip=max(x*nx+z*nz for x,z in coords)
+    arc=[(x,z) for x,z in coords[:-1] if x*nx+z*nz>tip-.55]
+    side=sum(-nz*x+nx*z for x,z in arc)/len(arc)
+    return (nx*(tip-1.45)-nz*side,nz*(tip-1.45)+nx*side,nx,nz)
+
+
+def delmonico_porch(poly,solid,group,face):
+    from shapely.geometry import Polygon
+    cx,cz,nx,nz=porch_axis(poly)
+    def point(u,d):return (cx-nz*u+nx*d,cz+nx*u+nz*d)
+    def apron(radius):
+        return Polygon([point(-radius,-.4),point(radius,-.4)]+[
+            point(radius*math.cos(j*math.pi/20),radius*math.sin(j*math.pi/20)) for j in range(21)])
+    stone=(146,113,90);cornice=(120,92,77)
+    for i in range(3):
+        solid("Entrance steps",apron(3.30-i*.19),.14,.24+i*.12,stone,0)
+    solid("Entrance stonework",apron(3.15),4.20,4.72,stone,0,collision=False)
+    solid("Entrance stonework",apron(3.23),4.69,4.83,cornice,0,collision=False)
+    solid("Entrance stonework",apron(3.15).exterior.buffer(.075),5.38,5.50,cornice,0,collision=False)
+    for j in range(19):
+        angle=j*math.pi/18
+        post=Point(point(3.07*math.cos(angle),3.07*math.sin(angle)))
+        solid("Entrance balustrade",post.buffer(.10,quad_segs=2),4.82,5.39,stone,0,collision=False)
+    for u,d in [(-2.65,.65),(-1.79,2.3),(1.79,2.3),(2.65,.65)]:
+        post=Point(point(u,d))
+        for r,lo,hi in ((.32,.44,.67),(.245,.66,3.93),(.31,3.92,4.08),(.38,4.07,4.23)):
+            solid("Portico columns",post.buffer(r,quad_segs=4),lo,hi,stone,0,collision=lo<1)
+    g=group("Architectural relief",(cx,cz),False)
+    def panel(l,r,lo,hi,d,col,kind=0):
+        # Wind front panels outward along the bisector of the corner.
+        left,right=point(l,d),point(r,d)
+        pts=[(left[0],lo,left[1]),(left[0],hi,left[1]),(right[0],hi,right[1]),(right[0],lo,right[1])]
+        face(g,pts,[(0,lo),(0,hi),(r-l,hi),(r-l,lo)],col,kind,[0,1,2,0,2,3])
+    panel(-1.35,1.35,.48,3.79,1.55,(132,112,89))
+    panel(-1.05,1.05,.49,3.26,1.59,(57,67,63),23)
+    panel(-.036,.036,.49,3.26,1.62,(50,47,40))
+    panel(-1.05,1.05,2.66,2.75,1.62,(50,47,40))
+    panel(-1.05,1.05,.49,.66,1.62,(152,128,79))
+

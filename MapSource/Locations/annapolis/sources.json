@@ -1,0 +1,4 @@
+{
+  "osm": "https://api.openstreetmap.org/api/0.6/map?bbox=-76.49663888%2C38.97437358%2C-76.48566112%2C38.98202642",
+  "usgs": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-76.49663888%2C38.97437358%2C-76.48566112%2C38.98202642&bboxSR=4326&imageSR=4326&size=106%2C95&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&adjustAspectRatio=false&f=image"
+}

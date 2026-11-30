@@ -1,0 +1,15 @@
+[
+  {
+    "sourceId": "1635233888",
+    "ref": "A4",
+    "lon": 139.767094,
+    "lat": 35.695132,
+    "source": "https://commons.wikimedia.org/wiki/File:Awajicho_-_Ogawamachi_Station_A4_20160507.JPG",
+    "date": "Taken on\u00a07 May 2016, 11:38:30",
+    "corroboration": "https://k-rooms.jp/office/awajicho/lunch/pdf/map_print_awajicho.pdf",
+    "canopy": true,
+    "warningPaving": true,
+    "overheadSign": true,
+    "basis": "dated photo and separately labeled operator-area route; heights and support spacing inferred"
+  }
+]

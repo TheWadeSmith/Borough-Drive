@@ -1,0 +1,134 @@
+BOROUGH DRIVE 1.7.2 — MAP SOURCES AND MATERIALS
+
+Street geometry, footprints, waterways and points of interest
+© OpenStreetMap contributors, ODbL 1.0
+https://www.openstreetmap.org/copyright
+Data extract and derived map layouts are in OpenStreetMap data.zip. Each building register records the OSM footprint ID and available matching address sources.
+
+Elevation
+U.S. Geological Survey, 3D Elevation Program (3DEP). The bundled GeoTIFFs retain their original WGS84 georeferencing. Exact export URLs are included in the data archive.
+https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer
+
+Public address points
+NYC Open Data, Address Point, dataset uf93-f8nk
+https://data.cityofnewyork.us/City-Government/NYC-Address-Points/uf93-f8nk
+Frederick County GIS, Address Points Priority
+https://fcgis.frederickcountymd.gov/server_pub/rest/services/Basemap/Addresses/MapServer/0
+
+Street reference
+Downtown Frederick Partnership and City of Frederick, Downtown Frederick Streetscape Study (2021)
+https://downtownfrederick.org/streetscapestudy/
+Alliance for Downtown New York, Stone Street paving restoration
+https://downtownny.com/about-us/services/streetscape/
+
+Documented building fronts
+New York City Landmarks Preservation Commission, Individual Landmark and Historic District Building Database. Matches use the NYC building identification number. Brick, stone and cladding descriptions are retained in the map register.
+https://data.cityofnewyork.us/d/gpmc-yuvp
+Maryland Department of Assessments and Taxation and Maryland Department of Planning, real property assessments. Matches use a street address, a municipal entrance address or a parcel point inside the mapped footprint. Land-use records inform residential frontages. A structural frame designation alone does not establish exterior cladding.
+https://opendata.maryland.gov/d/gx8c-a963
+https://opendata.maryland.gov/d/3w75-7rie
+City of Frederick Economic Development, Square Corner Building. Exterior photograph used to model the stone colonnade and entrance clock at Citizens Ballroom.
+https://www.businessinfrederickblog.com/businessinfrederick/2018/1/25/opportunities-on-the-horizon
+Frederick Commercial Real Estate, 1–11 North Market Street. Exterior photographs show tall arched openings, a recessed columned entrance and separate upper sashes.
+https://s3.us-east-2.amazonaws.com/media.myelisting.com/listings/9/260788/7932243ee980d9b0d749379011be6e7fa8a542-CEX-4L3.pdf
+Downtown Frederick Partnership, Frederick County Bank. Historical exterior photograph used for the red brick and pale corner fascia at 2 North Market Street. ACNB lists the branch as 2 North on the Square.
+https://downtownfrederick.org/item/frederick-county-bank
+NYC Landmarks Preservation Commission, Delmonico’s Building and Beaver Building designation reports. Facade massing, colors, base materials and window forms informed the models.
+https://s-media.nyc.gov/agencies/lpc/lp/1944.pdf
+http://s-media.nyc.gov/agencies/lpc/lp/1942.pdf
+Maryland State Archives, Old Treasury Building. Visit Annapolis, Historic Inns of Annapolis. Street materials and the Old Treasury silhouette are interpreted from these references.
+https://msa.maryland.gov/msa/mdstatehouse/html/oldtreasury.html
+https://www.visitannapolis.org/blog/stories/post/the-concierge-desk-historic-inns-of-annapolis
+
+Featured storefront references
+Curious Iguana and Dancing Bear Toys and Games — https://curiousiguana.com/about/
+Café Nola — https://downtownfrederick.org/item/cafe-nola/
+The Trail House — https://downtownfrederick.org/open/
+Delmonico's — https://www.theoriginaldelmonicos.com/location/the-original-delmonicos/
+Google Maps exterior reference — https://maps.google.com/?cid=11727143204444923317
+Leo's Bagels — https://www.leosbagels.com/
+
+Scanned surface materials
+Poly Haven contributors, CC0. The SurfaceSources.json manifest lists each original file, creator and measured repeat size. The game ships its own typesetting and material atlases. Branding, property names, entrances, materials and addresses represent map snapshots and artistic approximations.
+
+
+Municipal roof data
+NYC Open Data, Building Footprints, Height Roof (feet). Frederick County GIS, Building Footprints, Height field (feet). Municipal footprints are registered to OSM by overlap. Explicit OSM heights take priority. Source extracts are included in the geographic data archive.
+https://data.cityofnewyork.us/d/5zhs-2jue
+https://fcgis.frederickcountymd.gov/server_pub/rest/services/Basemap/BuildingFootprints/MapServer/1
+
+State Circle, Annapolis
+OSM street and building snapshot and USGS 3DEP elevation from the URLs recorded in the Annapolis data archive. The State House tower uses the mapped sequence of drum, dome and lantern footprints.
+
+Street foliage uses the CC0 photographic leaf diffuse and opacity maps from Tree Small 02 by Rico Cilliers, Poly Haven. Branch sprays are assembled for the game and placed on OSM tree trunks.
+https://polyhaven.com/a/tree_small_02
+
+Street furniture and landmarks
+Models are original approximations placed from OSM feature geometry. Sources for the Bowling Green bull and the marble figures on the Alexander Hamilton U.S. Custom House are NYC Parks and the U.S. General Services Administration. Model geometry, bus symbols and mural panels were drawn for Borough Drive.
+https://www.nycgovparks.org/parks/bowling-green/monuments/1750
+https://www.gsa.gov/real-estate/explore-historic-buildings/find-a-historic-federal-building/alexander-hamilton-us-custom-house-new-york-ny
+
+Vegetation
+Grass Ground by Charlotte Baglioni (Poly Haven, CC0) supplies the lawn texture.
+https://polyhaven.com/a/grass_ground
+Chesapeake Bay land cover (2017/2018, 1 m source classification), University of Vermont Spatial Analysis Laboratory, Chesapeake Conservancy and USGS. Borough Drive samples the canopy and shrub classes onto a 2 m grid. Surveyed crowns guide estimated trunk positions. Mapped trees, their dimensions and tree rows take precedence.
+https://cicgis.org/arcgis/rest/services/LULC/chesapeakebay_landcover_20172018_v2_tif/ImageServer
+Pedestrian voice lines use original text rendered with Microsoft David and Zira on Windows. Impact and exertion sounds were synthesized for Borough Drive.
+
+
+Street-level references and municipal records, version 1.13
+NYC Department of City Planning PLUTO tax-lot characteristics, including the recorded floor count, construction year and class for a unique lot point inside a building. NYC Parks Properties supplies official names and polygon boundaries. Park boundaries may contain pavement. OSM building parts supply setbacks, levels and vertical extents.
+https://data.cityofnewyork.us/d/64uk-42ks
+https://data.cityofnewyork.us/d/enfh-gkve
+The modeled Water Street hotels follow completed exterior photographs. New York State Tourism shows Hotel Indigo's burgundy diagonal steel and entrance canopy. The Rinaldi Group documents 28 stories. The Holiday Inn Express entrance photo shows a shorter glass canopy and a horizontal green-and-blue sign. Models follow the mapped footprints. Shop interiors are representations.
+https://www.iloveny.com/listing/hotel-indigo-wall-street%E2%80%94downtown-nyc/134969/
+https://rinaldinyc.com/portfolio-items/120-water-street/
+https://newyorkyimby.com/2021/12/hotel-indigo-at-120-water-street-awaits-grand-opening-in-the-financial-district-manhattan.html
+https://www.dayuse.com/hotels/usa/holiday-inn-express-wall-street
+95 Wall Street branch and pharmacy listings identify separate tenants.
+https://locators.bankofamerica.com/ny/newyork/financial-centers-new-york-16723.html
+https://www.walgreens.com/locator/duane+reade-95+wall+st-new+york-ny-10005/id=14126
+The former-era retail listing identifies Amy's Hallmark, 7 Hanover Square, Front B. City Planning's existing-conditions photographs show the glass, masonry piers and covered retail frontage. The adjoining tower and podium share NYC building identifier 1000855. The entry and card displays are a historical interpretation. CCM documents subsequent redevelopment into 50 Water Street and 100 Pearl Street.
+https://ny.allpages.com/new-york/shopping-shopping-services/cards-stationery-giftwrap/card-shops/
+https://www.nyc.gov/assets/planning/download/pdf/applicants/env-review/eas/16dcp084m_eas.pdf
+https://ccm.nyc/7-hanover-square
+NYC Public Design Commission newsstand guidelines informed the scale, roof and street-facing counter on the mapped kiosks.
+https://www.nyc.gov/site/designcommission/design-review/design-guidelines/newsstands.page
+
+Brand artwork is used for geographic identification. Marks belong to their respective owners. The application bundles credits, original artwork URLs, declared licenses and adaptations in AreaBuilder/MapSource/BrandMarks/sources.json. In-game sign textures resize the artwork and adapt its background and placement. The source artwork credited to Dbosleyjr and Potbelly Sandwich Shop, and adaptations of those marks, are available under CC BY-SA 4.0.
+https://creativecommons.org/licenses/by-sa/4.0/
+The historical street model at 7 Hanover Square uses Public Space Record 124 for the Water Street and Hanover Square arcades and the through-block passage. The 2012 Municipal Art Society photograph and the 2018 Water Street exterior photograph informed the glazing, rusticated stone bases, brick piers and soffits. Street-level dimensions are scaled estimates. The card shop's precise display and original sign installation are unverified.
+https://apops.mas.org/pops/m010024/
+https://commons.wikimedia.org/wiki/File:Water_St_Hanover_Sq_Old_Slip_td_(2018-08-09)_02_-_7_Hanover_Square.jpg
+
+
+City assets in the Windows player
+Fantastic City Generator supplies all eight vehicle bodies, wheel models, lamp maps and exterior textures. The game articulates the front doors and aligns each axle to the chassis.
+HIVEMIND Realistic Blood VFX supplies the pavement and wall splatter mask. Unity Terrain Sample Assets supplies the grass diffuse texture.
+Kevin Iglesias Human Animations supplies the retargeted full-body idle, walk and run cycles. Borough Drive handles foot placement, ragdolls and recovery.
+Footsteps Pack Expanded, Minimal UI Sounds and Casual Game Sounds U6 supply pavement steps and interface cues. Street ambience uses the quiet, bird-free StreetAir loop.
+Febucci Text Animator for Unity animates district and driver notices, with UI Shapes panels and the Lato Semibold font. Feel supplies the collision-response spring and Tactical reload foley. The pistol uses an original exterior model and two edited gunshot recordings from Procedural Worlds Ambient Sounds. Fantastic City Generator supplies the ramp approach cone.
+The pavement grit, vehicle panel tick, tire pop and Pulse Circuit plate ring are original synthesized impact sounds.
+
+The two playable drivers use Microsoft Rocketbox Business_Male_02 and Business_Male_05. Copyright (c) 2020 Microsoft, distributed under the MIT License. See Microsoft Rocketbox - License.txt.
+https://github.com/microsoft/Microsoft-Rocketbox
+
+Piccadilly Circus and generated districts, version 1.14
+Map data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright
+England ground and roof elevations contain Environment Agency information © Environment Agency copyright and/or database right, licensed under the Open Government Licence v3.0. Source requests are inside each area file. https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+The London Pavilion and Criterion frontage models draw on Historic England listing entries 1226674 and 1265753. The mapped Piccadilly Lights frame carries original in-game artwork.
+https://historicengland.org.uk/listing/the-list/list-entry/1226674
+https://historicengland.org.uk/listing/the-list/list-entry/1265753
+New York City planimetric roadbeds and the City of Frederick pavement-width inventory supplement OpenStreetMap crossing kerbs and widths.
+https://data.cityofnewyork.us/Transportation/NYC-Planimetric-Database-Roadbed/i36f-5ih7
+https://spires.cityoffrederick.com/arcgis/rest/services/Sidewalks/MapServer/3
+
+Architectural detail, version 1.15
+Mapped envelopes and building parts use OpenStreetMap. Where available, the generator uses geographically matched Wikidata structured data (CC0), English Environment Agency LiDAR roof returns, and the facade and height surveys credited above. Window layouts and trim dimensions are architectural approximations unless documented.
+Westminster's Lower Regent Street and Quadrant models reference Historic England list entries 1274510, 1274532 and 1235117. Contains public sector information licensed under the Open Government Licence v3.0.
+https://historicengland.org.uk/listing/the-list/list-entry/1274510
+https://historicengland.org.uk/listing/the-list/list-entry/1274532
+https://historicengland.org.uk/listing/the-list/list-entry/1235117
+
+Generated town and city scenery
+Modern City supplies infill buildings and street furniture. City Builder London by Reversed Interactive supplies telephone boxes, pillar boxes, litter bins and rooftop equipment. Ground textures and shrubs come from the Gaia Pro 2023 Assets and Biomes package by Procedural Worlds. The game samples terrain heights from the credited elevation surveys. Added buildings and decorative props are artistic approximations.

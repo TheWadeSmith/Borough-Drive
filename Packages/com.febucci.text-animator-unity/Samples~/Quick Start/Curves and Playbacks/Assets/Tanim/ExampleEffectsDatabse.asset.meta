@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: 614abddcab41446cbc19347c2851e615
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 11400000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 341308
+  packageName: Text Animator for Unity | UI Toolkit and Text Mesh Pro
+  packageVersion: 3.20.1
+  assetPath: Packages/com.febucci.text-animator-unity/Samples~/Quick Start/Curves and Playbacks/Assets/Tanim/ExampleEffectsDatabse.asset
+  uploadId: 1049218

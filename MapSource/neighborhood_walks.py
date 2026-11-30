@@ -1,0 +1,84 @@
+"""Build pedestrian surfaces from road-side tags, nearby frontages and public entrances."""
+from collections import defaultdict
+import math
+import re
+from shapely import union_all
+from shapely.geometry import LineString,Point,Polygon
+from shapely.ops import nearest_points
+from shapely.strtree import STRtree
+
+def slow_town_street(tags):
+    if tags.get("highway") != "primary" or not tags.get("name"):
+        return False
+    if tags.get("motorroad") == "yes" or tags.get("access") in ("private", "no") or tags.get("foot") in ("no", "private"):
+        return False
+    posted = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(mph|km/h|kmh)?", tags.get("maxspeed", "").strip().lower())
+    if not posted:
+        return False
+    speed = float(posted[1]) * (1.609344 if posted[2] == "mph" else 1)
+    return 0 < speed <= 50
+
+
+def street_walks(roads,carriageway,surveyed,buildings,water,bounds):
+    recorded=[];estimated=[]
+    shells=list(getattr(buildings,"geoms",[buildings]))
+    tree=STRtree(shells)
+    for _,tags,line,width,_ in roads:
+        if tags.get("bridge","no")!="no" or tags.get("layer","0")!="0" or tags.get("tunnel","no")!="no":continue
+        both=tags.get("sidewalk:both",tags.get("sidewalk",""))
+        for side,sign in (("left",1),("right",-1)):
+            which=tags.get("sidewalk:"+side,both)
+            if which not in ("yes","both",side,""):continue
+            edge=line.offset_curve(sign*width*.5)
+            if edge.is_empty:continue
+            strip=edge.buffer(1.85,cap_style="square")
+            if which:recorded.append(strip);continue
+            if not tags.get("name") or (tags.get("highway") not in ("residential","unclassified","tertiary","secondary","living_street") and not slow_town_street(tags)):continue
+            if tags.get("foot") in ("no","private") or tags.get("access") in ("no","private"):continue
+            reach=38 if slow_town_street(tags) else 25
+            near=tree.query(edge,predicate="dwithin",distance=reach)
+            if len(near)<2:continue
+            # Limit the estimate to built frontages. Mapped paths across even a
+            # narrow verge have priority over a guessed walk at the curb.
+            frontage=union_all([shells[i].buffer(reach) for i in near]).buffer(7).buffer(-7)
+            estimated.append(strip.intersection(frontage))
+    occupied=union_all([carriageway,buildings,water,surveyed],grid_size=.025)
+    tagged=union_all(recorded).intersection(bounds).difference(occupied)
+    inferred=union_all(estimated).intersection(bounds).difference(occupied.union(surveyed.buffer(3)).union(tagged))
+    return tagged,inferred
+
+def entrance_links(nodes,tags,walks,buildings,roads,water):
+    if walks.is_empty:return Polygon()
+    links=[]
+    for node,t in tags.items():
+        if t.get("entrance") not in ("yes","main","shop") or t.get("access") in ("no","private"):continue
+        door=Point(nodes[node])
+        if not .3<walks.distance(door)<14:continue
+        at=nearest_points(door,walks)[1]
+        line=LineString([door,at])
+        if line.intersection(buildings).length>.45 or line.intersects(water) or line.intersects(roads):continue
+        links.append(line.buffer(.85,cap_style="square"))
+    return union_all(links,grid_size=.025).difference(buildings)
+
+def corner_crossings(roads,ways,nodes,walks,existing):
+    arms=defaultdict(dict)
+    for key,t,_,width,_ in roads:
+        if t.get("highway") in ("service","primary","primary_link","secondary_link") or t.get("layer","0")!="0" or t.get("bridge","no")!="no" or t.get("tunnel","no")!="no":continue
+        refs=ways[key][1]
+        for a,b in zip(refs,refs[1:]):
+            if a in nodes and b in nodes:
+                arms[a][b]=width;arms[b][a]=width
+    known=union_all(existing)
+    for node,edges in arms.items():
+        if len(edges)<3:continue
+        x,z=nodes[node]
+        for other,width in edges.items():
+            dx,dz=nodes[other][0]-x,nodes[other][1]-z
+            length=math.hypot(dx,dz);setback=max(edges.values())*.5+2
+            if length<setback+2 or width>13:continue
+            dx/=length;dz/=length;cx=x+dx*setback;cz=z+dz*setback
+            if not known.is_empty and known.distance(Point(cx,cz))<10:continue
+            reach=width*.5+2.2
+            a=Point(cx+dz*reach,cz-dx*reach);b=Point(cx-dz*reach,cz+dx*reach)
+            if max(a.distance(walks),b.distance(walks))>1.6:continue
+            yield LineString([a,b]).buffer(1.15,cap_style="square"),dict(x=round(cx,3),z=round(cz,3),dx=round(dz,5),dz=round(-dx,5),reach=round(reach+1,2))

@@ -1,0 +1,86 @@
+{
+ "year": 2017,
+ "bounds": [
+  -77.423,
+  39.405,
+  -77.399,
+  39.429
+ ],
+ "source": "https://wmlebovich.wordpress.com/2017/06/22/kemp-hall-and-the-possible-secession-of-maryland-from-the-union/",
+ "rows": [
+  {
+   "feature": "way/413008104",
+   "street": "North Market Street",
+   "numbers": [
+    27,
+    29
+   ],
+   "source": "https://www.mountolivethistory.com/stories-in-stone-blog/daguerreian-days",
+   "date": "Historical photograph; publication caption dates image to 2002",
+   "facts": {
+    "design": "byerly",
+    "levels": 3,
+    "material": "buffbrick",
+    "portal": 0.42,
+    "recess": [
+     0.65,
+     1.05
+    ],
+    "entryHead": "round",
+    "frontage": [
+     0.035,
+     0.96
+    ]
+   }
+  },
+  {
+   "feature": "way/461401735",
+   "street": "North Market Street",
+   "numbers": [
+    48,
+    52
+   ],
+   "facts": {
+    "levels": 3,
+    "bays": 6,
+    "head": "round",
+    "upperHead": "segmental",
+    "material": "pressedbrick",
+    "cornice": "projecting",
+    "storeLimit": 0.5
+   }
+  },
+  {
+   "feature": "way/461401735",
+   "street": "East Church Street",
+   "numbers": [
+    2,
+    4
+   ],
+   "facts": {
+    "levels": 3,
+    "zones": [
+     {
+      "lo": 0,
+      "hi": 0.6,
+      "head": "square"
+     },
+     {
+      "lo": 0.6,
+      "hi": 0.66,
+      "blank": true
+     },
+     {
+      "lo": 0.66,
+      "hi": 1,
+      "bays": 4,
+      "head": "round",
+      "upperHead": "segmental"
+     }
+    ],
+    "material": "pressedbrick",
+    "cornice": "projecting"
+   }
+  }
+ ]
+}

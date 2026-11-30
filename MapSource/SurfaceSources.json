@@ -1,0 +1,134 @@
+{
+  "license": "CC0",
+  "assets": [
+    {
+      "asset": "clean_asphalt",
+      "authors": {
+        "Dimitrios Savva": "All"
+      },
+      "metres": [
+        2.1,
+        2.1
+      ],
+      "source": "https://polyhaven.com/a/clean_asphalt",
+      "files": {
+        "Diffuse": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/clean_asphalt/clean_asphalt_diff_1k.jpg",
+        "nor_gl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/clean_asphalt/clean_asphalt_nor_gl_1k.jpg",
+        "Rough": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/clean_asphalt/clean_asphalt_rough_1k.jpg"
+      }
+    },
+    {
+      "asset": "concrete_floor_03",
+      "authors": {
+        "Rob Tuytel": "processing",
+        "Matterfield": "photography"
+      },
+      "metres": [
+        2.5,
+        2.5
+      ],
+      "source": "https://polyhaven.com/a/concrete_floor_03",
+      "files": {
+        "Diffuse": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_03/concrete_floor_03_diff_1k.jpg",
+        "nor_gl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_03/concrete_floor_03_nor_gl_1k.jpg",
+        "Rough": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_03/concrete_floor_03_rough_1k.jpg"
+      }
+    },
+    {
+      "asset": "red_brick_03",
+      "authors": {
+        "Rob Tuytel": "All"
+      },
+      "metres": [
+        1.0,
+        1.0
+      ],
+      "source": "https://polyhaven.com/a/red_brick_03",
+      "files": {
+        "Diffuse": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_diff_1k.jpg",
+        "nor_gl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_nor_gl_1k.jpg",
+        "Rough": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_rough_1k.jpg"
+      }
+    },
+    {
+      "asset": "sandstone_blocks_08",
+      "authors": {
+        "Rob Tuytel": "All"
+      },
+      "metres": [
+        3.0,
+        3.0
+      ],
+      "source": "https://polyhaven.com/a/sandstone_blocks_08",
+      "files": {
+        "Diffuse": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_08/sandstone_blocks_08_diff_1k.jpg",
+        "nor_gl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_08/sandstone_blocks_08_nor_gl_1k.jpg",
+        "Rough": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_08/sandstone_blocks_08_rough_1k.jpg"
+      }
+    },
+    {
+      "asset": "herringbone_brick",
+      "authors": {
+        "Rob Tuytel": "All"
+      },
+      "metres": [
+        1.8,
+        1.8
+      ],
+      "source": "https://polyhaven.com/a/herringbone_brick",
+      "files": {
+        "Diffuse": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/herringbone_brick/herringbone_brick_diff_1k.jpg",
+        "nor_gl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/herringbone_brick/herringbone_brick_nor_gl_1k.jpg",
+        "Rough": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/herringbone_brick/herringbone_brick_rough_1k.jpg"
+      }
+    },
+    {
+      "asset": "cobblestone_01",
+      "authors": {
+        "Rob Tuytel": "All"
+      },
+      "metres": [
+        2.4,
+        2.4
+      ],
+      "source": "https://polyhaven.com/a/cobblestone_01",
+      "files": {
+        "Diffuse": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/cobblestone_01/cobblestone_01_diff_1k.jpg",
+        "nor_gl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/cobblestone_01/cobblestone_01_nor_gl_1k.jpg",
+        "Rough": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/cobblestone_01/cobblestone_01_rough_1k.jpg"
+      }
+    },
+    {
+      "asset": "plastered_wall",
+      "authors": {
+        "Amal Kumar": "All"
+      },
+      "metres": [
+        2.0,
+        2.0
+      ],
+      "source": "https://polyhaven.com/a/plastered_wall",
+      "files": {
+        "Diffuse": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/plastered_wall/plastered_wall_diff_1k.jpg",
+        "nor_gl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/plastered_wall/plastered_wall_nor_gl_1k.jpg",
+        "Rough": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/plastered_wall/plastered_wall_rough_1k.jpg"
+      }
+    },
+    {
+      "asset": "wood_planks_grey",
+      "authors": {
+        "Rob Tuytel": "All"
+      },
+      "metres": [
+        1.5,
+        1.5
+      ],
+      "source": "https://polyhaven.com/a/wood_planks_grey",
+      "files": {
+        "Diffuse": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks_grey/wood_planks_grey_diff_1k.jpg",
+        "nor_gl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks_grey/wood_planks_grey_nor_gl_1k.jpg",
+        "Rough": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks_grey/wood_planks_grey_rough_1k.jpg"
+      }
+    }
+  ]
+}

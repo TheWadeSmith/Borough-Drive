@@ -1,0 +1,182 @@
+"""Register Environment Agency last-return roof samples to each building footprint."""
+import json
+import math
+from urllib.parse import urlencode
+from urllib.request import Request,urlopen
+
+import numpy as np
+from PIL import Image
+from shapely import contains_xy
+from shapely.geometry import MultiPoint
+from shapely.ops import triangulate
+
+SERVICE="https://environment.data.gov.uk/spatialdata/lidar-composite-digital-surface-model-last-return-dsm-1m/wcs"
+COVERAGE="9ba4d5ac-d596-445a-9056-dae3ddec0178:Lidar_Composite_Elevation_LZ_DSM_1m"
+
+
+def acquire(source,bounds,width,depth):
+    url=SERVICE+"?"+urlencode(dict(service="WCS",version="1.0.0",request="GetCoverage",coverage=COVERAGE,
+        crs="EPSG:4326",response_crs="EPSG:4326",bbox=bounds,width=math.ceil((width+230)/2),height=math.ceil((depth+230)/2),format="GeoTIFF"))
+    data=source/"roof-surface.tif";meta=source/"roof-surface.json"
+    if data.exists() and meta.exists() and json.loads(meta.read_text())["url"]==url:return
+    try:
+        with urlopen(Request(url,headers={"User-Agent":"Borough Drive area builder"}),timeout=22) as reply:
+            content=reply.read(12_000_000)
+        if content[:2] not in (b"II",b"MM"):raise ValueError("service returned no surface")
+        data.write_bytes(content)
+        with Image.open(data) as im:
+            if im.mode!="F" or 34264 not in im.tag_v2:raise ValueError("unexpected surface raster")
+        meta.write_text(json.dumps(dict(url=url,source="Environment Agency LiDAR Composite DSM, Open Government Licence v3.0")))
+    except (OSError,ValueError) as exc:
+        data.unlink(missing_ok=True);meta.unlink(missing_ok=True)
+        print("LiDAR roof surface unavailable; using building records:",exc,flush=True)
+
+
+class RoofSurface:
+    def __init__(self,path,origin,scale):
+        self.data=None
+        self.require_height=False
+        meta=path.with_suffix(".json")
+        if meta.is_file():
+            self.require_height=json.loads(meta.read_text()).get("classified") is False
+        if not path.exists():return
+        with Image.open(path) as im:
+            m=im.tag_v2[34264]
+            if m[1] or m[4] or m[0]<=0 or m[5]>=0:return
+            self.data=np.asarray(im,dtype=float)
+        self.x=(m[3]-origin[0])*scale[0];self.z=(m[7]-origin[1])*scale[1]
+        self.dx=m[0]*scale[0];self.dz=-m[5]*scale[1]
+
+    def samples(self,poly,datum,known_height=None,house=False,ortho=None):
+        if self.data is None:return None
+        # Erode the roof mask to exclude neighbouring walls, gutters and street trees.
+        inside=poly.buffer(-.55 if house and max(self.dx,self.dz)<1.1 else -1.1)
+        if inside.is_empty:return None
+        x0,z0,x1,z1=inside.bounds
+        c=max(0,math.floor((x0-self.x)/self.dx));r=max(0,math.floor((self.z-z1)/self.dz))
+        cols=np.arange(c,min(self.data.shape[1],math.ceil((x1-self.x)/self.dx)))
+        rows=np.arange(r,min(self.data.shape[0],math.ceil((self.z-z0)/self.dz)))
+        if not rows.size or not cols.size:return None
+        mask=contains_xy(inside,self.x+(cols+.5)*self.dx,self.z-(rows[:,None]+.5)*self.dz)
+        rr,cc=np.nonzero(mask)
+        values=self.data[rows[rr],cols[cc]]-datum
+        good=np.isfinite(values)&(values>1.5)&(values<400)
+        if house:
+            # Keep lower garage and porch roofs. A threshold tied to the highest
+            # roof used to remove precisely the samples that distinguish wings.
+            ceiling=known_height+1.6 if known_height else 21.
+            good &= (values>=2.1)&(values<=ceiling)
+            if good.sum()<24 or good.sum()<len(values)*.26:return None
+            if self.require_height and not known_height:
+                if ortho is None:return None
+                x=self.x+(cols[cc]+.5)*self.dx;z=self.z-(rows[rr]+.5)*self.dz
+                good &= ortho.clear_roof_pixels(x,z)
+                if good.sum()<24 or good.sum()<len(values)*.52:return None
+                # A single clear patch beneath an overhanging crown cannot
+                # establish the shape on the far side of the house.
+                quadrant=(x>x.mean()).astype(int)+2*(z>z.mean()).astype(int)
+                for k in range(4):
+                    region=quadrant==k
+                    if region.sum()>=6 and (good&region).sum()<region.sum()*.34:return None
+            h=values[good]
+            if known_height and abs(np.percentile(h,94)-known_height)>max(2.7,known_height*.24):return None
+            if np.percentile(h,93)-np.percentile(h,7)>11:return None
+            return np.column_stack((self.x+(cols[cc[good]]+.5)*self.dx,self.z-(rows[rr[good]]+.5)*self.dz,h))
+        if self.require_height and known_height is None:
+            if ortho is None or ortho.rgb is None:return None
+            x=self.x+(cols[cc]+.5)*self.dx;z=self.z-(rows[rr]+.5)*self.dz
+            good &= ortho.clear_roof_pixels(x,z)
+        elif self.require_height:
+            # Filter trees and ground using the independently surveyed roof height.
+            good &= (values>=known_height-min(5.,known_height*.47)-.6)&(values<=known_height+1.25)
+            if good.any() and abs(np.percentile(values[good],90)-known_height)>2.1:return None
+        if good.sum()<4 or good.sum()<len(values)*.75:return None
+        x=self.x+(cols[cc[good]]+.5)*self.dx
+        z=self.z-(rows[rr[good]]+.5)*self.dz
+        return np.column_stack((x,z,values[good]))
+
+
+class SurveyRoof:
+    """A footprint-clipped, low-pass surface. Boundary vertices use in-footprint returns only."""
+    def __init__(self,poly,samples,top):
+        self.poly=poly
+        low,high=np.percentile(samples[:,2],[12,88])
+        self.valid=(high-low>=1.4 and high-low<min(16,top*.48) and
+                    abs(high-top)<max(3.5,top*.16) and len(samples)>=16)
+        if not self.valid:return
+        # Aggregate on a metric lattice. Median bins reject isolated chimneys,
+        # birds, and single pixels from an adjoining higher facade.
+        bins={}
+        pitch=2.0 if poly.area<430 else max(3.8,math.sqrt(poly.area/230))
+        for x,z,h in samples:
+            bins.setdefault((math.floor(x/pitch),math.floor(z/pitch)),[]).append((x,z,h))
+        centers=[]
+        for points in bins.values():
+            if len(points)>=2 or poly.area<430:
+                x,z,h=np.median(points,axis=0)
+                centers.append((x,z,np.clip(h,low,high)-high+top))
+        self.valid=len(centers)>=5
+        if not self.valid:return
+        self.cloud=np.array(centers)
+        self.eave=float(top-(high-low))
+        self.cache={}
+        self.compact=poly.area<430
+        self.range=(float(np.percentile(samples[:,2],4)-high+top)-.35,float(top))
+
+    def height_at(self,p):
+        p=tuple(p)
+        if p not in self.cache:
+            d=np.sum((self.cloud[:,:2]-p)**2,axis=1)
+            k=min(3,len(d))
+            near=np.argpartition(d,k-1)[:k]
+            w=1/np.maximum(.035,d[near])
+            height=float(np.dot(self.cloud[near,2],w)/w.sum())
+            if self.compact and len(d)>=6 and d.min()>.28:
+                # Continue the nearest measured plane to the eave. A weighted
+                # average outside the sample hull would flatten each roof edge.
+                nearby=np.argsort(d)[:7];offset=self.cloud[nearby,:2]-p
+                design=np.column_stack((offset,np.ones(len(nearby))))
+                weights=1/np.sqrt(.4+d[nearby])
+                plane,_,rank,_=np.linalg.lstsq(design*weights[:,None],self.cloud[nearby,2]*weights,rcond=None)
+                if rank==3 and np.linalg.norm(plane[:2])<1.45:
+                    height=float(np.clip(plane[2],height-1.45,height+1.15))
+            self.cache[p]=float(np.clip(height,*self.range))
+        return self.cache[p]
+
+    def frontage_height(self,edge):
+        # Match the boundary vertices used to build the roof skirt below.
+        a,b=edge
+        n=max(1,math.ceil(math.dist(a,b)/4.5))
+        heights=(self.height_at((a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n)) for i in range(n+1))
+        return max(self.eave,min(heights))
+
+    def build(self,wall,roof,group,face,wall_mode=0,roof_mode=0):
+        import shapely
+        poly=self.poly
+        ring_points=[p for ring in (poly.exterior,*poly.interiors) for p in ring.segmentize(4.5).coords]
+        points=MultiPoint(ring_points+[tuple(row[:2]) for row in self.cloud])
+        g=group("Surveyed roof planes",poly.centroid.coords[0],True)
+        def emit(coords):
+            if len(coords)!=3:return
+            a,b,c=coords
+            cross=(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1])
+            if abs(cross)<1e-7:return
+            seq=[a,c,b] if cross>0 else coords
+            face(g,[(x,self.height_at((x,z)),z) for x,z in seq],seq,roof,roof_mode,[0,1,2])
+        for tri in triangulate(points):
+            if poly.covers(tri):
+                emit(list(tri.exterior.coords)[:3])
+            elif poly.intersects(tri):
+                cut=poly.intersection(tri)
+                for piece in shapely.get_parts(cut):
+                    if piece.geom_type!="Polygon" or piece.area<1e-6:continue
+                    for patch in shapely.constrained_delaunay_triangles(piece).geoms:
+                        emit(list(patch.exterior.coords)[:3])
+        for ring in (poly.exterior,*poly.interiors):
+            coords=list(ring.segmentize(4.5).coords)
+            for a,b in zip(coords,coords[1:]):
+                h1,h2=self.height_at(a),self.height_at(b)
+                if max(h1,h2)<=self.eave+.001:continue
+                vertices=[(a[0],self.eave,a[1]),(a[0],h1,a[1]),(b[0],h2,b[1]),(b[0],self.eave,b[1])]
+                face(g,vertices,[(0,self.eave),(0,h1),(math.dist(a,b),h2),(math.dist(a,b),self.eave)],wall,wall_mode,[0,1,2,0,2,3])
+

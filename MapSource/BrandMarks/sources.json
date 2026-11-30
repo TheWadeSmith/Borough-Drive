@@ -1,0 +1,923 @@
+{
+  "Q37158": {
+    "name": "Starbucks",
+    "source": "https://commons.wikimedia.org/wiki/File:Starbucks_coffee_wordmark.png",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5e/Starbucks_coffee_wordmark.png/500px-Starbucks_coffee_wordmark.png",
+    "rights": "Public domain",
+    "credit": "Unknown authorUnknown author"
+  },
+  "Q5310380": {
+    "name": "Duane Reade",
+    "source": "https://commons.wikimedia.org/wiki/File:Duane_Reade_by_Walgreens_2020_logo.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/24/Duane_Reade_by_Walgreens_2020_logo.svg/500px-Duane_Reade_by_Walgreens_2020_logo.svg.png",
+    "rights": "Public domain",
+    "credit": "Walgreens"
+  },
+  "Q1066858": {
+    "name": "Tiffany & Company",
+    "source": "https://commons.wikimedia.org/wiki/File:Tiffany_%26_Co._2024_logo.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2e/Tiffany_%26_Co._2024_logo.svg/500px-Tiffany_%26_Co._2024_logo.svg.png",
+    "rights": "Public domain",
+    "credit": "Tiffany &amp; Co. of New York Limited"
+  },
+  "Q66048": {
+    "name": "Deutsche Bank",
+    "source": "https://commons.wikimedia.org/wiki/File:Deutsche_Bank_logo_without_wordmark.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/7b/Deutsche_Bank_logo_without_wordmark.svg/500px-Deutsche_Bank_logo_without_wordmark.svg.png",
+    "rights": "Public domain",
+    "credit": "Deutsche Bank AG"
+  },
+  "delmonicos": {
+    "name": "Delmonico's",
+    "source": "https://www.theoriginaldelmonicos.com/",
+    "art": "https://images.getbento.com/accounts/f2b4e25f54cb8d3825136741bf70aa01/media/images/7244gold-foil-2.png",
+    "rights": "Brand identification",
+    "credit": "Delmonico's",
+    "osm": [
+      "node/2186614177"
+    ]
+  },
+  "curiousiguana": {
+    "name": "Curious Iguana",
+    "source": "https://curiousiguana.com/",
+    "art": "https://curiousiguana.com/wp-content/uploads/2024/05/Curious-Iguana-Logo_RGB_alt-1.png",
+    "rights": "Brand identification",
+    "credit": "Curious Iguana",
+    "osm": [
+      "node/7681419629"
+    ]
+  },
+  "trailhouse": {
+    "name": "The Trail House",
+    "source": "https://www.trailhouse.com/",
+    "art": "https://images.squarespace-cdn.com/content/v1/66e86a79a37f0d1fd8f0a14e/b3103765-c400-4c5f-a86a-98402b89d023/TheTrailHouse-logo-green-blue-horiz-registered.png?format=1500w",
+    "rights": "Brand identification",
+    "credit": "The Trail House",
+    "osm": [
+      "node/14277997342"
+    ]
+  },
+  "Q487907": {
+    "name": "Bank of America",
+    "source": "https://commons.wikimedia.org/wiki/File:Bank_of_America_logo.svg",
+    "art": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/20/Bank_of_America_logo.svg/500px-Bank_of_America_logo.svg.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "rights": "Public domain",
+    "credit": "Bank of America"
+  },
+  "Q474379": {
+    "name": "FedEx Office",
+    "source": "https://commons.wikimedia.org/wiki/File:FedEx_Office_-_2016_Logo.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4a/FedEx_Office_-_2016_Logo.svg/500px-FedEx_Office_-_2016_Logo.svg.png",
+    "rights": "Public domain",
+    "credit": "FedEx"
+  },
+  "Q843887": {
+    "name": "Hermès",
+    "source": "https://commons.wikimedia.org/wiki/File:Hermes_wordmark.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c9/Hermes_wordmark.svg/500px-Hermes_wordmark.svg.png",
+    "rights": "Public domain",
+    "credit": "Hermès International S.A."
+  },
+  "Q298594": {
+    "name": "AT&T",
+    "source": "https://commons.wikimedia.org/wiki/File:AT%26T_logo_2016.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/AT%26T_logo_2016.svg/500px-AT%26T_logo_2016.svg.png",
+    "rights": "Public domain",
+    "credit": "AT&amp;T"
+  },
+  "Q10860683": {
+    "name": "TJ Maxx",
+    "source": "https://commons.wikimedia.org/wiki/File:TJ_Maxx_Logo.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/17/TJ_Maxx_Logo.svg/500px-TJ_Maxx_Logo.svg.png",
+    "rights": "Public domain",
+    "credit": "Unknown authorUnknown author"
+  },
+  "Q5880423": {
+    "name": "Holiday Inn Express",
+    "source": "https://commons.wikimedia.org/wiki/File:Holiday_Inn_Express_by_IHG_logo.svg",
+    "art": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/75/Holiday_Inn_Express_by_IHG_logo.svg/500px-Holiday_Inn_Express_by_IHG_logo.svg.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "rights": "Public domain",
+    "credit": "Holiday Inn Express"
+  },
+  "Q5911596": {
+    "name": "Hotel Indigo",
+    "source": "https://commons.wikimedia.org/wiki/File:HotelIndigoLogo.svg",
+    "art": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7e/HotelIndigoLogo.svg/500px-HotelIndigoLogo.svg.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "rights": "Public domain",
+    "credit": "Hotel Indigo"
+  },
+  "Q23091823": {
+    "name": "Just Salad",
+    "source": "https://commons.wikimedia.org/wiki/File:Just_Salad_logo.png",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/c/ca/Just_Salad_logo.png",
+    "rights": "CC BY-SA 4.0",
+    "credit": "Dbosleyjr"
+  },
+  "Q7234777": {
+    "name": "Potbelly",
+    "source": "https://commons.wikimedia.org/wiki/File:PotbellyLogo.jpg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/f/ff/PotbellyLogo.jpg",
+    "rights": "CC BY-SA 4.0",
+    "credit": "Potbelly Sandwich Shop"
+  },
+  "Q668687": {
+    "name": "United States Postal Service",
+    "source": "https://commons.wikimedia.org/wiki/File:USPS_-_Color_Logo.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/5/5a/USPS_-_Color_Logo.svg",
+    "rights": "Public domain",
+    "credit": "United States Postal Service"
+  },
+  "Q5122694": {
+    "name": "Citizens Bank",
+    "source": "https://commons.wikimedia.org/wiki/File:Citizens_Financial_Group_logo.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/9/9c/Citizens_Financial_Group_logo.svg",
+    "rights": "Public domain",
+    "credit": "Citizens Financial Group"
+  },
+  "Q857063": {
+    "name": "Citibank",
+    "source": "https://commons.wikimedia.org/wiki/File:Citi_logo_March_2023.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/7/73/Citi_logo_March_2023.svg",
+    "rights": "Public domain",
+    "credit": "Citigroup"
+  },
+  "leos": {
+    "name": "Leo's Bagels",
+    "source": "https://www.leosbagels.com/",
+    "art": "https://www.leosbagels.com/img/leos-hand.svg",
+    "rights": "Brand identification",
+    "credit": "Leo's Bagels",
+    "osm": [
+      "node/2186614186",
+      "node/2186614189"
+    ]
+  },
+  "hallmark": {
+    "name": "Hallmark",
+    "source": "https://commons.wikimedia.org/wiki/File:Hallmark_logo.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/3/37/Hallmark_logo.svg",
+    "credit": "Hallmark Cards; crown by Andrew Szoeke",
+    "rights": "Public domain"
+  },
+  "indigo-water": {
+    "name": "Hotel Indigo Water Street fascia",
+    "source": "https://commons.wikimedia.org/wiki/File:HotelIndigoLogo.svg",
+    "art": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7e/HotelIndigoLogo.svg/500px-HotelIndigoLogo.svg.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "rights": "Public domain",
+    "credit": "Hotel Indigo",
+    "treatment": "Horizontal lettering from wordmark, matching the property's canopy."
+  },
+  "express-water": {
+    "name": "Holiday Inn Express Water Street fascia",
+    "source": "https://commons.wikimedia.org/wiki/File:Holiday_Inn_Express_logo.svg",
+    "art": "https://upload.wikimedia.org/wikipedia/commons/1/19/Holiday_Inn_Express_logo.svg",
+    "rights": "Public domain",
+    "credit": "Holiday Inn Express",
+    "treatment": "Green H and lettering arranged horizontally to follow the photographed New York frontage."
+  },
+  "local-2d629116ff": {
+    "name": "3 Sisters",
+    "source": "https://www.shop3sisters.com/",
+    "art": "https://www.shop3sisters.com/cdn/shop/t/2/assets/logo.png?v=18593405394901601451612234672",
+    "rights": "Brand identification",
+    "credit": "3 Sisters",
+    "osm": [
+      "way/293447433"
+    ]
+  },
+  "local-c6d8f75f10": {
+    "name": "Atlantic Union Bank",
+    "source": "https://locations.atlanticunionbank.com",
+    "art": "https://www.atlanticunionbank.com/getmedia/e9a3df55-dbd9-4178-8576-295ac7c37650/logo-aub.png?width=239&height=56&ext=.png",
+    "rights": "Brand identification",
+    "credit": "Atlantic Union Bank",
+    "osm": [
+      "node/12703653815"
+    ]
+  },
+  "local-6fc63fa287": {
+    "name": "Bakehouse",
+    "source": "https://www.bakehousemd.com",
+    "art": "https://images.squarespace-cdn.com/content/v1/5a8c84504c326d249a63795c/1555105093386-9PX7WH6D6XY9ZURWPN4S/bakehousemd_logo.jpg",
+    "rights": "Brand identification",
+    "credit": "Bakehouse",
+    "osm": [
+      "node/13134417201"
+    ]
+  },
+  "local-1fe523ce85": {
+    "name": "Barclay Rex ",
+    "source": "https://barclayrex.com/",
+    "art": "https://barclayrex.com/wp-content/uploads/2024/04/BREX-LOGO-PIPES-Working-Vector-Door-Logo-744x800.png",
+    "rights": "Brand identification",
+    "credit": "Barclay Rex ",
+    "osm": [
+      "node/4850205221"
+    ]
+  },
+  "local-d8795b0f67": {
+    "name": "Beckett's Bar and Grill",
+    "source": "http://www.beckettsnyc.com/",
+    "art": "https://static01.sh-websites.com/uploads/sites/112/2026/04/logo_new2.png",
+    "rights": "Brand identification",
+    "credit": "Beckett's Bar and Grill",
+    "osm": [
+      "way/975290221"
+    ]
+  },
+  "local-07e5b1b40b": {
+    "name": "Bentztown",
+    "source": "https://bentztown.com",
+    "art": "https://bentztown.com/wp-content/uploads/2024/01/Bentztown_Logo_White.png",
+    "rights": "Brand identification",
+    "credit": "Bentztown",
+    "osm": [
+      "way/438005965"
+    ]
+  },
+  "local-2459bd05f8": {
+    "name": "Black Hog BBQ",
+    "source": "https://blackhogbbq.com",
+    "art": "https://b3519185.assetcdn.net/2.0/3519185/wp-content/uploads/2023/11/black-hog-bbq-logo-420x132.png?lossy=0&strip=1&webp=1",
+    "rights": "Brand identification",
+    "credit": "Black Hog BBQ",
+    "osm": [
+      "way/350640618"
+    ]
+  },
+  "local-71ad3552c3": {
+    "name": "Brad Barnwell Photography",
+    "source": "https://www.bradbarnwell.com",
+    "art": "https://images.squarespace-cdn.com/content/v1/5ab5fb60e17ba3fd509bbb83/1521960472998-0W3G4GSNQSQEE416QSDC/Brad-Barnwell-Photography-LLCa.png",
+    "rights": "Brand identification",
+    "credit": "Brad Barnwell Photography",
+    "osm": [
+      "node/11774407903"
+    ]
+  },
+  "local-0d3f1ef4c2": {
+    "name": "Brewer's Alley",
+    "source": "https://www.brewers-alley.com/",
+    "art": "https://brewers-alley.com/wp-content/uploads/2026/04/Logo.png",
+    "rights": "Brand identification",
+    "credit": "Brewer's Alley",
+    "osm": [
+      "way/177921529"
+    ]
+  },
+  "local-3a25578f76": {
+    "name": "Buddy's Crabs & Ribs",
+    "source": "https://www.buddysonline.com/",
+    "art": "https://cdn.prod.website-files.com/6601e3fd2e3d34d7186224b5/684b6cedfec18145428af7cc_logo-blk.svg",
+    "rights": "Brand identification",
+    "credit": "Buddy's Crabs & Ribs",
+    "osm": [
+      "node/3714004126"
+    ]
+  },
+  "local-ab1d921aa2": {
+    "name": "Bushwaller's",
+    "source": "https://www.bushwallers.com",
+    "art": "https://static.wixstatic.com/media/cea4fa_15b4fbaa22184c738dc25efc7b5922a4~mv2.png/v1/fill/w_155,h_86,al_c,q_85,usm_0.66_1.00_0.01,enc_avif,quality_auto/BW%20Yellow%20Logo_2.png",
+    "rights": "Brand identification",
+    "credit": "Bushwaller's",
+    "osm": [
+      "node/14073428421"
+    ]
+  },
+  "local-2452ae1e42": {
+    "name": "Café Grumpy",
+    "source": "https://cafegrumpy.com/locations/financial-district",
+    "art": "https://cdn11.bigcommerce.com/s-c8vytv86xy/images/stencil/original/grumpy-site-logo-2s_1786728637__86904.original.png",
+    "rights": "Brand identification",
+    "credit": "Café Grumpy",
+    "osm": [
+      "node/4942694536"
+    ]
+  },
+  "local-f78e25520d": {
+    "name": "Capo Italian Deli",
+    "source": "https://capodeli.com/location/annapolis-md/",
+    "art": "https://capodeli.com/wp-content/themes/capo/img/innernavlogo.png",
+    "rights": "Brand identification",
+    "credit": "Capo Italian Deli",
+    "osm": [
+      "way/288076073"
+    ]
+  },
+  "local-97a7a570c8": {
+    "name": "Chipotle",
+    "source": "https://locations.chipotle.com/md/annapolis/36-market-space",
+    "art": "https://dyn.mktgcdn.com/p/iLviLozWKHiGOmm3JeU1roRK6HIz7fn1S0AJ4sbJRCs/width=500,height=500",
+    "rights": "Brand identification",
+    "credit": "Chipotle",
+    "osm": [
+      "node/910822719",
+      "node/2034010965",
+      "node/10906413974",
+      "node/10609275731"
+    ],
+    "wikidata": "Q465751"
+  },
+  "local-4fbe830e81": {
+    "name": "Conwell Coffee Hall",
+    "source": "https://conwellcoffeehall.com",
+    "art": "https://conwellhall.com/app/uploads/2024/01/site-logo-text.svg",
+    "rights": "Brand identification",
+    "credit": "Conwell Coffee Hall",
+    "osm": [
+      "node/11754487748"
+    ]
+  },
+  "local-b4fe6037f7": {
+    "name": "Crabapples Delicatessen",
+    "source": "https://www.crabapplesdeli.com",
+    "art": "https://www.crabapplesdeli.com/wp-content/uploads/2017/11/crabapples-deli-logo-e1509717283873.png",
+    "rights": "Brand identification",
+    "credit": "Crabapples Delicatessen",
+    "osm": [
+      "node/2149531973"
+    ]
+  },
+  "local-7db99e0ced": {
+    "name": "Crown Shy",
+    "source": "https://www.crownshy.nyc",
+    "art": "https://images.getbento.com/accounts/fa909b002eddf425bd042de43bd93021/media/images/8903956538be2a3a3433bdac305ba8c7223d19dc15b1e.png",
+    "rights": "Brand identification",
+    "credit": "Crown Shy",
+    "osm": [
+      "node/7596991341"
+    ]
+  },
+  "local-45be007676": {
+    "name": "Dancing Bear Toys",
+    "source": "https://dbeartoys.com",
+    "art": "https://dbeartoys.com/wp-content/uploads/2024/05/DBT-Word-Logo-White-300x98.png",
+    "rights": "Brand identification",
+    "credit": "Dancing Bear Toys",
+    "osm": [
+      "node/14097395489"
+    ]
+  },
+  "local-294caf4182": {
+    "name": "Dig",
+    "source": "https://www.diginn.com/",
+    "art": "https://storyblok.pleinaircdn.com/f/274373/285x116/20615764aa/diginn-logo.svg",
+    "rights": "Brand identification",
+    "credit": "Dig",
+    "osm": [
+      "node/4844071626"
+    ],
+    "wikidata": "Q28226241"
+  },
+  "local-d6f60d16c6": {
+    "name": "Dos Toros Taqueria",
+    "source": "https://www.dostoros.com/locations/new-york#state-street",
+    "art": "https://www.dostoros.com/_next/static/media/logo.2934d4a0.svg",
+    "rights": "Brand identification",
+    "credit": "Dos Toros Taqueria",
+    "osm": [
+      "node/2895943044",
+      "node/11761016107"
+    ]
+  },
+  "local-64a5a1871f": {
+    "name": "Dream House",
+    "source": "https://dreamhousestyle.com",
+    "art": "https://dreamhousestyle.com/wp-content/uploads/2015/04/logo.png",
+    "rights": "Brand identification",
+    "credit": "Dream House",
+    "osm": [
+      "node/14410287810"
+    ]
+  },
+  "local-93a0ebdb8a": {
+    "name": "Dry 85",
+    "source": "https://www.dry85.com/annapolis/",
+    "art": "https://www.dry85.com/assets/img/logo-annapolis.svg",
+    "rights": "Brand identification",
+    "credit": "Dry 85",
+    "osm": [
+      "node/4354427427"
+    ]
+  },
+  "local-21168fcafb": {
+    "name": "Earthly Elements",
+    "source": "http://www.earthlyrocks.com",
+    "art": "https://images.squarespace-cdn.com/content/v1/54bff7d4e4b046f2118b1d12/1525743197474-EU5RN51HIMRINZP2TLR0/EE_FINAL-LOGO.jpg",
+    "rights": "Brand identification",
+    "credit": "Earthly Elements",
+    "osm": [
+      "node/4143361204"
+    ]
+  },
+  "local-fb02c0fe68": {
+    "name": "El Toro",
+    "source": "https://eltoronyc.com",
+    "art": "https://eltoronyc.com/img/logo.png",
+    "rights": "Brand identification",
+    "credit": "El Toro",
+    "osm": [
+      "node/5978556716"
+    ]
+  },
+  "local-976d029bc4": {
+    "name": "Gregorys Coffee",
+    "source": "https://www.gregoryscoffee.com/",
+    "art": "https://gregoryscoffee.com/cdn/shop/files/Gregorys_Coffee_Icon_Logo_White.png?crop=center&height=277&v=1714708635&width=280",
+    "rights": "Brand identification",
+    "credit": "Gregorys Coffee",
+    "osm": [
+      "node/4913377823",
+      "node/4922439621"
+    ],
+    "wikidata": "Q28229714"
+  },
+  "local-384fe9e74d": {
+    "name": "Harry Browne's",
+    "source": "https://www.harrybrownes.net",
+    "art": "https://static.wixstatic.com/media/34d826_1a003f668a0d47e0b4282560f4d27b83~mv2.png/v1/fill/w_72,h_72,al_c,q_85,usm_0.66_1.00_0.01,enc_avif,quality_auto/34d826_1a003f668a0d47e0b4282560f4d27b83~mv2.png",
+    "rights": "Brand identification",
+    "credit": "Harry Browne's",
+    "osm": [
+      "way/356329308"
+    ]
+  },
+  "local-5453843f30": {
+    "name": "Harry's",
+    "source": "https://www.harrysnyc.com",
+    "art": "https://cdn.prod.website-files.com/646e33fc9dfca39d71c9f645/646e373ff171e5d5d7764e8c_Harrys%20secondary%20light.webp",
+    "rights": "Brand identification",
+    "credit": "Harry's",
+    "osm": [
+      "node/2186614182"
+    ]
+  },
+  "local-be8deeff96": {
+    "name": "Highwater Rooftop",
+    "source": "https://www.highwaterrooftop.com/",
+    "art": "https://derbyflow.us/api/img?url=https%3A%2F%2Fderbyflow.us%2Fcvx%2Fapi%2Fstorage%2F351a5503-cb4c-44d0-81e2-a63b46f78613&w=2000&q=74",
+    "rights": "Brand identification",
+    "credit": "Highwater Rooftop",
+    "osm": [
+      "node/10866135205"
+    ]
+  },
+  "local-7de95d718f": {
+    "name": "Hootch and Banter",
+    "source": "https://hootchandbanter.com/",
+    "art": "https://hootchandbanter.com/wp-content/uploads/2023/02/hb-logo-1.png",
+    "rights": "Brand identification",
+    "credit": "Hootch and Banter",
+    "osm": [
+      "node/5226918636"
+    ]
+  },
+  "local-3ec27f3e3e": {
+    "name": "Indelli Belle",
+    "source": "https://www.indellibelle.com",
+    "art": "https://www.indellibelle.com/uploads/9/5/2/6/95260780/published/logo.png?1547915141",
+    "rights": "Brand identification",
+    "credit": "Indelli Belle",
+    "osm": [
+      "node/14410287811"
+    ]
+  },
+  "local-b53c30a8c4": {
+    "name": "Irish Traditions",
+    "source": "https://irishtraditionsonline.com/",
+    "art": "https://irishtraditionsonline.com/wp-content/uploads/2022/07/Edited_Third_IRISH-REVERSE.jpg",
+    "rights": "Brand identification",
+    "credit": "Irish Traditions",
+    "osm": [
+      "way/288076081"
+    ]
+  },
+  "local-6d583b4dc0": {
+    "name": "Iron Rooster",
+    "source": "https://www.iron-rooster.com/iron-rooster-annapolis",
+    "art": "https://images.squarespace-cdn.com/content/v1/5fc45ccdb8467722f1ea3fce/7e145120-e6dd-4b40-a503-6ec73ffe076b/Logo+2.png?format=1500w",
+    "rights": "Brand identification",
+    "credit": "Iron Rooster",
+    "osm": [
+      "node/3356325918"
+    ]
+  },
+  "local-07d8a257c1": {
+    "name": "Isabella's Taverna & Tapas Bar",
+    "source": "https://isabellas-tavern.com",
+    "art": "https://isabellas-tavern.com/wp-content/uploads/2020/11/IsabellasLogo-New.png",
+    "rights": "Brand identification",
+    "credit": "Isabella's Taverna & Tapas Bar",
+    "osm": [
+      "node/14341908268"
+    ]
+  },
+  "local-5096232190": {
+    "name": "Joseph's Ristorante",
+    "source": "https://www.josephsnyc.com",
+    "art": "https://www.josephsnyc.com/images/logo_new-copy.webp",
+    "rights": "Brand identification",
+    "credit": "Joseph's Ristorante",
+    "osm": [
+      "node/2186614185"
+    ]
+  },
+  "local-cefc989e9d": {
+    "name": "Kilwins",
+    "source": "https://www.kilwins.com/",
+    "art": "https://www.kilwins.com/cdn/shop/files/1_Kilwins_logo_w_flourish_only.svg?height=50&v=1789844107",
+    "rights": "Brand identification",
+    "credit": "Kilwins",
+    "osm": [
+      "way/293445821"
+    ],
+    "wikidata": "Q38250832"
+  },
+  "local-b647c84431": {
+    "name": "Kim Hovell Flagship Store",
+    "source": "https://kimhovell.com/",
+    "art": "https://kimhovell.com/cdn/shop/files/Logo-Wordmark-black.png?v=1772211081&width=400",
+    "rights": "Brand identification",
+    "credit": "Kim Hovell Flagship Store",
+    "osm": [
+      "way/356345432"
+    ]
+  },
+  "local-1778116b8c": {
+    "name": "Leeward Market",
+    "source": "https://www.leewardmarketcafe.com",
+    "art": "https://www.leewardmarketcafe.com/wp-content/themes/whimsical/imgs/logo.png",
+    "rights": "Brand identification",
+    "credit": "Leeward Market",
+    "osm": [
+      "node/8127655317"
+    ]
+  },
+  "local-c532801535": {
+    "name": "Lenwich",
+    "source": "https://www.lenwich.com/location/financial-district-hanover/",
+    "art": "https://lenwich.com/wp-content/uploads/2026/08/Lenwich-Logo-White.svg",
+    "rights": "Brand identification",
+    "credit": "Lenwich",
+    "osm": [
+      "node/2186614188"
+    ]
+  },
+  "local-fb5d4dd71f": {
+    "name": "Lima Soul",
+    "source": "https://limasoulrestaurant.com",
+    "art": "https://limasoulrestaurant.com/wp-content/uploads/logo.png",
+    "rights": "Brand identification",
+    "credit": "Lima Soul",
+    "osm": [
+      "node/14097395492"
+    ]
+  },
+  "local-51e88fdb85": {
+    "name": "Local By Design",
+    "source": "https://www.localbydesignannapolis.com/",
+    "art": "https://localbydesignannapolis.com/cdn/shop/t/8/assets/lbd-logo-cream.png?v=145979268835121666111791401417",
+    "rights": "Brand identification",
+    "credit": "Local By Design",
+    "osm": [
+      "way/356351146"
+    ]
+  },
+  "local-e4a6ba2053": {
+    "name": "Loft",
+    "source": "https://stores.loft.com/ny/new-york/2-broadway.html",
+    "art": "https://www.loft.com/on/demandware.static/-/Sites-Loft-Library/default/dw492a58c2/LOFT_V1.svg",
+    "rights": "Brand identification",
+    "credit": "Loft",
+    "osm": [
+      "node/11172328189"
+    ],
+    "wikidata": "Q62075137"
+  },
+  "local-b994f79302": {
+    "name": "Luke's Lobster",
+    "source": "https://lukeslobster.com/fidi",
+    "art": "https://lukeslobster.com/cdn/shop/files/6rDogBWQLqt2EECDML69_logo_vector_blue_2_Copy_300x300.png?v=1618496852",
+    "rights": "Brand identification",
+    "credit": "Luke's Lobster",
+    "osm": [
+      "node/3239326415"
+    ]
+  },
+  "local-4ccdfa6577": {
+    "name": "Mad Dog and Beans",
+    "source": "https://www.maddogandbeans.com/",
+    "art": "https://images.getbento.com/UbuWodTh2J40ppD8JmQ8_logo-hero.png",
+    "rights": "Brand identification",
+    "credit": "Mad Dog and Beans",
+    "osm": [
+      "way/975290223"
+    ]
+  },
+  "local-03b6686584": {
+    "name": "NV'y Optical on Main",
+    "source": "https://nvoptometry.com",
+    "art": "https://le-cdn.hibuwebsites.com/c9347d8a0efd4fca97dae7383cba8505/dms3rep/multi/opt/nvy-logo-black-1920w.png",
+    "rights": "Brand identification",
+    "credit": "NV'y Optical on Main",
+    "osm": [
+      "way/356344624"
+    ]
+  },
+  "local-4cc00da4c4": {
+    "name": "Olde Towne Tavern",
+    "source": "https://www.ottfrederick.com",
+    "art": "https://images.squarespace-cdn.com/content/v1/69a102aba4c4b23098fccca2/ae166de1-59a2-403e-91b2-1f433738f40a/ott-maint-logo.png",
+    "rights": "Brand identification",
+    "credit": "Olde Towne Tavern",
+    "osm": [
+      "node/14143113116"
+    ]
+  },
+  "local-c94e59926a": {
+    "name": "Potato Valley Cafe",
+    "source": "https://potatovalleycafe.net/",
+    "art": "https://potatovalleycafe.net/wp-content/uploads/2018/08/potato_logo_1xbrown.png",
+    "rights": "Brand identification",
+    "credit": "Potato Valley Cafe",
+    "osm": [
+      "node/2647926120"
+    ]
+  },
+  "local-ba6f881e6c": {
+    "name": "Rams Head Tavern",
+    "source": "https://www.ramsheadtavern.com/",
+    "art": "https://images.getbento.com/accounts/dadee885491e2505dff7ab0991e3ea48/media/images/26050logo.png",
+    "rights": "Brand identification",
+    "credit": "Rams Head Tavern",
+    "osm": [
+      "way/220371111"
+    ]
+  },
+  "local-129e0225ea": {
+    "name": "Red Red Wine Bar",
+    "source": "https://redredwinebar.com/",
+    "art": "https://redredwinebar.com/assets/img/logo.svg",
+    "rights": "Brand identification",
+    "credit": "Red Red Wine Bar",
+    "osm": [
+      "node/3711230873"
+    ]
+  },
+  "local-8d7e730c33": {
+    "name": "Relish Decor",
+    "source": "https://relishdecor.com",
+    "art": "https://relishdecor.com/cdn/shop/files/relishdecor-logo.png?v=1672774155&width=600",
+    "rights": "Brand identification",
+    "credit": "Relish Decor",
+    "osm": [
+      "node/14410287804"
+    ]
+  },
+  "local-b2c2b7df9a": {
+    "name": "Reynolds Tavern",
+    "source": "https://reynoldstavern.org",
+    "art": "https://reynoldstavern.org/wp-content/uploads/2026/05/Reynolds-Tavern-White-Logo.png",
+    "rights": "Brand identification",
+    "credit": "Reynolds Tavern",
+    "osm": [
+      "way/1456100423"
+    ]
+  },
+  "local-b95c0d28b8": {
+    "name": "Ron George Jewellers",
+    "source": "https://rongeorgejewelers.com/",
+    "art": "https://rongeorgejewelers.com/cdn/shop/files/RG_RGJ-Vertical-White_0d1334b9-862f-4eef-ba63-e9ba1f42119a.png?v=1666300417&width=600",
+    "rights": "Brand identification",
+    "credit": "Ron George Jewellers",
+    "osm": [
+      "node/3711085336"
+    ]
+  },
+  "local-6224d36ce8": {
+    "name": "Salt & Vine",
+    "source": "https://saltandvine.com/frederick/",
+    "art": "https://saltandvine.com/wp-content/uploads/2026/04/SaltandVine_Frederick-Logo_Light.png",
+    "rights": "Brand identification",
+    "credit": "Salt & Vine",
+    "osm": [
+      "node/4143389442"
+    ]
+  },
+  "local-2e87ff6f61": {
+    "name": "Seasons Olive Oil and Vinegar Taproom",
+    "source": "https://seasonstaproom.com",
+    "art": "https://www.seasonstaproom.com/cdn/shop/files/logo_f8697738-d593-4c45-af5e-bbbaf4a9252d_170x.png?v=1738533014",
+    "rights": "Brand identification",
+    "credit": "Seasons Olive Oil and Vinegar Taproom",
+    "osm": [
+      "way/288076647"
+    ]
+  },
+  "local-65d08e9b49": {
+    "name": "Springbone Kitchen",
+    "source": "https://springbone.com",
+    "art": "https://springbone.com/wp-content/uploads/2025/05/logo-springbone-nutrient.png",
+    "rights": "Brand identification",
+    "credit": "Springbone Kitchen",
+    "osm": [
+      "node/2183010472"
+    ]
+  },
+  "local-68bc897ad2": {
+    "name": "Stone Street Tavern",
+    "source": "https://stonestreettavernnyc.com/",
+    "art": "https://stonestreettavernnyc.com/images/Asset-2_1.svg",
+    "rights": "Brand identification",
+    "credit": "Stone Street Tavern",
+    "osm": [
+      "node/6051473585"
+    ]
+  },
+  "local-59126a7a0c": {
+    "name": "Sweeties",
+    "source": "https://sweetiescompany.com/store/",
+    "art": "https://sweetiescompany.com/wp-content/uploads/2026/10/Sweeties-full-logo-white.svg",
+    "rights": "Brand identification",
+    "credit": "Sweeties",
+    "osm": [
+      "node/2149635916"
+    ]
+  },
+  "local-8b9d153664": {
+    "name": "Tacombi",
+    "source": "https://www.tacombi.com/",
+    "art": "https://cdn.prod.website-files.com/6a4bee373f22da71e69a82bd/6a4d2ed7d664b49be4722f6a_da1f51d6afa9db247c120d8f50cfbe65_logo_red.svg",
+    "rights": "Brand identification",
+    "credit": "Tacombi",
+    "osm": [
+      "node/7717760985"
+    ],
+    "wikidata": "Q123165959"
+  },
+  "local-c51a47fc10": {
+    "name": "Tarin Thai Cuisine",
+    "source": "https://tarinthaicuisine.com/",
+    "art": "https://tarinthaicuisine.com/_media/logo.480tl.b2e4b6527c.webp",
+    "rights": "Brand identification",
+    "credit": "Tarin Thai Cuisine",
+    "osm": [
+      "way/356337827"
+    ]
+  },
+  "local-1e42521b23": {
+    "name": "TGI Fridays",
+    "source": "https://locations.tgifridays.com/ny/new-york/47-broadway.html",
+    "art": "https://llp-assets.meetsoci.com/live/assets/tgifridays/images/tgif/logo.png",
+    "rights": "Brand identification",
+    "credit": "TGI Fridays",
+    "osm": [
+      "node/4402057816"
+    ],
+    "wikidata": "Q1524184"
+  },
+  "local-b91997e5de": {
+    "name": "The Corkery Wine & Spirit",
+    "source": "https://www.corkerywine.com/",
+    "art": "https://cityhive-production-cdn.cityhive.net/web_assets/65d260f9c636ad2b9512817f.png?1708286201",
+    "rights": "Brand identification",
+    "credit": "The Corkery Wine & Spirit",
+    "osm": [
+      "node/5145858321"
+    ]
+  },
+  "local-9799db623a": {
+    "name": "The Cottage on Main",
+    "source": "https://shopthecottage.com/",
+    "art": "https://shopthecottage.com/cdn/shop/files/logo_233x105.png?v=1685558092",
+    "rights": "Brand identification",
+    "credit": "The Cottage on Main",
+    "osm": [
+      "way/356345433"
+    ]
+  },
+  "local-de17168aaf": {
+    "name": "The FiDi Hotel",
+    "source": "https://www.thefidinyc.com/",
+    "art": "https://www.thefidinyc.com/files/5624/fidi-logo-sized.png",
+    "rights": "Brand identification",
+    "credit": "The FiDi Hotel",
+    "osm": [
+      "way/278053490"
+    ]
+  },
+  "local-e592dd968b": {
+    "name": "The Orchard",
+    "source": "https://www.theorchardrestaurant.com/",
+    "art": "https://static.wixstatic.com/media/8d7328_24b62ba3f2de433baf6b7bed04c6d288~mv2.png/v1/fill/w_351,h_132,al_c,q_85,usm_0.66_1.00_0.01,enc_avif,quality_auto/orchardlogo-e1525725335873-removebg-preview.png",
+    "rights": "Brand identification",
+    "credit": "The Orchard",
+    "osm": [
+      "way/177929220"
+    ]
+  },
+  "local-958d9d1574": {
+    "name": "The Perfect Blend",
+    "source": "https://theperfectblendfrederick.com",
+    "art": "https://theperfectblendfrederick.com/wp-content/uploads/2022/02/Logo-source.png",
+    "rights": "Brand identification",
+    "credit": "The Perfect Blend",
+    "osm": [
+      "node/6173171885"
+    ]
+  },
+  "local-12d9bed634": {
+    "name": "The Pink Crab",
+    "source": "https://www.thepinkcrab.com",
+    "art": "https://thepinkcrab.com/cdn/shop/files/2021_website_PC_wo_border_0b52f490-2c2a-4338-b03c-ba662e97f9f9.png?v=1656095626&width=250",
+    "rights": "Brand identification",
+    "credit": "The Pink Crab",
+    "osm": [
+      "way/287412825"
+    ]
+  },
+  "local-9bc27285ba": {
+    "name": "The Tasting Room",
+    "source": "https://www.trrestaurant.com/",
+    "art": "https://trrestaurant.com/wp-content/themes/tr/img/site-logo.png",
+    "rights": "Brand identification",
+    "credit": "The Tasting Room",
+    "osm": [
+      "way/177920706"
+    ]
+  },
+  "local-2c25d32782": {
+    "name": "The Tea & Spice Exchange",
+    "source": "https://www.spiceandtea.com",
+    "art": "https://www.spiceandtea.com/cdn/shop/files/2026-holiday-favicon.jpg?v=1794251535&width=500",
+    "rights": "Brand identification",
+    "credit": "The Tea & Spice Exchange",
+    "osm": [
+      "node/14410287808"
+    ]
+  },
+  "local-653d03ddd2": {
+    "name": "The White Horse Tavern",
+    "source": "https://www.whitehorsetavernny.com",
+    "art": "https://www.whitehorsetavernfidi.com/wp-content/uploads/2017/11/logo.png",
+    "rights": "Brand identification",
+    "credit": "The White Horse Tavern",
+    "osm": [
+      "node/5337272121"
+    ]
+  },
+  "local-60edeb5502": {
+    "name": "Treaty General Store",
+    "source": "https://treatygeneralstore.com",
+    "art": "https://treatygeneralstore.com/cdn/shop/files/TGS_logo_hex_receipt.png?v=1669510000&width=600",
+    "rights": "Brand identification",
+    "credit": "Treaty General Store",
+    "osm": [
+      "node/14097418806"
+    ]
+  },
+  "local-17da241a81": {
+    "name": "Verizon",
+    "source": "https://www.verizonwireless.com/stores/new-york/new-york/wall-street-202316/",
+    "art": "https://ss7.vzw.com/is/image/VerizonWireless/vzw-logo-156-130",
+    "rights": "Brand identification",
+    "credit": "Verizon",
+    "osm": [
+      "node/4845766325",
+      "relation/3695754",
+      "way/544201311"
+    ],
+    "wikidata": "Q919641"
+  },
+  "local-0628f824f3": {
+    "name": "Vintage MC",
+    "source": "https://vintage-mc.com",
+    "art": "https://vintage-mc.com/cdn/shop/files/Vintage-MC-Logo-1000.png?v=1782171775&width=600",
+    "rights": "Brand identification",
+    "credit": "Vintage MC",
+    "osm": [
+      "node/14410210498"
+    ]
+  },
+  "local-47c6273070": {
+    "name": "Woodsboro Bank",
+    "source": "https://www.woodsborobank.com",
+    "art": "https://www.woodsborobank.com/wp-content/uploads/2024/12/Woodsboro-Bank-Logo.svg",
+    "rights": "Brand identification",
+    "credit": "Woodsboro Bank",
+    "osm": [
+      "node/14410287802"
+    ]
+  },
+  "local-98c4a864ba": {
+    "name": "Yaneth Reyes",
+    "source": "https://www.yanethreyes.com",
+    "art": "https://www.yanethreyes.com/assets/img/logo.png",
+    "rights": "Brand identification",
+    "credit": "Yaneth Reyes",
+    "osm": [
+      "node/14235557135"
+    ]
+  }
+}

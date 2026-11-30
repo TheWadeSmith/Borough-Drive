@@ -1,0 +1,221 @@
+"""Street, yard and park-side parts. Coordinates in local east/north metres."""
+import math
+from functools import lru_cache
+from pathlib import Path
+import json
+from shapely.geometry import LineString,Point,Polygon,MultiPoint
+from shapely.geometry.polygon import orient
+from shapely.strtree import STRtree
+from shapely.ops import nearest_points
+from street_carpentry import Elevation
+
+@lru_cache(maxsize=1)
+def sites():return json.loads((Path(__file__).parent/"RegionalKits/SiteStructures/meshes.json").read_text(encoding="utf8"))
+
+class Fixture:
+    def __init__(self,group,face):
+        self.group,self.face=group,face
+        self.rows=[]
+    @staticmethod
+    def footprint(kind,center,axis,scale):
+        dx,dz=axis
+        return MultiPoint([(center[0]+dx*x*scale[0]+dz*z*scale[2],center[1]+dz*x*scale[0]-dx*z*scale[2])
+                           for _,tri in sites()["parts"][kind] for x,y,z,u,v in tri]).convex_hull.buffer(.06)
+
+    def put(self,kind,center,along,scale,feature,why,approach=None,height=0,slope=0,walkable=False):
+        cx,cz=center;dx,dz=along; mag=math.hypot(dx,dz);dx/=mag;dz/=mag
+        sx,sy,sd=scale
+        # Physical surfaces are the actual faces, so a player can enter a shelter and see through wire.
+        def bucket(name,where,_):
+            return self.group(name,where,walkable)
+        wall=Elevation(((cx,cz),(cx+dx,cz+dz)),bucket,self.face)
+        extent=[float("inf"),float("inf"),-float("inf"),-float("inf")]
+        for material,tri in sites()["parts"][kind]:
+            pts=[];uv=[]
+            for x,y,z,u,v in tri:
+                x*=sx;z*=sd
+                pts.append((x,y*sy+height+x*slope,z));uv.append((u*1.92,v*1.92))
+                extent[0]=min(extent[0],x);extent[1]=min(extent[1],z);extent[2]=max(extent[2],x);extent[3]=max(extent[3],z)
+            wall.surface(pts,((54,75,80),23) if material=="windowglass" else material,uv)
+        def xy(u,v):return [round(cx+dx*u+dz*v,3),round(cz+dz*u-dx*v,3)]
+        l,b,r,t=extent
+        footprint=[xy(l,b),xy(l,t),xy(r,t),xy(r,b)]
+        row=dict(part=kind,feature=str(feature),x=round(cx,3),z=round(cz,3),footprint=footprint,
+                 front=[round(dz,4),round(-dx,4)],groundContactM=height,source=why)
+        if approach:row["approach"]=approach
+        self.rows.append(row);return row
+
+class LotAccess:
+    def __init__(self,roads,solids,water,barriers,ground):
+        self.candidates=[r for r in roads if r[1].get("highway")=="service" and
+                         r[1].get("layer","0")=="0" and r[1].get("bridge","no")=="no" and r[1].get("tunnel","no")=="no" and
+                         r[1].get("motor_vehicle",r[1].get("vehicle")) not in ("no","agricultural") and r[1].get("access")!="no"]
+        self.index=STRtree([r[2] for r in self.candidates])
+        self.solids,self.water,self.barriers,self.ground=solids,water,barriers,ground
+    def access(self,poly,minimum=2.42,edge_hint=None):
+        opts=[]
+        ring=orient(poly,1).exterior.coords
+        for a,b in zip(ring,list(ring)[1:]):
+            edge=(a,b);span=math.dist(a,b)
+            if edge_hint and edge!=edge_hint:continue
+            if span<minimum+.20 or (edge_hint is None and (span-.04)*2.60/3 < minimum):continue
+            dx=(b[0]-a[0])/span;dz=(b[1]-a[1])/span;wall=LineString(edge);mid=wall.centroid
+            for i in self.index.query(mid,predicate="dwithin",distance=18):
+                key,tag,road,road_width,_=self.candidates[i]
+                if road_width<minimum:continue
+                roadpoint=road.interpolate(road.project(mid));gap=roadpoint.distance(mid)
+                if gap<.45:continue
+                dot=((roadpoint.x-mid.x)*dz-(roadpoint.y-mid.y)*dx)/gap
+                if dot<.72:continue
+                out=Point(mid.x+dz*.15,mid.y-dx*.15)
+                # End the swept strip parallel to the doorway. A perpendicular cap
+                # on an oblique approach projects through the garage's own jamb.
+                half=minimum/(2*dot)
+                if half*2>span-.12:continue
+                sweep=Polygon([(q.x+side*dx*half,q.y+side*dz*half)
+                    for q,side in ((out,-1),(out,1),(roadpoint,1),(roadpoint,-1))])
+                if len(self.solids.query(sweep,predicate="intersects")) or sweep.intersects(self.water) or len(self.barriers.query(sweep,predicate="intersects")):continue
+                grade=abs(self.ground.height(*mid.coords[0])-self.ground.height(*roadpoint.coords[0]))/gap
+                if grade>.16:continue
+                opts.append((gap,-dot,edge,key,road_width,roadpoint,grade,tag.get("service","service")))
+        if not opts:return None
+        gap,_,edge,key,rw,pt,grade,service=min(opts,key=lambda i:i[:4])
+        return dict(edge=edge,road=str(key),roadType=service,roadPoint=list(pt.coords[0]),roadWidth=round(rw,2),distance=gap,grade=round(grade,3),clearWidth=minimum)
+    def apron(self,site,door,flat,road_surface,paths):
+        end=Point(site["roadPoint"]);start=Point(door)
+        line=LineString([start,end])
+        pad=line.buffer(site["clearWidth"]*.50,cap_style="flat").difference(road_surface).difference(paths)
+        for p in ([pad] if pad.geom_type=="Polygon" else getattr(pad,"geoms",())):
+            if p.geom_type=="Polygon" and p.area>.12:flat("District finish gravel",p,.151,(208,203,194),0,True)
+
+def street_details(fixtures,ways,tags,nodes,play,paths,water,solids,roads,ground,nav,clearance=None):
+    road_index=STRtree([r[2] for r in roads]); lines=[]
+    for key,(tag,refs) in ways.items():
+        if len(refs)<2:continue
+        if tag.get("highway") in ("footway","path","steps","pedestrian","cycleway") and tag.get("area")!="yes" and tag.get("access") not in ("no","private"):
+            pts=[nodes[n] for n in refs if n in nodes]
+            if len(pts)>=2:lines.append((key,tag,LineString(pts)))
+    walked=STRtree([l[2] for l in lines]);taken=[]
+    def free(p):
+        return play.covers(p) and not len(solids.query(p,predicate="intersects")) and not water.intersects(p) and not any(p.intersects(q) for q in taken)
+    for key,tag in tags.items():
+        if key not in nodes or tag.get("access") in ("private","no"):continue
+        kind="bike_rack" if tag.get("amenity")=="bicycle_parking" and tag.get("bicycle_parking","stands") in ("stands","anchors") else "refuse_screen" if tag.get("amenity")=="waste_disposal" and tag.get("waste_disposal") in ("dumpster","container") else None
+        if not kind:continue
+        q=Point(nodes[key]);idx=walked.nearest(q)
+        if idx is None or not play.covers(q):continue
+        path=walked.geometries[idx];loc=path.project(q);target=path.interpolate(loc);v=path.interpolate(min(path.length,loc+.45));u=path.interpolate(max(0,loc-.45))
+        size=u.distance(v)
+        if size<.05 or q.distance(target)>9:continue
+        dx,dz=(v.x-u.x)/size,(v.y-u.y)/size
+        gap=q.distance(target);normal=(dz,-dx)
+        if (q.x-target.x)*normal[0]+(q.y-target.y)*normal[1]<0:normal=(-normal[0],-normal[1])
+        # Maintain a 1.5 m clear central walking strip on each side of the source path.
+        if gap<1.35:q=Point(target.x+normal[0]*1.55,target.y+normal[1]*1.55)
+        count=1
+        if kind=="bike_rack":
+            try:count=min(5,max(1,round(int(tag.get("capacity",2))/2)))
+            except ValueError:pass
+        for j in range(count):
+            # Stands present their short ends toward the route. Bikes occupy the setback.
+            center=(q.x+dx*(j-(count-1)/2)*.9,q.y+dz*(j-(count-1)/2)*.9)
+            axis=normal if kind=="bike_rack" else (dx,dz)
+            p=fixtures.footprint(kind,center,axis,(1,1,1))
+            if clearance and clearance.protected.intersects(p):continue
+            if not free(p) or path.distance(p)<.77:continue
+            if any(roads[i][2].distance(p)<roads[i][3]*.5 for i in road_index.query(p,predicate="dwithin",distance=9)):continue
+            fixtures.put(kind,center,normal if kind=="bike_rack" else (dx,dz),(1,1,1),key,"mapped OSM "+tag["amenity"]+"; fittings inferred",list(target.coords[0]),walkable=True)
+            taken.append(p);nav.append(p.buffer(-.12))
+    for key,tag,line in lines:
+        if tag.get("highway")!="steps" or tag.get("handrail")=="no" or line.length<2.0 or not play.covers(line):continue
+        total=abs(ground.height(*line.coords[0])-ground.height(*line.coords[-1]))
+        if total<.44:continue
+        for a,b in zip(line.coords,list(line.coords)[1:]):
+            size=math.dist(a,b)
+            if size<.8:continue
+            dx,dz=(b[0]-a[0])/size,(b[1]-a[1])/size
+            pieces=max(1,math.ceil(size/2.2));length=size/pieces
+            for j in range(pieces):
+                x=a[0]+dx*(j*length)+dz*.92;z=a[1]+dz*j*length-dx*.92
+                if not free(LineString([(x,z),(x+dx*length,z+dz*length)]).buffer(.10)):continue
+                # Face() already follows terrain at the two ends of this short section.
+                fixtures.put("handrail",(x,z),(dx,dz),(length/1.5,1,1),key,"mapped steps and measured rise; railing side inferred",list(a),walkable=True)
+
+
+def fit_gate(fixtures, key, center, fence, half_width, obstructions, roads, paths, nav):
+    """Hang the open leaf in the cut already made at a mapped fence/path crossing."""
+    if not 0.7 <= half_width <= 1.8:
+        return
+    point = Point(center)
+    offset = fence.project(point)
+    left = fence.interpolate(max(0, offset - half_width))
+    right = fence.interpolate(min(fence.length, offset + half_width))
+    span = left.distance(right)
+    if span < half_width * 1.7:
+        return
+    ux, uz = (right.x - left.x) / span, (right.y - left.y) / span
+    scale = (half_width + .08) / .76
+    for dx, dz in ((ux, uz), (-ux, -uz)):
+        hinge = Point(point.x + dx * .76 * scale, point.y + dz * .76 * scale)
+        leaf = LineString([hinge, (hinge.x + dz * .94, hinge.y - dx * .94)]).buffer(.075)
+        other = Point(point.x - dx * .76 * scale, point.y - dz * .76 * scale).buffer(.075)
+        if obstructions.intersects(leaf.union(other)) or roads.intersects(leaf.union(other)):
+            continue
+        # Both posts and the open leaf must clear the middle of the through route.
+        if paths.covers(point) and paths.buffer(-.24).intersects(leaf.union(other)):
+            continue
+        placed = fixtures.put("side_gate", center, (dx,dz), (scale,1,1), key,
+            "mapped unlocked pedestrian gate in fence on connected path; open leaf and posts inferred",
+            [point.x+dz,point.y-dx],walkable=True)
+        placed["clearWidth"] = round(2 * (.76-.06) * scale, 2)
+        nav.extend((leaf,other))
+        return
+
+def garage_shell(poly, pocket, edge, tags, key, top, rise, samples, roof, finish, sides, flat, group, face):
+    """Resolve wall courses, then close the eaves on the original footprint."""
+    import numpy as np
+    from roof_forms import build
+    observed=tags.get("building:material","").split(";")[0]
+    surface={"brick":"commonbrick","wood":"bevelsiding","metal":"metal","concrete":"stucco","plaster":"stucco","stone":"cutstone"}.get(observed)
+    if not surface:
+        surface=("commonbrick","paintedbrick","stucco","bevelsiding")[int(key)%4]
+    reason="tagged wall material" if observed in ("brick","wood","metal","concrete","plaster","stone") else "inferred wall material"
+    form=tags.get("roof:shape","")
+    roof_tags=tags
+    roof_reason="mapped roof form" if form else "inferred low parapet"
+    if not form and samples is not None and len(samples)>=10:
+        xy=samples[:,:2]-np.mean(samples[:,:2],axis=0)
+        plane=np.column_stack((xy,np.ones(len(xy))))
+        heights=samples[:,2]
+        coeff=np.linalg.lstsq(plane,heights,rcond=None)[0]
+        gradient=coeff[:2];pitch=np.linalg.norm(gradient)
+        residual=np.median(np.abs(plane@coeff-heights))
+        if .08<pitch<.65 and residual<.19:
+            profile=np.asarray(poly.exterior.coords)@gradient
+            measured=float(np.ptp(profile))
+            if .24<measured<min(1.6,top-.85):
+                rise=measured;form="skillion"
+                # OSM roof:direction points downhill on a single-slope roof.
+                roof_tags={**tags,"roof:shape":form,"roof:direction":str(math.degrees(math.atan2(-gradient[0],-gradient[1])))}
+                roof_reason="single slope fitted to roof samples"
+    eave=top-rise
+    layer="District finish "+surface
+    lintel=min(eave,2.33*min(1.12,eave/2.55))
+    sides(layer,pocket,.10,lintel,(244,239,230),0)
+    if eave>lintel:
+        sides(layer,poly,lintel,eave,(244,239,230),0)
+        soffit=poly.difference(pocket)
+        if soffit.geom_type=="Polygon":
+            flat(layer,soffit,lintel,(217,209,190),0,True,down=True)
+    if rise:
+        flat("Outbuildings",poly,eave,roof,finish,True)
+        build(poly,eave,top,roof_tags,group,face,(154,147,130))
+    else:
+        # Set the membrane below the outer coping. The inside return is visible from above.
+        rim=poly.difference(poly.buffer(-.155,join_style="mitre"))
+        flat("Outbuildings",poly,top,roof,finish,True)
+        sides("District finish cutstone",rim,top,top+.22,(195,190,177),0)
+        flat("District finish cutstone",rim,top+.22,(215,213,201),0,True)
+    elevation=Elevation(edge,group,face)
+    elevation.block(0,elevation.span,eave-.095,eave+.025,-.04,.16,"seamroof")
+    return eave,surface,reason,roof_reason

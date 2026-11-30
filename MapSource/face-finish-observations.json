@@ -1,0 +1,628 @@
+[
+  {
+    "inventoryId": "3001882",
+    "anchor": [
+      -73.99371783359177,
+      40.69564981183038
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:161_Henry_Street.jpg",
+    "date": "2013-01-27",
+    "faces": [
+      {
+        "bearing": 290,
+        "field": "red brick",
+        "quoins": true,
+        "base": 0.16,
+        "bands": [
+          0.19,
+          0.78,
+          0.87,
+          0.96
+        ]
+      },
+      {
+        "bearing": 200,
+        "field": "red brick",
+        "quoins": true,
+        "base": 0.16,
+        "bands": [
+          0.19,
+          0.78,
+          0.87,
+          0.96
+        ]
+      }
+    ]
+  },
+  {
+    "inventoryId": "3001990",
+    "anchor": [
+      -73.99387209742153,
+      40.69491432970199
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:133_Montague_Street_Brooklyn_Heights.jpg",
+    "date": "2013-01-06",
+    "faces": [
+      {
+        "bearing": 200,
+        "field": "pale ashlar",
+        "windowTrim": "cutstone",
+        "parapet": "balustrade",
+        "sideDoor": 0.84
+      }
+    ]
+  },
+  {
+    "inventoryId": "3002065",
+    "anchor": [
+      -73.99468251569768,
+      40.69468771585487
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:H%C3%A4agen-Dazs%27_first_shop.jpg",
+    "date": "2010-09-13",
+    "faces": [
+      {
+        "bearing": 20,
+        "joinery": "pale divided",
+        "awning": "canvaswine",
+        "reach": "straight",
+        "laterAlteration": "Reopened April 2024; operator confirms redesign. Last verified fabric colour is historical.",
+        "operatorSource": "https://www.prnewswire.com/news-releases/haagen-dazs-shops-reveals-new-visual-identity-of-historic-shop-destination-302123321.html"
+      }
+    ]
+  },
+  {
+    "inventoryId": "3001956",
+    "anchor": [
+      -73.99580679333253,
+      40.69576802556946
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:36_Pierrepont_Street_George_Hastings_House.jpg",
+    "date": "2013-01-27",
+    "faces": [
+      {
+        "bearing": 20,
+        "field": "red brick",
+        "windowTrim": "brownstoneashlar"
+      }
+    ]
+  },
+  {
+    "inventoryId": "26431",
+    "anchor": [
+      103.84399482840813,
+      1.2837985864769965
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:Pagoda_Street,_Singapore,_2025_(01).jpg",
+    "date": "2025-02-24",
+    "faces": [
+      {
+        "bearing": 210,
+        "rowPaint": {
+          "field": [
+            177,
+            204,
+            165
+          ],
+          "surround": [
+            192,
+            215,
+            181
+          ],
+          "shutter": [
+            64,
+            95,
+            73
+          ],
+          "closedLeaves": true
+        },
+        "alignment": "camera position, even-numbered frontage, PSF-64 sign and adjoining MIXUE at 62",
+        "addressSource": "https://chinatown.sg/dine/mixue/"
+      }
+    ]
+  },
+  {
+    "inventoryId": "31506",
+    "anchor": [
+      103.84403409446135,
+      1.2837756279823536
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:Pagoda_Street,_Singapore,_2025_(01).jpg",
+    "date": "2025-02-24",
+    "faces": [
+      {
+        "bearing": 210,
+        "rowPaint": {
+          "field": [
+            226,
+            210,
+            171
+          ],
+          "surround": [
+            239,
+            230,
+            208
+          ],
+          "shutter": [
+            231,
+            231,
+            221
+          ],
+          "closedLeaves": true,
+          "bays": 3,
+          "display": "shelf stock"
+        },
+        "alignment": "camera position, even-numbered frontage, PSF-64 sign and adjoining MIXUE at 62",
+        "addressSource": "https://chinatown.sg/dine/mixue/",
+        "awning": "canvasflax",
+        "reach": "short"
+      }
+    ]
+  },
+  {
+    "inventoryId": "31069",
+    "anchor": [
+      103.84407722422232,
+      1.2837504186549025
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:Pagoda_Street,_Singapore,_2025_(01).jpg",
+    "date": "2025-02-24",
+    "faces": [
+      {
+        "bearing": 210,
+        "rowPaint": {
+          "field": [
+            224,
+            211,
+            182
+          ],
+          "surround": [
+            238,
+            231,
+            210
+          ],
+          "shutter": [
+            229,
+            230,
+            219
+          ],
+          "closedLeaves": true,
+          "bays": 3
+        },
+        "alignment": "camera position, even-numbered frontage, PSF-64 sign and adjoining MIXUE at 62",
+        "addressSource": "https://chinatown.sg/dine/mixue/",
+        "awning": "canvasflax",
+        "reach": "folded"
+      }
+    ]
+  },
+  {
+    "anchor": [
+      -73.99610951536405,
+      40.69623682902674
+    ],
+    "inventoryId": "3001780",
+    "date": "2013-01-27",
+    "source": "https://commons.wikimedia.org/wiki/File:31_Pierrepont_Street.jpg",
+    "faces": [
+      {
+        "bearing": 200,
+        "oriel": "two-story metal bay over entrance"
+      }
+    ]
+  },
+  {
+    "inventoryId": "3047111",
+    "anchor": [
+      -73.932997666,
+      40.681689732
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:200_block_Decatur_Brooklyn.JPG",
+    "date": "2013-09-07",
+    "faces": [
+      {
+        "bearing": 172,
+        "sideDoor": 0.16,
+        "openingSchedule": {
+          "finishDescription": "gray taupe field, darker rusticated base, light sash",
+          "field": [
+            142,
+            135,
+            130
+          ],
+          "trim": [
+            124,
+            117,
+            111
+          ],
+          "sash": [
+            221,
+            224,
+            216
+          ],
+          "base": [
+            103,
+            95,
+            90
+          ],
+          "crown": [
+            178,
+            160,
+            132
+          ],
+          "doorColour": [
+            66,
+            60,
+            56
+          ],
+          "courses": [
+            0.316,
+            0.636
+          ],
+          "floors": [
+            {
+              "bottom": 0,
+              "top": 0.324,
+              "sill": 0.025,
+              "head": 0.278,
+              "openings": [
+                {
+                  "axis": 0.16,
+                  "width": 0.22,
+                  "rise": 0.56,
+                  "lights": 1,
+                  "type": "door"
+                },
+                {
+                  "axis": 0.55,
+                  "width": 0.18,
+                  "rise": 0.45,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.84,
+                  "width": 0.18,
+                  "rise": 0.45,
+                  "lights": 1
+                }
+              ]
+            },
+            {
+              "bottom": 0.324,
+              "top": 0.641,
+              "sill": 0.372,
+              "head": 0.603,
+              "openings": [
+                {
+                  "axis": 0.5,
+                  "width": 0.58,
+                  "rise": 0.86,
+                  "lights": 3
+                }
+              ]
+            },
+            {
+              "bottom": 0.641,
+              "top": 0.87,
+              "sill": 0.678,
+              "head": 0.846,
+              "openings": [
+                {
+                  "axis": 0.17,
+                  "width": 0.144,
+                  "rise": 0,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.5,
+                  "width": 0.144,
+                  "rise": 0,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.83,
+                  "width": 0.144,
+                  "rise": 0,
+                  "lights": 1
+                }
+              ]
+            }
+          ],
+          "dentils": true,
+          "basementWindows": [
+            [
+              0.54,
+              0.145
+            ],
+            [
+              0.81,
+              0.145
+            ]
+          ]
+        },
+        "alignment": "Looking north. Legible 275 over the rust-coloured door. Contiguous BIN-matched fronts decrease westward to 273 and 271.",
+        "inventorySource": "https://data.cityofnewyork.us/resource/gpmc-yuvp.json",
+        "observationLimits": "Visible form and 2013 surface colours; proportions, paint values, trim relief and depth estimated. Foliage partly covers the openings at 271."
+      }
+    ]
+  },
+  {
+    "inventoryId": "3047110",
+    "anchor": [
+      -73.932932397,
+      40.681694864
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:200_block_Decatur_Brooklyn.JPG",
+    "date": "2013-09-07",
+    "faces": [
+      {
+        "bearing": 172,
+        "sideDoor": 0.18,
+        "openingSchedule": {
+          "finishDescription": "smoky brown field, dark gray-brown crown",
+          "field": [
+            141,
+            124,
+            117
+          ],
+          "trim": [
+            122,
+            106,
+            98
+          ],
+          "sash": [
+            83,
+            66,
+            60
+          ],
+          "base": [
+            131,
+            100,
+            83
+          ],
+          "crown": [
+            107,
+            99,
+            99
+          ],
+          "doorColour": [
+            125,
+            89,
+            58
+          ],
+          "courses": [
+            0.316,
+            0.636
+          ],
+          "floors": [
+            {
+              "bottom": 0,
+              "top": 0.324,
+              "sill": 0.025,
+              "head": 0.278,
+              "openings": [
+                {
+                  "axis": 0.18,
+                  "width": 0.22,
+                  "rise": 0.56,
+                  "lights": 2,
+                  "type": "door",
+                  "glazedLeaves": true
+                },
+                {
+                  "axis": 0.7,
+                  "width": 0.45,
+                  "rise": 0.4,
+                  "lights": 3
+                }
+              ]
+            },
+            {
+              "bottom": 0.324,
+              "top": 0.641,
+              "sill": 0.372,
+              "head": 0.603,
+              "openings": [
+                {
+                  "axis": 0.31,
+                  "width": 0.2,
+                  "rise": 0.99,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.69,
+                  "width": 0.2,
+                  "rise": 0.99,
+                  "lights": 1
+                }
+              ]
+            },
+            {
+              "bottom": 0.641,
+              "top": 0.87,
+              "sill": 0.678,
+              "head": 0.846,
+              "openings": [
+                {
+                  "axis": 0.17,
+                  "width": 0.144,
+                  "rise": 0,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.5,
+                  "width": 0.144,
+                  "rise": 0,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.83,
+                  "width": 0.144,
+                  "rise": 0,
+                  "lights": 1
+                }
+              ]
+            }
+          ],
+          "dentils": true,
+          "basementWindows": [
+            [
+              0.7,
+              0.27
+            ]
+          ]
+        },
+        "alignment": "Looking north. Legible 275 over the rust-coloured door. Contiguous BIN-matched fronts decrease westward to 273 and 271.",
+        "inventorySource": "https://data.cityofnewyork.us/resource/gpmc-yuvp.json",
+        "observationLimits": "Visible form and 2013 surface colours; proportions, paint values, trim relief and depth estimated. Foliage partly covers the openings at 271."
+      }
+    ]
+  },
+  {
+    "inventoryId": "3047109",
+    "anchor": [
+      -73.932866179,
+      40.681704047
+    ],
+    "source": "https://commons.wikimedia.org/wiki/File:200_block_Decatur_Brooklyn.JPG",
+    "date": "2013-09-07",
+    "faces": [
+      {
+        "bearing": 172,
+        "sideDoor": 0.18,
+        "openingSchedule": {
+          "finishDescription": "rust-coloured field and base, pale cornice",
+          "field": [
+            174,
+            110,
+            86
+          ],
+          "trim": [
+            146,
+            91,
+            68
+          ],
+          "sash": [
+            83,
+            72,
+            69
+          ],
+          "base": [
+            150,
+            90,
+            65
+          ],
+          "crown": [
+            212,
+            193,
+            177
+          ],
+          "doorColour": [
+            125,
+            89,
+            58
+          ],
+          "courses": [
+            0.316,
+            0.636
+          ],
+          "floors": [
+            {
+              "bottom": 0,
+              "top": 0.324,
+              "sill": 0.025,
+              "head": 0.278,
+              "openings": [
+                {
+                  "axis": 0.18,
+                  "width": 0.22,
+                  "rise": 0.56,
+                  "lights": 1,
+                  "type": "door"
+                },
+                {
+                  "axis": 0.51,
+                  "width": 0.19,
+                  "rise": 0.93,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.82,
+                  "width": 0.18,
+                  "rise": 0.93,
+                  "lights": 1
+                }
+              ]
+            },
+            {
+              "bottom": 0.324,
+              "top": 0.641,
+              "sill": 0.372,
+              "head": 0.603,
+              "openings": [
+                {
+                  "axis": 0.19,
+                  "width": 0.14,
+                  "rise": 1,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.5,
+                  "width": 0.19,
+                  "rise": 0.98,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.81,
+                  "width": 0.14,
+                  "rise": 1,
+                  "lights": 1
+                }
+              ]
+            },
+            {
+              "bottom": 0.641,
+              "top": 0.87,
+              "sill": 0.678,
+              "head": 0.846,
+              "openings": [
+                {
+                  "axis": 0.17,
+                  "width": 0.144,
+                  "rise": 0,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.5,
+                  "width": 0.144,
+                  "rise": 0,
+                  "lights": 1
+                },
+                {
+                  "axis": 0.83,
+                  "width": 0.144,
+                  "rise": 0,
+                  "lights": 1
+                }
+              ]
+            }
+          ],
+          "dentils": true,
+          "basementWindows": [
+            [
+              0.54,
+              0.145
+            ],
+            [
+              0.81,
+              0.145
+            ]
+          ]
+        },
+        "alignment": "Looking north. Legible 275 over the rust-coloured door. Contiguous BIN-matched fronts decrease westward to 273 and 271.",
+        "inventorySource": "https://data.cityofnewyork.us/resource/gpmc-yuvp.json",
+        "observationLimits": "Visible form and 2013 surface colours; proportions, paint values, trim relief and depth estimated. Foliage partly covers the openings at 271."
+      }
+    ]
+  }
+]

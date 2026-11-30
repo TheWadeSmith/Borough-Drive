@@ -1,0 +1,56 @@
+{
+ "node/14345659218": {
+  "name": "The Candy Kitchen",
+  "building": "461401735",
+  "outward": [
+   -1,
+   0
+  ],
+  "art": "candy-fascia",
+  "mount": "fascia",
+  "source": "https://www.businessinfrederickblog.com/businessinfrederick/2017/11/2/frederick-holiday-shopping-for-the-chef",
+  "date": "2017",
+  "observed": "Warm brown sign with cream Deco capitals, script name, oval device and small secondary lettering above red fabric. Unreadable year omitted.",
+  "address": "52 North Market Street",
+  "addressSource": "https://downtownfrederick.org/item/the-candy-kitchen/"
+ },
+ "node/3466369596": {
+  "name": "Bistro Poplar",
+  "building": "848244659",
+  "outward": [
+   -1,
+   0
+  ],
+  "art": "bistro-valance",
+  "mount": "valance",
+  "source": "https://static1.squarespace.com/static/500616cfc4aa3dba773667dc/t/5907ecda15cf7d8b44caec7e/1493691611973/Cambridge.pdf",
+  "date": "2017 publication",
+  "observed": "Spaced cream serif capitals and a small central device printed on the curved red valance at 535. Device reconstructed."
+ },
+ "way/499746625": {
+  "name": "Craig's Drugs",
+  "building": "499746625",
+  "outward": [
+   1,
+   0
+  ],
+  "art": "craigs-door",
+  "mount": "door-and-blade",
+  "source": "https://www.craigsdrugstore.com/locations/craigs-drug-store",
+  "date": "Undated business exterior photograph",
+  "observed": "Small dark CRAIG\u00e2\u20ac\u2122S panel above entrance. Vertical projecting DRUGS lettering near viewer's right hand end of facade. Dimensions estimated."
+ },
+ "node/3466369597": {
+  "name": "Main Street Gallery",
+  "building": "848244676",
+  "outward": [
+   1,
+   0
+  ],
+  "art": "gallery-hanger",
+  "mount": "hanger",
+  "source": "https://visitdorchester.org/listing/main-street-gallery",
+  "date": "Undated county tourism photograph",
+  "observed": "Lime triangles over a dark disk on a projecting iron bracket left of the entrance, cream ART! lettering on the right display window."
+ }
+}

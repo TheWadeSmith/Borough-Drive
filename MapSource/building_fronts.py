@@ -1,0 +1,104 @@
+"""Join civic and OSM addresses to footprints and typeset entrance plaques."""
+import collections
+import gzip
+import json
+import math
+from PIL import Image,ImageDraw,ImageFont
+from shapely.geometry import Point,LineString
+from shapely.geometry.polygon import orient
+from shapely.strtree import STRtree
+
+def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,source_dir=None):
+    polys=[p for _,_,p in buildings]; tree=STRtree(polys)
+    entries=[{} for _ in polys]
+    address_file=(source_dir or root/"MapSource")/(city+"-addresses.json.gz")
+    public=json.loads(gzip.decompress(address_file.read_bytes())) if address_file.exists() else {"records":[]}
+    def match(x,z,address,source):
+        pt=Point(x,z); ids=tree.query(pt.buffer(4))
+        nearby=[i for i in ids if polys[i].distance(pt)<4 and (polys[i].covers(pt) or
+                buildings[i][1].get("building") not in ("garage","garages","shed","roof","service"))]
+        if not nearby:return
+        index=min(nearby,key=lambda i:(polys[i].distance(pt),polys[i].area))
+        entries[index].setdefault(address.casefold(),(address,source,pt))
+    for ident,num,street,lon,lat in public["records"]:
+        match((lon-origin[0])*scale[0],(lat-origin[1])*scale[1],num+" "+street,city+"/address/"+str(ident))
+    for p in places:
+        if p["address"]:match(p["x"],p["z"],p["address"],p["osm"])
+    streetTree=STRtree([r[2] for r in roads])
+    records=[]; labels=[]; signs=[]; addresses=0; named=0
+    for index,(osm,t,poly) in enumerate(buildings):
+        center=poly.representative_point()
+        if not play.covers(center):continue
+        address=" ".join(v for v in (t.get("addr:housenumber"),t.get("addr:street")) if v)
+        if t.get("addr:housenumber"): entries[index][address.casefold()]=(address,"OSM building "+osm,center)
+        values=list(entries[index].values())
+        # Prefer complete municipal addresses over an isolated OSM street number.
+        values.sort(key=lambda a:(" " not in a[0],center.distance(a[2]),a[0]))
+        name=t.get("name","")
+        rec=dict(osm=osm,x=round(center.x,2),z=round(center.y,2),name=name,
+                 use=t.get("building:use") or t["building"],material=t.get("building:material",""),
+                 addresses=[{"address":a,"source":s} for a,s,_ in values])
+        records.append(rec)
+        if not values and not name:continue
+        addresses+=bool(values);named+=bool(name)
+        addr,src,at=values[0] if values else ("","OSM building "+osm,center)
+        # Commercial names are displayed on their own entrance fascias. Keep the full
+        # register, but give those buildings only a small street-number plate.
+        commercial=[s for s in occupied if s.get("building")==osm]
+        road=roads[streetTree.nearest(at)][2]
+        options=[]
+        ring=list(orient(poly,1).exterior.coords)
+        for a,b in zip(ring,ring[1:]):
+            length=math.dist(a,b)
+            if length<1:continue
+            dx,dz=(b[0]-a[0])/length,(b[1]-a[1])/length
+            nx,nz=dz,-dx
+            along=max(.48,min(length-.48,(at.x-a[0])*dx+(at.y-a[1])*dz))
+            p=Point(a[0]+along*dx+nx*.095,a[1]+along*dz+nz*.095)
+            dest=road.interpolate(road.project(p))
+            if (dest.x-p.x)*nx+(dest.y-p.y)*nz<=0:continue
+            if len(tree.query(LineString([p,dest]),predicate="intersects")):continue
+            options.append((at.distance(p)*.33+p.distance(dest),p,nx,nz,length))
+        if options:
+            _,p,nx,nz,length=min(options,key=lambda o:o[0])
+            plaque_name=name
+            plate_height=2.12 if name else 1.7
+            if commercial:
+                plaque_name=""
+                # Put the number on the storefront jamb, clear of its glazing and wordmark.
+                entry=min(commercial,key=lambda s:p.distance(Point(s["x"],s["z"])))
+                if entry.get("tenantAddress"):addr=entry["tenantAddress"]
+                if entry.get("mark")=="hallmark":addr="7 Hanover Square"
+                a,b=entry["edge"];span=math.dist(a,b)
+                nx,nz=(b[1]-a[1])/span,(a[0]-b[0])/span
+                u=entry.get("frontageDoorM",(entry["x"]-a[0])*(-nz)+(entry["z"]-a[1])*nx)
+                u=min(span-.28,max(.28,u-.92));depth=.095;plate_height=1.62
+                if osm in ("1050341484","278076359"):
+                    u=span*(.70 if osm=="1050341484" else .73);depth=-.07;plate_height=2.61
+                p=Point(a[0]-nz*u+nx*depth,a[1]+nx*u+nz*depth)
+            width=min(length-.12, min(4.5,max(1.4,len(plaque_name)*.13)) if plaque_name else .48)
+            # Number plaques sit at eye level, separate from commercial fascias.
+            h=.66 if plaque_name else .26
+            sign=dict(x=p.x,y=ground.height(p.x,p.y)+plate_height,z=p.y,nx=nx,nz=nz,w=width,h=h)
+            if plaque_name or addr:signs.append(sign);labels.append((plaque_name,addr,width,h))
+        places.append(dict(osm="building/"+osm,x=rec["x"],z=rec["z"],name=name,address=addr))
+    columns=16;tw,th=176,56;rows=max(1,math.ceil(len(signs)/columns))
+    atlas=Image.new("RGB",(columns*tw,rows*th),"#263031")
+    fontpath=root/"Assets/Resources/Interface.ttf"
+    fonts={s:ImageFont.truetype(str(fontpath),s) for s in range(8,43,2)}
+    for i,(sign,(name,address,width,h)) in enumerate(zip(signs,labels)):
+        x,y=i%columns*tw,i//columns*th
+        board=Image.new("RGB",(max(80,round(th*width/h)),th),"#303736")
+        d=ImageDraw.Draw(board); w=board.width; ink="#eee1c1"
+        d.rectangle((2,2,w-3,th-3),outline="#a59673",width=2)
+        title=name if name else address.split(" ")[0]
+        font=next((f for s,f in reversed(fonts.items()) if f.getlength(title)<w-9),fonts[8])
+        d.text((w/2,19 if name and address else th/2),title,font=font,fill=ink,anchor="mm")
+        if name and address:
+            small=next((fonts[s] for s in (14,12,10,8) if fonts[s].getlength(address)<w-8),fonts[8])
+            d.text((w/2,42),address,font=small,fill=ink,anchor="mm")
+        atlas.paste(board.resize((tw,th),Image.Resampling.LANCZOS),(x,y))
+        sign.update(u=(x+1)/atlas.width,v=1-(y+th-1)/atlas.height,uw=(tw-2)/atlas.width,vh=(th-2)/atlas.height)
+    atlas.save(res/"BuildingPlaques.png")
+    print(f"{city}: {len(records)} playable buildings, {addresses} addressed, {named} named, {len(signs)} visible entrance plaques")
+    return records,signs

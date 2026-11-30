@@ -1,0 +1,428 @@
+using System;
+using System.IO;
+using UnityEngine;
+
+[Serializable] public class TrafficCircuit {
+    public Vector2[] points;
+    public float[] elevations;
+    public LaneStop[] stops;
+    public float step;
+    public float Length=>points.Length*step;
+    public Vector2 At(float distance){
+        float sample=Mathf.Repeat(distance,Length)/step;
+        int i=Mathf.Min((int)sample,points.Length-1);
+        return Vector2.Lerp(points[i],points[(i+1)%points.Length],sample-i);
+    }
+}
+[Serializable] public class LaneStop {public float at;public int control;}
+[Serializable] public class RoadControl {public float x,z,poleX,poleZ,yaw;public int group,phase,kind;}
+[Serializable] public class CircuitSet {public TrafficCircuit[] routes; public RoadControl[] controls;}
+
+public sealed partial class StreetTraffic : MonoBehaviour
+{
+    public const int Capacity=112;
+    int allocated;
+    float nextPopulate;
+    bool populatePending;
+    int laneCapacity=Capacity;
+    public int Target=>Mathf.Min(laneCapacity,PopulationScale.Target(session.MapId==0?24:28,Density));
+    public int ActiveCount {get{int n=0;for(int i=0;i<Count;i++)if(cars[i].body.gameObject.activeSelf&&!cars[i].parked.valid)n++;return n;}}
+    float nextTrim;
+    int requestedSlots;
+    public int Density {get;private set;}=1;
+    public int Count {get;private set;}
+    public int Received {get;private set;}
+    public float Travelled {get;private set;}
+    sealed class Vehicle {
+        public Rigidbody body;
+        public BoxCollider hull;
+        public Renderer render;
+        public Transform occupant;public int outfit=-1;
+        public int route;
+        public float distance,speed,target,freeSpeed,nextSense,received,stoppedAt=-1;
+        public int cleared=-1,lampState=-1;public bool fresh;
+        public float nextLamps,lastLampSpeed,brakeUntil;
+        public float blockedSince=-1,nextBypass,recoverUntil,netYaw,bypassStart,bypassSide,bypassTravel;
+        public Collider blocker;
+        public float panicUntil,panicOffset,yieldDistance,yieldUntil;
+        public float bypassLength=BypassLength;
+        public Vector2 roadStart,roadAxis;
+        public float roadHalfWidth;
+        public StreetLine passStreet;
+        public int firstSegment,lastSegment;
+        public bool wantsOut,forwardPass;
+        public bool rejoining,officerOutside;public bool responding; public Vector3 responseGoal; public Quaternion responseHeading; public bool netPose;
+        public Vector3 netPosition;
+        public byte revision;public ParkedCar parked;public CoupeBody parkedVisual;public VehicleWear wear;
+    }
+    readonly Vehicle[] cars=new Vehicle[Capacity];
+    readonly RaycastHit[] hits=new RaycastHit[20];
+    TrafficCircuit[] routes;
+    RoadControl[] controls;
+    TrafficSignals signals;
+    float signalTime;
+    public float Clock=>signalTime;
+    public int ControlCount=>controls.Length;
+    public int StopsObserved {get;private set;}
+    DistrictSession session;
+    Material paint;
+    MaterialPropertyBlock lampBlock;
+    static readonly int LampProperty=Shader.PropertyToID("_BDBrakeTurn");
+    System.Random random;
+    bool Watching=>session.Link&&session.Link.IsGuest;
+    public void Initialize(DistrictSession owner){
+        lampBlock=new MaterialPropertyBlock();
+        session=owner;random=new System.Random(543+owner.MapId);
+        var data=JsonUtility.FromJson<CircuitSet>(owner.Location.Load<TextAsset>("TrafficRoutes").text);
+        routes=data.routes;controls=data.controls;
+        if(owner.Location.area!=null&&routes.Length>0){
+            // Every circuit is equally likely at spawn. Limit the queue on lane
+            // sections shared by many circuits, especially in very small maps.
+            var probability=new System.Collections.Generic.Dictionary<Vector3Int,float>();
+            foreach(var route in routes){
+                for(int i=0;i<route.points.Length;i++){
+                    var p=route.points[i];var dir=route.points[(i+1)%route.points.Length]-p;
+                    int heading=Mathf.RoundToInt(Mathf.Atan2(dir.x,dir.y)*2/Mathf.PI)&3;
+                    var cell=new Vector3Int(Mathf.FloorToInt(p.x/16),Mathf.FloorToInt(p.y/16),heading);
+                    probability.TryGetValue(cell,out var previous);
+                    probability[cell]=previous+1f/(routes.Length*route.points.Length);
+                }
+            }
+            var weights=new System.Collections.Generic.List<float>(probability.Values);weights.Sort();
+            if(weights.Count>0)laneCapacity=Mathf.Clamp(Mathf.FloorToInt(.48f/weights[(int)((weights.Count-1)*.98f)]),3,Capacity);
+        }
+        signals=new TrafficSignals(transform,controls,owner.Map.ground,owner.Furniture);
+
+
+        SetDensity(PopulationScale.Traffic,false);
+    }
+    void EnsureSlots(int count){
+        for(int i=allocated;i<count;i++){
+            var go=new GameObject("Local traffic "+(i+1));go.transform.SetParent(transform,false);go.layer=11;
+            int model=TrafficBody.Model(i,session.Location.key);
+            TireContact.Attach(go.transform,DriveCar.LengthScale(model));
+            go.AddComponent<MeshFilter>().sharedMesh=TrafficBody.MeshFor(model);
+            var renderer=go.AddComponent<MeshRenderer>();renderer.sharedMaterials=CityFleet.Road(model).materials;
+            var body=go.AddComponent<Rigidbody>();body.isKinematic=true;body.interpolation=RigidbodyInterpolation.None;
+            body.collisionDetectionMode=CollisionDetectionMode.Discrete;
+            body.useGravity=false;body.mass=DriveCar.TrafficMass(model);
+            body.constraints=RigidbodyConstraints.FreezeRotationX|RigidbodyConstraints.FreezeRotationZ;
+            var box=go.AddComponent<BoxCollider>();TrafficBody.FitCollider(box,model);
+            DriveCar.AddAvoidanceShape(go);
+            cars[i]=new Vehicle{body=body,hull=box,render=renderer,freeSpeed=6.8f+(i*17%39)*.10f};
+            cars[i].wear=go.AddComponent<VehicleWear>();cars[i].wear.Authoritative=!Watching;cars[i].wear.Bind(model,null,renderer);
+            cars[i].wear.Traffic=this;cars[i].wear.Slot=(byte)i;
+            ApplyFinish(i);go.SetActive(false);
+        }
+        allocated=Mathf.Max(allocated,count);
+    }
+    public void SetDensity(int level,bool save){
+        if(Watching)return;
+        Density=Mathf.Clamp(level,0,PopulationScale.TrafficMax);
+        if(save){PlayerPrefs.SetInt("Borough.TrafficScale",Density);PlayerPrefs.Save();}
+        requestedSlots=routes.Length==0?0:Target;
+        Populate(8);
+        Trim();
+    }
+    void Populate(int batch){
+        int limit=Mathf.Min(requestedSlots,Count+batch);
+        EnsureSlots(limit);
+        for(int i=0;i<limit;i++){
+            if(cars[i].body.gameObject.activeSelf)continue;
+            var car=cars[i];bool found=false;
+            for(int search=0;search<64&&!found;search++){
+                car.route=random.Next(routes.Length);
+                car.distance=(float)random.NextDouble()*routes[car.route].Length;
+                Vector3 pos=Position(car,0);
+                if(session.Car.NearStartingPad(pos)||(pos-session.Car.Body.position).sqrMagnitude<28*28 || (session.Link&&session.Link.Peer&&(pos-session.Link.Peer.transform.position).sqrMagnitude<22*22))continue;
+                if(i%3==0 && search<32 && (pos-session.PlayerPosition).sqrMagnitude>150*150)continue;
+                var rotation=Rotation(car);
+                if(Physics.CheckBox(pos+rotation*car.hull.center,car.hull.size*.5f,rotation,Physics.AllLayers,QueryTriggerInteraction.Ignore))continue;
+                found=true;
+                // Leave room to brake in this lane while allowing cars abreast in other lanes.
+                for(int j=0;j<Count;j++){
+                    if(j==i||!cars[j].body.gameObject.activeSelf)continue;
+                    var gap=cars[j].body.position-pos;
+                    if(gap.sqrMagnitude<9*9 && Mathf.Abs(Vector3.Dot(gap,rotation*Vector3.right))<2.4f && Mathf.Abs(gap.y)<2.5f){found=false;break;}
+                }
+            }
+            if(!found){populatePending=true;nextPopulate=Time.unscaledTime+.65f;return;}
+            Count=Mathf.Max(Count,i+1);
+            car.speed=0;car.target=0;car.cleared=-1;car.stoppedAt=-1;car.nextSense=Time.fixedTime+i*.012f;
+            if(!car.parked.valid)car.wear.SetState(0);
+            if(!car.parked.valid)SetOccupant(car,session.Crowd.EjectedOutfit(i,Position(car,0)));
+            Enable(car,true);
+        }
+        populatePending=limit<requestedSlots;
+        nextPopulate=Time.unscaledTime+.12f;
+    }
+    void Trim(){
+        for(int i=requestedSlots;i<Count;i++){
+            if(cars[i].body.gameObject.activeSelf&&!cars[i].responding&&!cars[i].parked.valid&&!IsRidden(i))Enable(cars[i],false);
+        }
+        while(Count>0&&!cars[Count-1].body.gameObject.activeSelf)Count--;
+    }
+    void ApplyFinish(int id){
+        var c=cars[id];c.render.GetPropertyBlock(lampBlock);
+        lampBlock.SetColor("_BodyTint",CoupeBody.PaintColor(PaintAt(id)));
+        lampBlock.SetFloat("_RestLength",DriveCar.LengthScale(TrafficBody.Model(id,session.Location.key)));
+        c.render.SetPropertyBlock(lampBlock);
+    }
+    void Enable(Vehicle c,bool active){
+        if(!active){c.body.gameObject.SetActive(false);return;}
+        Vector3 p=c.parked.valid?c.parked.position:Position(c,0);
+        Quaternion q=c.parked.valid?Quaternion.Euler(0,c.parked.yaw,0):Rotation(c);
+        Place(c,p,q);
+    }
+    static void Place(Vehicle c,Vector3 p,Quaternion q){
+        // Insert the collider directly at its destination. MovePosition from a pooled or
+        // inactive Rigidbody's previous pose would sweep across several city blocks.
+        if(!c.body.isKinematic){c.body.linearVelocity=Vector3.zero;c.body.angularVelocity=Vector3.zero;c.body.isKinematic=true;}
+        c.rejoining=false;c.blocker=null;c.blockedSince=-1;c.recoverUntil=0;c.bypassSide=0;
+        c.panicUntil=c.panicOffset=c.yieldDistance=c.yieldUntil=0;c.wantsOut=false;c.forwardPass=false;
+        var obj=c.body.gameObject;obj.SetActive(false);
+        obj.transform.SetPositionAndRotation(p,q);obj.SetActive(true);
+        c.body.position=p;c.body.rotation=q;c.fresh=true;
+    }
+    Vector3 Position(Vehicle c,float ahead){
+        var p=routes[c.route].At(c.distance+ahead);
+        var route=routes[c.route];float y;
+        if(route.elevations!=null&&route.elevations.Length==route.points.Length){
+            float sample=Mathf.Repeat(c.distance+ahead,route.Length)/route.step;
+            int i=Mathf.Min((int)sample,route.points.Length-1);
+            y=Mathf.Lerp(route.elevations[i],route.elevations[(i+1)%route.points.Length],sample-i);
+        }else y=session.Map.ground.Height(p.x,p.y);
+        return new Vector3(p.x,y-.025f,p.y);
+    }
+    Quaternion Rotation(Vehicle c)=>Quaternion.LookRotation(Position(c,1.7f)-Position(c,-1.7f),Vector3.up);
+    float Desired(int id){
+        var car=cars[id];
+        if(car.wantsOut||ShouldWaitAtDoor(id)){car.blocker=null;car.blockedSince=-1;return 0;}
+        Vector3 pos=car.body.position,forward=car.body.rotation*Vector3.forward;
+        if(car.wear.Condition<=0)return 0;
+        float target=car.freeSpeed*Mathf.Lerp(.38f,1,car.wear.Condition/100);
+        bool panicking=Time.time<car.panicUntil;
+        if(panicking)target*=1.65f;
+        if(car.wear.FlatMask!=0)target=Mathf.Min(target,panicking?4.6f:2.2f);
+        var future=Position(car,8)-pos;
+        target*=Mathf.Lerp(.48f,1,Mathf.InverseLerp(.55f,.98f,Vector3.Dot(forward,future.normalized)));
+        float watch=11+car.speed*1.6f;
+        var half=car.hull.size*.5f;
+        var nose=pos+car.body.rotation*(car.hull.center+Vector3.forward*(half.z-.25f));
+        int count=Physics.BoxCastNonAlloc(nose,new Vector3(half.x+.08f,half.y*.72f,.18f),forward,hits,car.body.rotation,watch,Physics.AllLayers,QueryTriggerInteraction.Collide);
+        Collider obstructing=null;float nearest=float.PositiveInfinity;
+        for(int h=0;h<count;h++){
+            var hit=hits[h];
+            if(hit.rigidbody==car.body||hit.normal.y>.65f||!TrafficContact(hit.collider))continue;
+            if(hit.distance<nearest){nearest=hit.distance;obstructing=hit.collider;}
+        }
+        bool canPass=obstructing&&IsBypassObstacle(obstructing);
+        float standOff=canPass?7f:1.3f;
+        if(count==hits.Length)target=0;
+        if(obstructing)target=Mathf.Min(target,Mathf.Sqrt(8*Mathf.Max(0,nearest-standOff)));
+        if(car.speed<.6f&&nearest<standOff+.8f&&canPass){
+            if(car.blocker!=obstructing||car.blockedSince<0){car.blocker=obstructing;car.blockedSince=Time.time;}
+        }else{car.blocker=null;car.blockedSince=-1;}
+        // Look across intersecting routes before their bodies enter our lane. Stable priority prevents mutual yielding.
+        for(int j=0;j<id;j++){
+            var other=cars[j];if(other.parked.valid||!other.body.gameObject.activeSelf)continue;if((other.body.position-pos).sqrMagnitude>24*24)continue;
+            if(Mathf.Abs(Vector3.Dot(forward,other.body.rotation*Vector3.forward))>.9f||other.speed<.4f)continue;
+            for(float t=.5f;t<=2;t+=.5f){
+                if((Position(car,Mathf.Max(2,car.speed)*t)-Position(other,Mathf.Max(1,other.speed)*t)).sqrMagnitude>4.8f*4.8f)continue;
+                target=Mathf.Min(target,Mathf.Max(0,car.speed-4));break;
+            }
+        }
+        LaneStop upcoming=null;float gap=32;
+        foreach(var stop in routes[car.route].stops){
+            float d=Mathf.Repeat(stop.at-car.distance,routes[car.route].Length);
+            if(d<gap){gap=d;upcoming=stop;}
+        }
+        if(upcoming==null){car.cleared=-1;car.stoppedAt=-1;return target;}
+        var control=controls[upcoming.control];
+        if(car.cleared==upcoming.control)return target;
+        bool stopSign=control.kind==1 || signals.Dark(upcoming.control);
+        bool hold=stopSign;
+        if(control.kind==0 && !stopSign){
+            int light=TrafficSignals.Aspect(control,signalTime);
+            hold=light==0 || (light==1 && gap>2.5f+car.speed*car.speed/10);
+            if(light==1&&!hold)car.cleared=upcoming.control;
+        }
+        if(hold){
+            if(gap<25){car.blockedSince=-1;car.blocker=null;}
+            float remaining=Mathf.Max(0,gap-2.3f);
+            target=Mathf.Min(target,Mathf.Sqrt(2*3.4f*remaining));
+            if(remaining<.32f&&car.speed<.55f){
+                if(car.stoppedAt<0){car.stoppedAt=Time.time;StopsObserved++;}
+                if(stopSign&&Time.time-car.stoppedAt>1.05f){car.cleared=upcoming.control;car.stoppedAt=-1;}
+            }
+        }else car.stoppedAt=-1;
+        return target;
+    }
+    internal int DriverOutfit(int slot)=>cars[slot].outfit>=0?cars[slot].outfit:session.Crowd.EjectedOutfit(slot,cars[slot].body.position);
+    static void SetOccupant(Vehicle car,int outfit){
+        if(car.outfit==outfit)return;
+        if(car.occupant){car.occupant.gameObject.SetActive(false);Destroy(car.occupant.gameObject);car.occupant=null;}
+        car.outfit=outfit;
+    }
+    void ShowOccupant(int slot,Vehicle car){
+        bool visible=!car.officerOutside&&!car.parked.valid&&(car.body.position-session.PlayerPosition).sqrMagnitude<38*38;
+        if(!visible){if(car.occupant&&car.occupant.gameObject.activeSelf)car.occupant.gameObject.SetActive(false);return;}
+        if(!car.occupant){
+            car.occupant=new GameObject("Traffic driver").transform;car.occupant.SetParent(car.body.transform,false);
+            int model=ModelAt(slot);car.occupant.localPosition=CoupeBody.SeatAnchor(model,-1);
+            if(car.outfit<0)car.outfit=session.Crowd.EjectedOutfit(slot,car.body.position);
+            var rig=new WalkerRig(car.occupant,session.Crowd.Outfits[car.outfit]);rig.Boarding(1,0,model);
+        }
+        if(!car.occupant.gameObject.activeSelf)car.occupant.gameObject.SetActive(true);
+    }
+    void UpdateLamps(Vehicle c){
+        // Speed and route are already available to both players.
+        float now=Time.fixedTime;
+        if(now<c.nextLamps)return;
+        c.nextLamps=now+.1f;
+        if(c.speed+.09f<c.lastLampSpeed)c.brakeUntil=now+.36f;
+        c.lastLampSpeed=c.speed;
+        bool braking=c.speed<.35f||now<c.brakeUntil;
+        var route=routes[c.route];
+        Vector2 at=route.At(c.distance),before=at-route.At(c.distance-2);
+        Vector2 after=route.At(c.distance+Mathf.Clamp(5+c.speed*1.25f,7,16))-at;
+        float turn=Vector2.SignedAngle(before,after);
+        bool pulse=Mathf.Repeat(signalTime,.84f)<.42f;
+        bool left=pulse&&turn>18,right=pulse&&turn< -18;
+        int state=(braking?1:0)|(left?2:0)|(right?4:0);
+        if(state==c.lampState)return;
+        c.lampState=state;
+        c.render.GetPropertyBlock(lampBlock);
+        lampBlock.SetVector(LampProperty,new Vector4(braking?1:0,left?1:0,right?1:0,0));
+        c.render.SetPropertyBlock(lampBlock);
+    }
+    void FixedUpdate(){
+        if(!session||!session.Ready)return;
+        if(!Watching&&Count>requestedSlots&&Time.unscaledTime>=nextTrim){nextTrim=Time.unscaledTime+.4f;Trim();}
+        if(!Watching&&populatePending&&Time.unscaledTime>=nextPopulate)Populate(4);
+        signalTime+=Time.fixedDeltaTime;signals.Update(signalTime);
+        for(int i=0;i<Count;i++){
+            var c=cars[i];
+            c.wear.Authoritative=!Watching;
+            if(!c.body.gameObject.activeSelf)continue;
+            // Evacuate even when a human is still riding or the car was on a bypass.
+            if(!Watching&&!c.parked.valid&&c.wear.Condition<=0){
+                Abandon(i,c);
+                continue;
+            }
+            ShowOccupant(i,c);
+            if(c.fresh){c.fresh=false;continue;}
+            if(!Watching&&!c.responding&&(c.wear.State!=0||c.parked.valid&&(c.parked.condition<100||c.parked.abandoned))&&!IsRidden(i)&&session.Crowd.SceneVacant(c.body.position)){
+                Retire(i);continue;
+            }
+            if(!Watching&&!c.responding&&c.blockedSince>=0&&Time.time-c.blockedSince>24&&!IsRidden(i)&&session.Crowd.SceneVacant(c.body.position)){
+                Retire(i);continue;
+            }
+            UpdateBodyMode(c);
+            if(!Watching&&c.rejoining&&!c.parked.valid){
+                var lane=Position(c,0);var gap=lane-c.body.position;
+                if(gap.sqrMagnitude>1){
+                    var step=Vector3.MoveTowards(c.body.position,lane,3*Time.fixedDeltaTime);
+                    var joinHeading=gap.sqrMagnitude>4?Quaternion.LookRotation(gap):Rotation(c);
+                    c.speed=3;MoveTraffic(c,step,joinHeading);UpdateLamps(c);continue;
+                }
+                c.rejoining=false;
+            }
+            if(!Watching&&c.responding&&!c.parked.valid){
+                var step=Vector3.MoveTowards(c.body.position,c.responseGoal,c.speed*Time.fixedDeltaTime);
+                step.y=session.Map.ground.Height(step.x,step.z)-.025f;
+                MoveTraffic(c,step,c.responseHeading,c.speed<=0);UpdateLamps(c);continue;
+            }
+            if(!Watching&&c.wantsOut&&SpeedAt(i)<.85f&&!IsRidden(i)){Abandon(i,c);continue;}
+            if(c.parked.valid){ParkedMotion(c);continue;}
+            if(!Watching&&c.yieldUntil>Time.time&&!c.wear.Burning&&!c.wantsOut){
+                GivePassingRoom(i,c);UpdateLamps(c);continue;
+            }
+            if(!Watching&&c.bypassSide!=0){DriveBypass(i,c);UpdateLamps(c);continue;}
+            if(c.wear.Burning||c.wear.Condition<=0){
+                c.speed=c.target=0;MoveTraffic(c,c.body.position,c.body.rotation,true);UpdateLamps(c);continue;
+            }
+            if(!Watching){
+                if(Time.fixedTime>=c.nextSense){c.target=Desired(i);c.nextSense=Time.fixedTime+.12f;TryBypass(c);}
+                c.speed=Mathf.MoveTowards(c.speed,c.target,(c.speed>c.target?6.8f:Time.time<c.panicUntil?4.8f:1.9f)*Time.fixedDeltaTime);
+            }
+            if(!Watching||Time.unscaledTime-c.received<.22f){
+                float step=c.speed*Time.fixedDeltaTime;
+                if(!Watching&&!c.body.isKinematic&&(Position(c,0)-c.body.position).sqrMagnitude>4)step=0;
+                c.distance=Mathf.Repeat(c.distance+step,routes[c.route].Length);
+                if(!Watching)Travelled+=step;
+            }
+            UpdateLamps(c);
+            var center=Position(c,0);var heading=Rotation(c);
+            if(!Watching&&(Time.time<c.panicUntil||c.panicOffset!=0)){
+                // Ease away from the lane centre, checking the actual footprint before moving across.
+                float wanted=Time.time<c.panicUntil?Mathf.Sin(c.distance*.16f+i)*1.15f:0;
+                float offset=Mathf.MoveTowards(c.panicOffset,wanted,Time.fixedDeltaTime*1.65f);
+                var right=heading*Vector3.right;
+                if(CorridorClear(c,center+right*offset,heading))c.panicOffset=offset;
+                else c.panicOffset=Mathf.MoveTowards(c.panicOffset,0,Time.fixedDeltaTime);
+                center+=right*c.panicOffset;
+                heading*=Quaternion.Euler(0,(wanted-c.panicOffset)*6,0);
+            }
+            MoveTraffic(c,center,heading);
+        }
+    }
+    public void Write(BinaryWriter w){
+        w.Write(signalTime);w.Write((byte)Density);w.Write((byte)Count);
+        for(int i=0;i<Count;i++){
+            var c=cars[i];
+            if(!c.body.gameObject.activeSelf){w.Write(byte.MaxValue);continue;}
+            w.Write((byte)c.route);w.Write(c.distance);w.Write(c.speed);w.Write(c.revision);w.Write((byte)DriverOutfit(i));
+            if(c.revision!=0)CurrentParked(c).Write(w);
+            else{
+                w.Write(c.wear.State);
+                bool pose=c.rejoining||c.responding||!c.body.isKinematic||c.panicOffset!=0||c.bypassSide!=0||c.wear.Condition<=0;w.Write(pose);
+                if(pose){var p=c.body.position;w.Write(p.x);w.Write(p.y);w.Write(p.z);w.Write(c.body.rotation.eulerAngles.y);}
+            }
+        }
+        w.Write(ack);w.Write(granted);if(granted!=0&&granted<128)grantedCar.Write(w);
+    }
+    public bool Read(BinaryReader r,int end){
+        if(end-r.BaseStream.Position<6)return false;
+        float clock=r.ReadSingle();if(!(clock>=0&&clock<100000000))return false;
+        signalTime=clock;
+        int level=r.ReadByte(),count=r.ReadByte();
+        if(level>PopulationScale.TrafficMax||count>Capacity||end-r.BaseStream.Position<count+3)return false;
+        EnsureSlots(count);
+        for(int i=0;i<count;i++){
+            if(end-r.BaseStream.Position<1)return false;
+            int route=r.ReadByte();
+            if(route==byte.MaxValue){Enable(cars[i],false);continue;}
+            if(end-r.BaseStream.Position<10)return false;
+            float distance=r.ReadSingle(),speed=r.ReadSingle();
+            if(route>=routes.Length||!(distance>=0&&distance<=routes[route].Length&&speed>=0&&speed<30))return false;
+            var c=cars[i];byte revision=r.ReadByte();int outfit=r.ReadByte();
+            if(outfit>=session.Crowd.Outfits.Length)return false;SetOccupant(c,outfit);
+            if(revision!=0){
+                if(!ParkedCar.Read(r,end,out var parked,session.Map))return false;
+                if(c.revision!=revision||!c.parked.valid)Park(i,parked,revision);
+                else{c.parked=parked;c.wear.SetState(parked.wear);}
+                c.body.gameObject.SetActive(true);continue;
+            }
+            if(c.parked.valid){Unpark(i);c.revision=0;}
+            if(end-r.BaseStream.Position<5)return false;
+            uint wear=r.ReadUInt32();if(!VehicleWear.Valid(wear))return false;c.wear.SetState(wear,Received>0&&c.body.gameObject.activeSelf&&i<Count);
+            c.netPose=r.ReadBoolean();
+            if(c.netPose){
+                if(end-r.BaseStream.Position<16)return false;
+                c.netPosition=new Vector3(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());c.netYaw=r.ReadSingle();
+                if(!(Mathf.Abs(c.netPosition.x)<session.Map.WorldX+100&&Mathf.Abs(c.netPosition.z)<session.Map.WorldZ+100&&Mathf.Abs(c.netPosition.y)<12000&&c.netYaw>=0&&c.netYaw<=360))return false;
+            }
+            bool snap=!c.body.gameObject.activeSelf||i>=Count||route!=c.route||Mathf.Abs(distance-c.distance)>3;
+            c.route=route;c.distance=snap?distance:Mathf.Lerp(c.distance,distance,.68f);c.speed=speed;c.received=Time.unscaledTime;
+            if(snap){if(c.netPose)Place(c,c.netPosition,Quaternion.Euler(0,c.netYaw,0));else Enable(c,true);}
+        }
+        for(int i=count;i<Count;i++)Enable(cars[i],false);
+        Count=count;Density=level;
+        if(end-r.BaseStream.Position<3)return false;
+        ushort answer=r.ReadUInt16();byte result=r.ReadByte();ParkedCar collected=default;
+        if((result&127)>Capacity || (result!=0&&result<128&&!ParkedCar.Read(r,end,out collected,session.Map)))return false;
+        session.Foot.Answer(answer,result,collected);Received++;return true;
+    }
+    void OnDestroy(){foreach(var c in cars)c?.parkedVisual?.Dispose();signals?.Dispose();if(paint)Destroy(paint);}
+}

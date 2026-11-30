@@ -1,0 +1,23 @@
+* -text
+*.unitypackage filter=lfs diff=lfs merge=lfs -text
+*.borough filter=lfs diff=lfs merge=lfs -text
+"Assets/Fantastic City Generator/Textures/Atlas-1.tga" filter=lfs diff=lfs merge=lfs -text
+"Assets/npc_casual_set_00/Mesh/npc_casual_set_00.fbx" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Building Atlas Normal.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Building Atlas.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Building Illumination.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Building Light Illumination.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Building Light.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Props 01 Light.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Props 01.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Props 02 Illumination.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Props 02 night.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Props 02.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Props 3.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Road Day.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Road Night.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Road Normal.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Road.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Sign 01 Light.tif" filter=lfs diff=lfs merge=lfs -text
+"Assets/Pack/Models/Texture/Sign 01.tif" filter=lfs diff=lfs merge=lfs -text
+"AreaTools/runtime.zip" filter=lfs diff=lfs merge=lfs -text

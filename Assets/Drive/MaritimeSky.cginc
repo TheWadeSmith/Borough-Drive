@@ -1,0 +1,20 @@
+ float _BDMaritime;float _BDNight;float3 _BDMoon,_BDSunDirection;
+ float3 BoroughSky(float3 d){float t=pow(saturate(d.y),.59);
+ float3 sun=normalize(_BDSunDirection+float3(0,.0001,0));
+ float glow=saturate(dot(d,sun));
+ float3 horizon=lerp(float3(.88,.86,.79),float3(.83,.865,.87),_BDMaritime);
+ float3 zenith=lerp(float3(.29,.53,.73),float3(.44,.62,.75),_BDMaritime);
+ float3 sky=lerp(horizon,zenith,t);
+ float2 highCloud=d.xz/max(d.y+.14,.1);
+ float ribbon=sin(highCloud.y*6+highCloud.x*2+1.4*sin(highCloud.x*1.7))+sin(highCloud.y*15+highCloud.x*4)*.22;
+ sky=lerp(sky,float3(.91,.89,.82),smoothstep(.40,1.15,ribbon)*lerp(.13,.28,_BDMaritime)*smoothstep(.04,.32,d.y));
+ sky+=pow(glow,11)*float3(.20,.113,.034)+pow(glow,154)*float3(.18,.125,.063);
+ sky=lerp(sky,float3(1.65,1.35,.93),smoothstep(.99988,.99997,glow));
+ float3 night=lerp(float3(.12,.16,.22),float3(.027,.045,.09),t);
+ float moonDot=dot(d,normalize(_BDMoon+float3(0,.0001,0)));
+ night+=.12*pow(saturate(moonDot),70)*float3(.65,.78,1);
+ night=lerp(night,float3(.89,.92,.85),smoothstep(.99968,.99984,moonDot));
+ float2 starMap=float2(atan2(d.x,d.z),asin(clamp(d.y,-1,1)))*150;
+ float star=step(.994,frac(sin(dot(floor(starMap),float2(41.7,93.1)))*4375.1))*(1-smoothstep(.02,.16,length(frac(starMap)-.5)));
+ night+=star*saturate(d.y*4)*.48;
+ return lerp(sky,night,_BDNight);}

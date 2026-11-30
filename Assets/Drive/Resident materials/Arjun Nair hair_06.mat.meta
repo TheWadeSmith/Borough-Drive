@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: ecd832dc80984505a7dc1c0192fc707d
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 326131
+  packageName: npc_casual_set_00
+  packageVersion: 1.0.3
+  assetPath: Assets/npc_casual_set_00/Materials/mtl_npc_hair_06.mat
+  uploadId: 807672

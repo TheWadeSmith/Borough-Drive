@@ -1,0 +1,225 @@
+using System.IO;
+using System.Text;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+public static class DistrictGeometry
+{
+    static string ReliefSource(string key) => key switch {
+        "canvasspruce" or "canvasflax" => "canvaswine",
+        _ when key.StartsWith("paintedbrick",System.StringComparison.Ordinal) => "paintedbrick",
+        _ when key.StartsWith("stainedwood",System.StringComparison.Ordinal) => "stainedwood",
+        "ivoryenamel" or "ironenamel" or "umberenamel" => "sashenamel",
+        "ivorybase" or "ironbase" or "umberbase" => "shopbase",
+        "buffarch" => "archbrick",
+        _ => key
+    };
+    public static void Build(BinaryReader file, GameObject root, DistrictData map, Material material, Material foliage,
+        System.Action<string,Object> save, System.Action<Mesh> prepareCollision, System.Func<string,Texture2D> atlas, Shader signShader, Shader glassShader, Shader landmarkShader, System.Func<string,Texture2D> landmarkTexture)
+    {
+        if(Encoding.ASCII.GetString(file.ReadBytes(4))!="BD01")throw new InvalidDataException("Unrecognized district mesh format");
+        ParkedFleetSites.Build(root,map);
+        var fixtures=new FixtureMeshes(map);
+        var finishes=new FacadeFinish();
+        int count = file.ReadInt32();
+        if(count<1||count>40000)throw new InvalidDataException("Invalid district tile count");
+        var meshNames=new HashSet<string>();
+        Material glass=null,fineLeaves=null;
+        var districtFinishes=new Dictionary<string,Material>();
+        var landmarkMaterials=new Dictionary<string,Material>();
+        for (int i=0; i<count; i++)
+        {
+            var title = Encoding.UTF8.GetString(file.ReadBytes(file.ReadUInt16()));
+            bool collides = file.ReadBoolean();
+            if(!meshNames.Add(title))title+=collides?" solid":" details";
+            int vc = file.ReadInt32(), ic = file.ReadInt32();
+            if(vc<0||vc>2000000||ic<0||ic>6000000||ic%3!=0||24L*vc+4L*ic>file.BaseStream.Length-file.BaseStream.Position)
+                throw new InvalidDataException("Invalid district geometry lengths");
+            var pos = new Vector3[vc];
+            var uv = new Vector2[vc];
+            var colors = new Color32[vc];
+            for (int j=0;j<vc;j++)
+            {
+                pos[j] = new Vector3(file.ReadSingle(),file.ReadSingle(),file.ReadSingle());
+                uv[j] = new Vector2(file.ReadSingle(),file.ReadSingle());
+                colors[j] = new Color32(file.ReadByte(),file.ReadByte(),file.ReadByte(),file.ReadByte());
+            }
+            var triangles = new int[ic];
+            for(int j=0;j<ic;j++) {int k=file.ReadInt32();if((uint)k>=(uint)vc)throw new InvalidDataException("Invalid district vertex index");triangles[j]=k;}
+            // Older saved areas encoded photo-space UVs on these otherwise valid ground meshes.
+            if(title.StartsWith("Aerial ground")){
+                title="Unclassified ground"+title.Substring("Aerial ground".Length);
+                for(int j=0;j<vc;j++)uv[j]=new Vector2(pos[j].x,pos[j].z);
+            }
+            if(fixtures.Collect(title,pos,uv,colors,triangles)) continue;
+            var mesh = new Mesh {name=title, indexFormat=vc>65535 ? IndexFormat.UInt32 : IndexFormat.UInt16};
+            mesh.vertices=pos; mesh.uv=uv; mesh.colors32=colors; mesh.triangles=triangles;
+            mesh.RecalculateNormals(); mesh.RecalculateBounds();
+            if(title.StartsWith("Gardens [")||title.StartsWith("Woodland ground [")||title.StartsWith("Shrub beds [")||title.StartsWith("Unclassified ground [")||title.StartsWith("Coastal ground [")){
+                var smooth=new Vector3[pos.Length];
+                float d=Mathf.Max(1,map.ground.step*.5f);
+                for(int j=0;j<pos.Length;j++){
+                    var v=pos[j];
+                    smooth[j]=new Vector3(map.ground.Height(v.x-d,v.z)-map.ground.Height(v.x+d,v.z),2*d,
+                        map.ground.Height(v.x,v.z-d)-map.ground.Height(v.x,v.z+d)).normalized;
+                }
+                mesh.normals=smooth;
+            }
+            if(title.StartsWith("Street furniture"))SmoothCurves(mesh,pos,colors);
+            bool tree=title.StartsWith("Tree canopies")||title.StartsWith("Shrub crowns");
+            if(tree){Object.DestroyImmediate(mesh);mesh=StreetTrees.Canopies(title,pos);}
+            finishes.Collect(title,mesh,pos,colors);
+            save("mesh."+title,mesh);
+            var tile=new GameObject(title);
+            tile.transform.SetParent(root.transform,false);
+            tile.AddComponent<MeshFilter>().sharedMesh=mesh;
+            var renderer=tile.AddComponent<MeshRenderer>();
+            bool measuredFoliage=title.StartsWith("LiDAR foliage");
+            if(title.StartsWith("District finish ",System.StringComparison.Ordinal)){
+                string key=title.Split(' ')[2];
+                if(!System.Text.RegularExpressions.Regex.IsMatch(key,"^(paintedbrick[0-9a-f]{6}|stainedwood[0-9a-f]{6}|stationtile|stairaggregate|brownstoneashlar|limestoneband|canvaswine|canvasspruce|canvasflax|coursedstone|ivoryenamel|umberenamel|ironenamel|ivorybase|umberbase|ironbase|buffarch|limestucco|pressedbrick|buffbrick|archbrick|formedstone|sashenamel|displayglass|shopbase|delawaretrim|chesapeaketrim|lancastertrim|flemish|cutstone|seamroof|weathertrim|shopframe|bevelsiding|brick|commonbrick|paintedbrick|clapboard|stone|stucco|metal|earth|gravel|boardwalk|hedge|bark|mulch)$"))
+                    throw new InvalidDataException("Unknown district finish");
+                if(!districtFinishes.TryGetValue(key,out var skin)){
+                    var shader=Shader.Find("Standard");
+                    if(!shader)throw new InvalidDataException("Missing district finish shader");
+                    skin=new Material(shader){name="District "+key};
+                    foreach(var pair in new[]{("_MainTex","color"),("_BumpMap","normal"),("_MetallicGlossMap","surface")}){
+                        var tileKey=pair.Item2=="color" ? key : ReliefSource(key);
+                        var texture=atlas("Finishes/"+tileKey+"-"+pair.Item2);
+                        texture.wrapMode=TextureWrapMode.Repeat;
+                        texture.filterMode=FilterMode.Trilinear;
+                        skin.SetTexture(pair.Item1,texture);
+                        skin.SetTextureScale(pair.Item1,Vector2.one/1.92f);
+                    }
+                    skin.EnableKeyword("_NORMALMAP");skin.EnableKeyword("_METALLICGLOSSMAP");
+                    skin.SetFloat("_GlossMapScale",1);
+                    // Daylit photo samples include illumination. Keep pale paint below clipping in the street lighting.
+                    if(key.Length=="paintedbrick".Length+6 && key.StartsWith("paintedbrick",System.StringComparison.Ordinal))
+                        skin.color=new Color(.75f,.75f,.75f,1f);
+                    districtFinishes.Add(key,skin);save("finish."+key,skin);
+                }
+                mesh.RecalculateTangents();renderer.sharedMaterial=skin;
+            }else if(title.StartsWith("Landmark ",System.StringComparison.Ordinal)||title.StartsWith("Surveyed skyline ",System.StringComparison.Ordinal)){
+                var fields=title.Split(' ');
+                if(fields.Length!=4 || !System.Text.RegularExpressions.Regex.IsMatch(fields[2],@"^[a-z0-9_-]{1,64}$"))
+                    throw new InvalidDataException("Invalid landmark surface");
+                var surface=fields[2];
+                if(!landmarkMaterials.TryGetValue(surface,out var exterior)){
+                    if(!landmarkShader)throw new InvalidDataException("Missing landmark shader");
+                    exterior=new Material(landmarkShader){name="Landmark exterior "+surface};
+                    save("landmark material "+surface,exterior);
+                    if(surface!="stone"){
+                        var texture=landmarkTexture(surface);
+                        if(!texture)throw new InvalidDataException("Missing landmark texture "+surface);
+                        exterior.mainTexture=texture;
+                    }
+                    if(surface=="one-world-trade-center"){
+                        var site=System.Array.Find(map.landmarks??new DistrictLandmark[0],s=>s.id=="freedom-tower");
+                        if(site!=null){
+                            exterior.SetFloat("_TowerGlass",1);
+                            exterior.SetFloat("_TowerBase",site.y);
+                        }
+                    }
+                    landmarkMaterials.Add(surface,exterior);
+                }
+                renderer.sharedMaterial=exterior;
+            }else if(title.StartsWith("Storefront glazing")){
+                if(!glass){
+                    glass=new Material(glassShader){name="Display and canopy glass"};
+                    save("Storefront glass material",glass);
+                }
+                renderer.sharedMaterial=glass;
+            }else renderer.sharedMaterial=tree||measuredFoliage?foliage:material;
+            if(tree && title.Contains(" fine [")){
+                if(!fineLeaves){fineLeaves=new Material(foliage){name="Fine branches",mainTexture=atlas("Finishes/leaf-sprays")};save("fine leaf sprays",fineLeaves);}
+                renderer.sharedMaterial=fineLeaves;
+            }
+            bool upperBays=title.StartsWith("Upper facade bays");
+            if (!collides) renderer.shadowCastingMode = tree || upperBays || title.StartsWith("District finish ") || title.StartsWith("Street carpentry ") || title.StartsWith("Roof coping") || title.StartsWith("Roof parapet") || title.StartsWith("Tree branches") || title.StartsWith("Architectural relief") || title.StartsWith("Awning") || title.StartsWith("Street furniture") ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            if(measuredFoliage)renderer.shadowCastingMode=ShadowCastingMode.On;
+            if(tree){
+                var lowMesh=StreetTrees.Canopies(title,pos,true);save("lod."+title,lowMesh);
+                var low=new GameObject("Distant sprays");low.transform.SetParent(tile.transform,false);
+                low.AddComponent<MeshFilter>().sharedMesh=lowMesh;
+                var distant=low.AddComponent<MeshRenderer>();distant.sharedMaterial=renderer.sharedMaterial;
+                distant.shadowCastingMode=ShadowCastingMode.Off;
+                var lod=tile.AddComponent<LODGroup>();
+                // Set local bounds explicitly: vertices are in district coordinates inside an identity tile.
+                lod.localReferencePoint=mesh.bounds.center;lod.size=Mathf.Max(12,mesh.bounds.size.magnitude*.72f);
+                lod.SetLODs(new[]{new LOD(.47f,new Renderer[]{renderer}),new LOD(.075f,new Renderer[]{distant})});
+            }else if(title.StartsWith("Display interiors",System.StringComparison.Ordinal)){
+                var lod=tile.AddComponent<LODGroup>();
+                lod.localReferencePoint=mesh.bounds.center;lod.size=Mathf.Clamp(mesh.bounds.size.magnitude,16,55);
+                lod.SetLODs(new[]{new LOD(.32f,new Renderer[]{renderer})});
+            }else if(upperBays){
+                var lod=tile.AddComponent<LODGroup>();
+                lod.localReferencePoint=mesh.bounds.center;lod.size=Mathf.Clamp(mesh.bounds.size.magnitude,24,115);
+                lod.SetLODs(new[]{new LOD(.17f,new Renderer[]{renderer})});
+            }else if(title.StartsWith("Planted ground cover")||title.StartsWith("Tree branches")||title.StartsWith("Street litter and leaves")||title.StartsWith("Kerb weathering")){
+                var lod=tile.AddComponent<LODGroup>();lod.localReferencePoint=mesh.bounds.center;
+                lod.size=Mathf.Max(12,mesh.bounds.size.magnitude*.72f);
+                lod.SetLODs(new[]{new LOD(.40f,new Renderer[]{renderer})});
+            }
+            // Mapped paving is the walkable brick or stone wearing surface above the sidewalk slab.
+            if(collides || title.StartsWith("Mapped paving")) {
+                prepareCollision?.Invoke(mesh);
+                tile.AddComponent<MeshCollider>().sharedMesh=mesh;
+            }
+        }
+        finishes.Apply();
+        fixtures.Finish(save,root.transform,material);
+        void Signs(ShopSign[] signs,string name){
+            if(signs!=null)StorefrontMeshes.Build(save,root.transform,signs,name,atlas(name),signShader);
+        }
+        var prints=map.shopSigns;
+        if(map.shopBlades is {Length:>0}){
+            var combined=new List<ShopSign>(prints??System.Array.Empty<ShopSign>());
+            combined.AddRange(map.shopBlades);prints=combined.ToArray();
+        }
+        Signs(prints,"Storefronts");Signs(map.plaques,"BuildingPlaques");Signs(map.civicSigns,"CivicSigns");
+        if(!root.GetComponent<DistrictSignVisibility>())root.AddComponent<DistrictSignVisibility>();
+        // Legacy area packs contain optional photographic decals. The underlying shell remains driveable.
+    }
+    // Each baked face carries its own vertices. Average only the curved
+    // surfaces, preserving the crisp edges on signboards and stone plinths.
+    static void SmoothCurves(Mesh mesh,Vector3[] positions,Color32[] colors)
+    {
+        var normals=mesh.normals;
+        var sums=new Dictionary<Vector3,Vector3>();
+        for(int i=0;i<positions.Length;i++){
+            if(colors[i].a!=18 && colors[i].a!=19)continue;
+            sums.TryGetValue(positions[i],out var sum);
+            sums[positions[i]]=sum+normals[i];
+        }
+        for(int i=0;i<positions.Length;i++)
+            if(colors[i].a==18 || colors[i].a==19)normals[i]=sums[positions[i]].normalized;
+        mesh.normals=normals;
+    }
+}
+
+
+
+public sealed class DistrictSignVisibility : MonoBehaviour
+{
+    Renderer[] signs;
+    bool hidden;
+    internal static bool IsSign(string title) =>
+        title.StartsWith("Storefronts ", System.StringComparison.Ordinal) ||
+        title.StartsWith("BuildingPlaques ", System.StringComparison.Ordinal) ||
+        title.StartsWith("CivicSigns ", System.StringComparison.Ordinal) ||
+        title.Contains(" sign fitting [");
+
+    void Start(){
+        signs=System.Array.FindAll(GetComponentsInChildren<Renderer>(true),r=>IsSign(r.name));
+        if(System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-hideShopSigns")>=0)SetHidden(true);
+    }
+    void Update(){
+        var keyboard=UnityEngine.InputSystem.Keyboard.current;
+        if(keyboard!=null && keyboard.f8Key.wasPressedThisFrame)SetHidden(!hidden);
+    }
+    void SetHidden(bool value){
+        hidden=value;
+        foreach(var renderer in signs)if(renderer)renderer.forceRenderingOff=value;
+    }
+}

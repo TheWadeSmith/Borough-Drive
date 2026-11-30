@@ -1,0 +1,189 @@
+[
+ {
+  "way": "461401735",
+  "street": "North Market Street",
+  "numbers": [
+   48,
+   52
+  ],
+  "source": "https://www.businessinfrederickblog.com/businessinfrederick/2017/11/2/frederick-holiday-shopping-for-the-chef",
+  "date": "2017",
+  "facts": {
+   "paint": "iron",
+   "cloth": [
+    {
+     "unit": 0,
+     "style": "scalloped",
+     "fabric": "canvaswine",
+     "basis": "red canvas and scalloped valance in city color photograph"
+    },
+    {
+     "unit": 1,
+     "style": "straight",
+     "fabric": "canvasspruce",
+     "basis": "second dark canopy in 2017 oblique photograph; hue inferred",
+     "source": "https://wmlebovich.wordpress.com/2017/06/22/kemp-hall-and-the-possible-secession-of-maryland-from-the-union/"
+    }
+   ],
+   "storeLimit": 0.5
+  }
+ },
+ {
+  "way": "848244670",
+  "street": "Poplar Street",
+  "numbers": [
+   511,
+   513
+  ],
+  "source": "https://apps.mht.maryland.gov/Medusa/PDF/Dorchester/D-359.pdf#page=8",
+  "date": "archival survey photograph",
+  "facts": {
+   "material": "coursedstone",
+   "paint": "umber",
+   "coveredUpper": true,
+   "cloth": [
+    {
+     "unit": 0,
+     "style": "straight",
+     "fabric": "canvasspruce",
+     "basis": "full shop width in monochrome survey; hue inferred"
+    }
+   ]
+  }
+ },
+ {
+  "way": "848244671",
+  "street": "Poplar Street",
+  "numbers": [
+   515,
+   517
+  ],
+  "source": "https://apps.mht.maryland.gov/Medusa/PDF/Dorchester/D-362.pdf#page=8",
+  "date": "archival survey photograph",
+  "facts": {
+   "storeLimit": 0.51,
+   "photoSplit": true,
+   "material": "limestucco",
+   "paint": "ivory",
+   "cloth": [
+    {
+     "unit": 0,
+     "style": "short",
+     "fabric": "canvasflax",
+     "basis": "shallow fabric skirt on left; hue inferred"
+    },
+    {
+     "unit": 1,
+     "style": "straight",
+     "fabric": "canvasspruce",
+     "basis": "extended awning on right; hue inferred"
+    }
+   ]
+  }
+ },
+ {
+  "way": "848244669",
+  "street": "Poplar Street",
+  "numbers": [
+   507,
+   509
+  ],
+  "source": "https://apps.mht.maryland.gov/Medusa/PDF/Dorchester/D-382.pdf#page=24",
+  "date": "archival survey file, historical photograph",
+  "facts": {
+   "paint": "ivory",
+   "pairedShopEntries": true,
+   "cloth": [
+    {
+     "unit": 0,
+     "style": "folded",
+     "fabric": "canvasspruce",
+     "basis": "folded fabric over left shop; hue inferred"
+    },
+    {
+     "unit": 2,
+     "style": "straight",
+     "fabric": "canvasflax",
+     "basis": "light extended awning over right shop; hue inferred"
+    }
+   ]
+  }
+ },
+ {
+  "way": "848244659",
+  "street": "Poplar Street",
+  "numbers": [
+   535,
+   537,
+   539
+  ],
+  "source": "https://static1.squarespace.com/static/500616cfc4aa3dba773667dc/t/5907ecda15cf7d8b44caec7e/1493691611973/Cambridge.pdf",
+  "date": "2017 publication",
+  "facts": {
+   "cloth": [
+    {
+     "unit": 0,
+     "style": "dome",
+     "scope": "door",
+     "fabric": "canvaswine",
+     "basis": "curved red canopy at entrance marked 535; dimensions estimated"
+    }
+   ]
+  }
+ },
+ {
+  "way": "499746625",
+  "street": "Race Street",
+  "numbers": [
+   409
+  ],
+  "source": "https://www.craigsdrugstore.com/locations/craigs-drug-store",
+  "date": "Undated business exterior photograph",
+  "facts": {
+   "levels": 2,
+   "pierAxes": [
+    0.022,
+    0.325,
+    0.63,
+    0.978
+   ],
+   "parapetCrown": 0.477,
+   "material": "buffbrick",
+   "cornice": "projecting",
+   "zones": [
+    {
+     "lo": 0,
+     "hi": 0.325,
+     "bays": 3
+    },
+    {
+     "lo": 0.325,
+     "hi": 0.63,
+     "bays": 2
+    },
+    {
+     "lo": 0.63,
+     "hi": 1,
+     "bays": 3
+    }
+   ],
+   "sash": "small-pane double sash",
+   "fanlight": true
+  }
+ },
+ {
+  "way": "848244676",
+  "street": "Poplar Street",
+  "numbers": [
+   518
+  ],
+  "source": "https://visitdorchester.org/listing/main-street-gallery",
+  "date": "Undated county tourism photograph",
+  "facts": {
+   "entryCrown": "pediment",
+   "displayUse": "gallery",
+   "material": "pressedbrick",
+   "portal": 0.5
+  }
+ }
+]

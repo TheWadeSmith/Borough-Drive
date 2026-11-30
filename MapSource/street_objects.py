@@ -1,0 +1,588 @@
+"""Bake OSM street objects by feature type, before processing architectural façades."""
+import collections
+import math
+import numpy as np
+from PIL import Image,ImageDraw,ImageFont
+from shapely.geometry import Point,LineString,Polygon,MultiPoint
+from shapely.affinity import translate
+from furniture_space import STREET_FITTINGS
+from shapely.ops import nearest_points
+from shapely.strtree import STRtree
+
+def category(t):
+    if t.get("_residential_accessory"):return None
+    amen=t.get("amenity"); art=t.get("artwork_type"); memorial=t.get("memorial")
+    # Underground and indoor features must never become surface obstacles.
+    if t.get("location")=="underground" or t.get("indoor")=="yes" or t.get("level","0") not in ("0",""):return None
+    if t.get("leisure")=="bleachers":return "bleachers"
+    if t.get("shelter_type")=="dugout" or t.get("baseball")=="dugout":return "dugout"
+    if t.get("_ticket_booth"):return "ticket kiosk"
+    if amen=="telephone":return "telephone booth" if t.get("booth")=="yes" or t.get("covered")=="booth" else "telephone kiosk"
+    if t.get("railway")=="subway_entrance":return "subway entrance"
+    if (t.get("shop") in ("newsagent","kiosk") or t.get("was:shop")=="newsagent") and (
+            t.get("building")=="kiosk" or t.get("ref","").startswith("NS") or t.get("_street_kiosk")):
+        return "newsstand"
+    if t.get("leisure")=="picnic_table":return "picnic table"
+    if t.get("tourism")=="information" and t.get("information") in ("guidepost","route_marker","map"):return "trail sign"
+    if t.get("playground") in ("swing","structure","frame","climbingframe"):return "play frame"
+    if t.get("shelter_type")=="gazebo" or t.get("leisure")=="bandstand":return "gazebo"
+    if t.get("shelter_type")=="picnic_shelter":return "picnic shelter"
+    if t.get("highway")=="bus_stop" or (t.get("public_transport")=="platform" and t.get("bus")=="yes"):return "bus stop"
+    if amen=="shelter" or t.get("shelter_type"):return "shelter"
+    if amen in ("fountain","drinking_water","bench","bicycle_parking","waste_basket"):return {"drinking_water":"drinking fountain","bicycle_parking":"bicycle rack","waste_basket":"litter bin"}.get(amen,amen)
+    if amen=="post_box":return "mailbox"
+    if amen=="recycling" and t.get("recycling_type")=="container":return "recycling bin"
+    if t.get("man_made") in ("flagpole","planter"):return t["man_made"]
+    if t.get("emergency")=="fire_hydrant":return "fire hydrant"
+    if art=="mural":return "mural"
+    if art=="relief":return "relief"
+    if memorial in ("bell","columns","wall","pavement_plaque","stele","stone"):
+        return {"columns":"memorial column","wall":"memorial wall","pavement_plaque":"pavement plaque"}.get(memorial,memorial)
+    if memorial=="plaza":return None  # rendered by the mapped pedestrian surface
+    if memorial=="plaque" or t.get("historic")=="memorial_plaque":return "plaque"
+    if t.get("name")=="Bowling Green Fence":return "fence marker"
+    if art=="bust" or memorial=="bust":return "bust"
+    if art=="statue" or memorial=="statue":return "statue"
+    if t.get("tourism")=="artwork":return "sculpture"
+    if t.get("historic") in ("memorial","monument"):
+        if t.get("building") not in (None,"no","monument","memorial"):
+            return None
+        return "bell" if "bell" in t.get("name","").lower().split() else "monument"
+    if t.get("man_made")=="street_cabinet":return "street cabinet"
+    if t.get("advertising")=="column":return "notice column"
+    if t.get("building") in ("roof","carport","shelter") or t.get("building:part")=="roof" and t.get("amenity")=="shelter":return "canopy"
+    if t.get("building") in ("statue","monument","memorial"):return "statue" if t["building"]=="statue" else "monument"
+    if t.get("power")=="substation" and not t.get("building"):return "substation"
+    return None
+
+def owns_footprint(t,category):
+    if not category:return False
+    if category=="ticket kiosk":return True
+    # A mural or historic designation attached to an occupied building describes
+    # a feature of that building. Retain the building and mount the feature on its wall.
+    if category in ("mural","plaque","relief","fence marker") and t.get("building") not in (None,"no","roof"):return False
+    return t.get("building") in (None,"no","yes","shelter","roof","carport","hut","shed","statue","monument","memorial")
+
+def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,ground,group,face,nav,solid,number,landmark_mask=None,park_paths=None,site_parts=None,transit_labels=(),clearance=None):
+    stone=(155,149,135);bronze=(86,84,68);metal=(62,74,74);pale=(193,191,174);wood=(128,92,62)
+    entries=[];labels=list(transit_labels);counts=collections.Counter();pinned=collections.defaultdict(list)
+    road_tree=STRtree([r[2] for r in roads]);solid_tree=STRtree([p for _,_,p in buildings])
+    tube_stations={t.get("name") for t in node_tags.values() if "London Underground" in (t.get("operator",""),t.get("network",""))}
+    from shapely.ops import nearest_points
+    park_areas=STRtree([p for _,t,p in polygons if t.get("leisure") in ("park","garden","nature_reserve")])
+    sights=STRtree([p for _,t,p in polygons if t.get("leisure") in ("pitch","garden","playground") or t.get("natural")=="water"])
+    replaced_racks={r["feature"] for r in site_parts.rows if r["part"]=="bike_rack"} if site_parts else set()
+    candidates=[]
+    for k,t,p in polygons:
+        kind=category(t)
+        if kind:candidates.append(("way/"+k if k in ways and ways[k][0] is t else "relation/"+k,t,p,kind))
+    used={i for i,_,_,_ in candidates}
+    for k,(t,refs) in ways.items():
+        kind=category(t);key="way/"+k
+        if not kind or key in used:continue
+        coords=[nodes[n] for n in refs if n in nodes]
+        if len(coords)>=2:candidates.append((key,t,LineString(coords),kind))
+    for k,t in node_tags.items():
+        kind=category(t)
+        if kind=="bicycle rack" and k in replaced_racks:continue
+        if kind:candidates.append(("node/"+k,t,Point(nodes[k]),kind))
+    # The platform way is often paired with a pole node. Prefer a precise stop node.
+    candidates.sort(key=lambda v:0 if v[3]=="bus stop" and v[0].startswith("node/") else 1)
+    roof_types=("shelter","canopy","picnic shelter","gazebo")
+    explicit_roofs=STRtree([s for _,_,s,k in candidates if k in roof_types])
+    mapped_benches=STRtree([s for _,_,s,k in candidates if k=="bench"])
+    # Some mapped statues stand on a U-shaped wall describing three faces of
+    # their pedestal. A ground-level figure would be hidden behind that wall.
+    plinths=[];heights=[]
+    for tags,refs in ways.values():
+        if tags.get("barrier") not in ("wall","retaining_wall") or not tags.get("height"):continue
+        coords=[nodes[n] for n in refs if n in nodes]
+        if len(coords)<3:continue
+        outline=Polygon(coords);boundary=LineString(coords)
+        if not outline.is_valid or not 1<outline.area<32 or boundary.length<outline.length*.58:continue
+        plinths.append(outline);heights.append(number(tags["height"],0))
+    plinth_tree=STRtree(plinths);built_plinths=set()
+    area=play.buffer(12)
+    for key,t,shape,kind in candidates:
+        q=shape.representative_point()
+        if not area.covers(q) or (landmark_mask is not None and landmark_mask.covers(q)):continue
+        label=t.get("name",""); name=label.lower()
+        # An unidentified artwork has no documented silhouette.
+        if kind=="sculpture" and not label:continue
+        wall=kind in ("mural","plaque","relief","fence marker") and len(solid_tree.geometries)>0
+        enclosed=solid_tree.query(q,predicate="intersects")
+        if len(enclosed) and not wall:continue
+        street=road_tree.geometries[road_tree.nearest(q)]
+        towards=street.interpolate(street.project(q))
+        if kind=="bus stop" and road_area.contains(q):
+            edge=nearest_points(q,road_area.boundary)[1]
+            vx,vz=edge.x-towards.x,edge.y-towards.y;mag=math.hypot(vx,vz)
+            if mag>.01:q=Point(edge.x+vx/mag*.57,edge.y+vz/mag*.57)
+        if wall and len(solid_tree.geometries):
+            building=solid_tree.geometries[solid_tree.nearest(q)];surface=nearest_points(q,building.boundary)[1]
+            if surface.distance(q)<6:
+                if q.distance(surface)<.1 or building.covers(q):
+                    best=min((LineString([a,b]) for a,b in zip(building.exterior.coords,list(building.exterior.coords)[1:])),key=lambda seg:seg.distance(surface)+seg.distance(towards)*.012)
+                    a,b=best.coords;dx,dz=b[0]-a[0],b[1]-a[1];m=math.hypot(dx,dz);nx,nz=dz/m,-dx/m
+                    if building.contains(Point(surface.x+nx*.12,surface.y+nz*.12)):nx,nz=-nx,-nz
+                else:
+                    dx,dz=q.x-surface.x,q.y-surface.y;m=math.hypot(dx,dz);nx,nz=dx/m,dz/m
+                q=Point(surface.x+nx*.09,surface.y+nz*.09)
+            else:wall=False
+        if not wall:
+            dx,dz=towards.x-q.x,towards.y-q.y;m=math.hypot(dx,dz)
+            nx,nz=(dx/m,dz/m) if m>.1 else (0,1)
+            if kind=="bench" and m>.1:
+                at=street.project(q)
+                a=street.interpolate(max(0,at-2));b=street.interpolate(min(street.length,at+2))
+                tx,tz=b.x-a.x,b.y-a.y;length=math.hypot(tx,tz)
+                if length>.05:
+                    side=1 if tz*nx-tx*nz>=0 else -1
+                    nx,nz=side*tz/length,-side*tx/length
+        in_park=bool(len(park_areas.query(q,predicate="within")))
+        if in_park and kind=="bench" and len(sights.geometries):
+            feature=sights.geometries[sights.nearest(q)]
+            target=nearest_points(q,feature)[1]
+            dist=q.distance(target)
+            if 1.<dist<45:nx,nz=(target.x-q.x)/dist,(target.y-q.y)/dist
+        if park_paths is not None and in_park and kind in ("bench","picnic table","trail sign"):
+            radius={"bench":.84,"picnic table":1.35,"trail sign":.23}[kind]
+            if park_paths.distance(q)<radius:
+                near=nearest_points(q,park_paths.boundary)[1]
+                vx,vz=(near.x-q.x,near.y-q.y) if park_paths.covers(q) else (q.x-near.x,q.y-near.y)
+                dist=math.hypot(vx,vz)
+                if dist>.005:
+                    moved=Point(near.x+vx/dist*(radius+.12),near.y+vz/dist*(radius+.12))
+                    if not park_paths.intersects(moved.buffer(radius)) and moved.distance(q)<3 and not road_area.intersects(moved.buffer(radius)) and not len(solid_tree.query(moved.buffer(radius),predicate="intersects")):q=moved
+        if kind=="bus stop" and any(shape.distance(p)<3.5 or p.distance(q)<1.2 for p in pinned[kind]) and not key.startswith("node/"):continue
+        if kind in roof_types and any(p.distance(q)<1 for p in pinned["roof"]):continue
+        if kind=="bus stop" and len(solid_tree.query(q,predicate="intersects")):continue
+        if kind=="mural" and not wall:continue
+        lift=0
+        if kind in ("statue","bust","sculpture","monument"):
+            ids=plinth_tree.query(q,predicate="within")
+            if len(ids):
+                index=min(ids,key=lambda i:plinths[i].area)
+                lift=max(0,min(4,heights[index]))
+                if lift>.16 and index not in built_plinths:
+                    solid("Memorial plinths",plinths[index],.12,lift+.025,stone,0,pale)
+                    built_plinths.add(index)
+        width,depth=3.45,1.48
+        if shape.geom_type=="Polygon":
+            rect=list(shape.minimum_rotated_rectangle.exterior.coords)
+            a,b=max(zip(rect,rect[1:]),key=lambda v:math.dist(*v));width=math.dist(a,b);depth=shape.minimum_rotated_rectangle.area/max(.01,width)
+            if kind in roof_types or kind in ("newsstand","ticket kiosk","substation","memorial wall","pavement plaque","planter"):
+                normal=((b[1]-a[1])/width,(a[0]-b[0])/width)
+                if normal[0]*nx+normal[1]*nz<0:normal=(-normal[0],-normal[1])
+                nx,nz=normal
+        if shape.geom_type=="LineString" and kind=="memorial wall":
+            a,b=shape.coords[0],shape.coords[-1];length=math.dist(a,b)
+            if length>.01:
+                nx,nz=(b[1]-a[1])/length,(a[0]-b[0])/length
+                q=shape.interpolate(.5,normalized=True);width,depth=length,.32
+        width=max(.24,min(30,width));depth=max(.16,min(20,depth))
+        if kind in ("bench","statue","sculpture","bus stop") and t.get("direction"):
+            try:
+                compass="N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split()
+                value=t["direction"].strip().upper()
+                bearing=math.radians(compass.index(value)*22.5 if value in compass else float(value))
+                if math.isfinite(bearing):nx,nz=math.sin(bearing),math.cos(bearing)
+            except ValueError:pass
+        # Store index ranges so individual furnishings can leave their shared render/collision tile.
+        ranges={}
+        faces=[];parts_to_emit=[]
+        nav_start=len(nav);label_start=len(labels)
+        def world(v):
+            x,y,z=v;return (q.x+nz*x+nx*z,y+lift,q.y-nx*x+nz*z)
+        def polygon(points,col,normal,solid=False,mode=0):
+            points=[world(p) for p in points];a,b,c=points[:3]
+            u=[b[i]-a[i] for i in range(3)];v=[c[i]-a[i] for i in range(3)]
+            cross=(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0])
+            ox,oy,oz=normal;out=(nz*ox+nx*oz,oy,-nx*ox+nz*oz)
+            inds=[i for k in range(1,len(points)-1) for i in (0,k,k+1)]
+            if sum(cross[i]*out[i] for i in range(3))<0:inds=[i for k in range(1,len(points)-1) for i in (0,k+1,k)]
+            # Per tile, batch all fixed props into one solid and one detail mesh.
+            # Unique asset names keep both parts intact in the Unity importer.
+            layer="Street furniture bodies" if solid else "Street furniture details"
+            if mode==18 and col not in (bronze,metal):mode=19
+            elif mode==0 and col in (bronze,metal):mode=17
+            faces.append((layer,solid,points,col,mode,inds))
+        def box(x,y,z,w,h,d,col=metal,solid=False):
+            lo=[x-w/2,y-h/2,z-d/2];hi=[x+w/2,y+h/2,z+d/2]
+            for axis in range(3):
+                j=(axis+1)%3;k=(axis+2)%3
+                for side in (0,1):
+                    norm=[0,0,0];norm[axis]=side*2-1;pts=[]
+                    for sj,sk in ((0,0),(1,0),(1,1),(0,1)):
+                        v=list(lo);v[axis]=(lo,hi)[side][axis];v[j]=(lo,hi)[sj][j];v[k]=(lo,hi)[sk][k];pts.append(v)
+                    polygon(pts,col,norm,solid)
+        def tube(a,b,r,col=metal,end=None,solid=False,sides=8):
+            start=np.asarray(a,float);stop=np.asarray(b,float);axis=stop-start;axis/=np.linalg.norm(axis)
+            u=np.cross(axis,[1,0,0] if abs(axis[0])<.8 else [0,1,0]);u/=np.linalg.norm(u);v=np.cross(axis,u)
+            rings=[u*math.cos(i*math.tau/sides)+v*math.sin(i*math.tau/sides) for i in range(sides)]
+            rr=r if end is None else end
+            for i,o in enumerate(rings):
+                n=rings[(i+1)%sides];polygon([start+r*o,start+r*n,stop+rr*n,stop+rr*o],col,o+n,solid,18 if sides>=8 else 0)
+            polygon([stop+rr*o for o in rings],col,axis,solid)
+        def ball(x,y,z,rx,ry,rz,col,solid=False):
+            for row in range(5):
+                lo=-1.48+row*2.96/5;hi=lo+2.96/5
+                for i in range(10):
+                    a=i*math.tau/10;b=a+math.tau/10
+                    pts=[(x+rx*math.cos(u)*math.cos(v),y+ry*math.sin(u),z+rz*math.cos(u)*math.sin(v)) for u,v in ((lo,a),(lo,b),(hi,b),(hi,a))]
+                    polygon(pts,col,((pts[0][0]-x)/rx,(pts[0][1]-y)/ry,(pts[0][2]-z)/rz),solid,18)
+        def obstacle(w,d,x=0,z=0):
+            pt=[world((i,0,j)) for i,j in ((x-w/2,z-d/2),(x+w/2,z-d/2),(x+w/2,z+d/2),(x-w/2,z+d/2))]
+            nav.append(Polygon([(v[0],v[2]) for v in pt]))
+        def sign(text,sub,x,y,z,w,h,style):
+            wx,wy,wz=world((x,y,z));labels.append((dict(x=wx,y=ground.height(wx,wz)+wy,z=wz,nx=nx,nz=nz,w=w,h=h),text,sub,style))
+        def bench(x=0,z=0,w=1.65):
+            box(x,.555,z,w,.095,.45,wood,True);box(x,.87,z-.20,w,.25,.066,wood)
+            for dx in (-w*.34,w*.34):
+                box(x+dx,.35,z,.085,.41,.32,metal,True);box(x+dx,.67,z-.21,.059,.64,.06)
+            for dz in (-.12,0,.12):box(x,.606,z+dz,w-.015,.011,.014,(75,61,48))
+            obstacle(w,.5,x,z)
+        if kind=="subway entrance":
+            # A station exit is a surface wayfinding feature. Keep the stair
+            # approach clear and put the post on its edge.
+            u=1.05;nav_width=.16
+            tube((u,.14,0),(u,3.15,0),.064,metal,solid=True)
+            london=label in tube_stations and label
+            if london:
+                for j in range(30):
+                    a=j*math.tau/30;b=(j+1)*math.tau/30
+                    pts=[(u+r*math.cos(v),3.04+r*math.sin(v),.075) for r,v in ((.46,a),(.46,b),(.32,b),(.32,a))]
+                    for n in (-1,1):polygon(pts,(193,46,48),(0,0,n))
+                box(u,3.04,.086,1.03,.22,.07,(34,58,100))
+                sign("UNDERGROUND","",u,3.04,.131,1.01,.20,"underground")
+            else:
+                box(u,3.05,0,.82,.50,.12,(54,74,78));sign((t.get("ref","")+" "+(t.get("name:ja") or label)).strip() or "METRO","",u,3.05,.075,.78,.47,"metro")
+            obstacle(nav_width,nav_width,u,0)
+        if kind in ("telephone kiosk","telephone booth"):
+            enclosed=kind=="telephone booth"
+            tone=(153,48,46) if enclosed and tube_stations else (56,79,84)
+            box(0,.21,0,.85,.14,.72,metal,True)
+            box(0,1.22,-.31,.78,1.91,.08,tone,True)
+            for x in (-.39,.39):
+                box(x,1.27,.24,.065,2.03,.065,tone,True)
+                if enclosed:
+                    for y in (.59,.93,1.27,1.61):box(x,y,0,.055,.035,.59,tone)
+            box(0,2.26,0,.89,.19,.76,tone,True)
+            box(0,1.38,-.18,.46,.65,.21,pale)
+            box(-.13,1.4,-.045,.075,.28,.07,metal)
+            sign("TELEPHONE","",0,2.26,.387,.67,.13,"transit");obstacle(.86,.76)
+        if kind=="ticket kiosk":
+            w,d=width,depth
+            frame=(88,82,72);clad=(170,162,141)
+            box(0,1.36,0,w,2.46,d,clad,True)
+            box(0,2.70,0,w+.14,.19,d+.14,frame,True)
+            box(0,1.60,d*.5+.02,w*.83,.96,.04,(59,78,80))
+            box(0,1.11,d*.5+.07,w*.87,.09,.19,frame)
+            if label:sign(label,"",0,2.29,d*.5+.041,min(w*.9,3.1),.36,"ticket")
+            obstacle(w,d)
+        if kind=="newsstand":
+            w,d=width,depth
+            station_gray=(128,144,147)
+            box(0,1.39,0,w,2.54,d,station_gray,True)
+            box(0,2.78,0,w+.22,.19,d+.25,(170,182,181),True)
+            front=d*.5
+            box(0,1.65,front+.015,w*.88,1.20,.036,(44,57,58))
+            box(0,1.05,front+.09,w*.93,.09,.24,(160,170,168))
+            if t.get("was:shop")=="newsagent":
+                for j in range(9):box(0,1.13+j*.125,front+.035,w*.86,.11,.05,station_gray)
+            else:
+                for j in range(7):
+                    x=(j-3)*w*.109
+                    ink=((183,147,100),(132,77,65),(167,175,161),(108,132,147))[j%4]
+                    box(x,1.29,front+.045,w*.09,.35,.06,ink)
+                    box(x,1.41,front+.079,w*.073,.042,.012,(219,216,197))
+            obstacle(w,d)
+        if kind=="bus stop":
+            box(0,1.56,0,.075,2.87,.075,metal,True);box(0,2.54,.074,.48,.65,.055,pale)
+            sign("BUS",t.get("local_ref") or t.get("ref",""),0,2.54,.108,.47,.635,"transit")
+            box(0,1.48,.075,.27,.43,.07,pale);sign("TIMETABLE","",0,1.48,.12,.26,.41,"schedule");obstacle(.14,.14)
+        attached_roof=kind=="bus stop" and (t.get("shelter")=="yes" or t.get("amenity")=="shelter") and not len(explicit_roofs.query(q.buffer(4),predicate="intersects"))
+        if site_parts and (kind in ("bleachers","dugout") or attached_roof):
+            part="boarding_shelter" if attached_roof else kind
+            axis=(-nz,nx);center=q
+            if attached_roof:center=Point(q.x-nx*1.05,q.y-nz*1.05)
+            elif len(sights.geometries):
+                field=sights.geometries[sights.nearest(q)].centroid
+                dist=field.distance(q)
+                if dist>1:axis=(-(field.y-q.y)/dist,(field.x-q.x)/dist)
+            scale=(min(2,max(.65,width/(5.2 if part=="dugout" else 3.26))),1,1) if shape.geom_type=="Polygon" else (1,1,1)
+            positions=[center] if not attached_roof else [Point(q.x-nx*d,q.y-nz*d) for d in (1.35,2.3,3.25)]
+            for center in positions:
+                outline=site_parts.footprint(part,center.coords[0],axis,scale)
+                if not play.covers(outline) or (clearance.protected if clearance else road_area).intersects(outline) or len(solid_tree.query(outline,predicate="intersects")):continue
+                if park_paths is not None and park_paths.intersects(outline):continue
+                if attached_roof and (t.get("bench")=="no" or len(mapped_benches.query(outline.buffer(.5),predicate="intersects"))):continue
+                parts_to_emit.append((part,center.coords[0],axis,scale,key,"mapped "+kind+"; open side faces boarding or activity area",[center.x+axis[1]*1.8,center.y-axis[0]*1.8]))
+                if attached_roof or kind=="dugout":
+                    bench_line=LineString([(center.x-axis[0]*1.70*scale[0],center.y-axis[1]*1.70*scale[0]),(center.x+axis[0]*1.70*scale[0],center.y+axis[1]*1.70*scale[0])])
+                    nav.append(bench_line.buffer(.24,cap_style="flat"))
+                else:nav.append(outline)
+                break
+        elif kind in roof_types or attached_roof:
+            if kind=="bus stop":width,depth=3.35,1.45
+            z0=-1.0 if kind=="bus stop" else 0
+            box(0,2.64,z0,width+.20,.15,depth+.22,(83,94,92),True);box(0,2.53,z0,width,.07,depth,(161,177,172))
+            if kind in ("gazebo","picnic shelter"):
+                for side in (-1,1):
+                    polygon([(-width*.53,2.70,z0+side*depth*.54),(width*.53,2.70,z0+side*depth*.54),(width*.50,3.45,z0),(-width*.50,3.45,z0)],(86,104,93),(0,1,side))
+            for x in (-width*.44,width*.44):
+                for z in (z0-depth*.38,z0+depth*.38):
+                    box(x,1.36,z,.068,2.46,.07,metal,True);obstacle(.12,.12,x,z)
+            if kind=="shelter" or attached_roof:
+                for y in (.78,1.48,2.22):box(0,y,z0-depth*.41,width*.9,.034,.05,metal,y==1.48)
+                if t.get("bench")!="no" and not len(mapped_benches.query(shape.buffer(2),predicate="intersects")):bench(0,z0-depth*.22,min(2.5,width*.71))
+        elif kind=="bus stop" and t.get("bench")=="yes" and not len(mapped_benches.query(q.buffer(4),predicate="intersects")) and not len(explicit_roofs.query(q.buffer(4),predicate="intersects")):
+            bench(1.25,-.49)
+        elif kind=="picnic table":
+            box(0,.90,0,1.82,.10,.73,wood,True)
+            for side in (-1,1):
+                box(0,.57,side*.64,1.82,.085,.28,wood,True)
+                for end in (-.63,.63):tube((end,.15,side*.67),(end,.88,-side*.23),.052,metal,solid=True)
+            obstacle(1.82,1.56)
+        elif kind=="trail sign" and t.get("information")=="map" and site_parts:
+            if clearance and clearance.protected.intersects(site_parts.footprint("trail_kiosk",q.coords[0],(-nz,nx),(1,1,1))):continue
+            site_parts.put("trail_kiosk",q.coords[0],(-nz,nx),(1,1,1),key,"mapped trail information board; open side faces approach",walkable=True)
+        elif kind=="trail sign":
+            box(0,1.04,0,.12,1.84,.12,wood,True)
+            box(.15,1.82,0,.70,.18,.09,wood)
+            box(-.18,1.58,0,.67,.16,.09,wood)
+            obstacle(.18,.18)
+        elif kind=="play frame":
+            for xx in (-.94,.94):
+                for zz in (-.72,.72):tube((xx,.15,zz),(xx,2.25,0),.07,wood,solid=True)
+            tube((-.99,2.25,0),(.99,2.25,0),.07,metal,solid=True)
+            for xx in (-.24,.24):tube((xx,.60,0),(xx,2.22,0),.018,metal)
+            box(0,.58,0,.56,.07,.32,wood,True)
+            obstacle(2,1.5)
+        elif kind=="bench":bench()
+        elif kind=="mailbox":
+            blue=(45,77,105)
+            for dx in (-.21,.21):box(dx,.30,0,.09,.36,.34,blue,True)
+            box(0,.83,0,.59,.78,.53,blue,True)
+            tube((-.295,1.20,0),(.295,1.20,0),.265,blue,sides=12)
+            box(0,1.10,.277,.43,.066,.025,metal);obstacle(.60,.55)
+        elif kind=="recycling bin":
+            box(0,.71,0,.77,1.12,.69,(65,106,84),True)
+            box(0,1.29,0,.82,.09,.73,(67,86,80));box(0,1.345,0,.39,.015,.20,metal);obstacle(.77,.69)
+        elif kind=="flagpole":
+            tube((0,.14,0),(0,.37,0),.18,stone,solid=True)
+            tube((0,.36,0),(0,6.2,0),.067,pale,.034,True);ball(0,6.23,0,.069,.069,.069,bronze);obstacle(.30,.30)
+        elif kind=="planter":
+            w,d=(width,depth) if shape.geom_type=="Polygon" else (1.15,.75)
+            box(0,.40,0,w,.54,d,stone,True);box(0,.68,0,w*.89,.035,d*.82,(76,67,51))
+            ball(0,.76,0,w*.35,.24,d*.31,(88,111,72));obstacle(w,d)
+        elif kind=="bicycle rack":
+            for x in (-.52,.08,.68):
+                for z in (-.36,.36):tube((x,.15,z),(x,.91,z),.032,solid=True)
+                tube((x,.91,-.36),(x,.91,.36),.034,solid=True)
+            obstacle(1.32,.8)
+        elif kind in ("litter bin","notice column","street cabinet","substation"):
+            if kind in ("street cabinet","substation"):
+                w,h,d=(min(width,5),1.62,min(depth,3)) if kind=="substation" else (.67,1.03,.45)
+                box(0,h/2+.14,0,w,h,d,(101,112,104),True)
+                for y in (.48,.54,.6,.66):box(0,y,d/2+.008,w*.62,.014,.015,(55,66,59))
+                obstacle(w,d)
+            else:
+                h,r=(2.25,.36) if kind=="notice column" else (.86,.265)
+                tube((0,.15,0),(0,h+.14,0),r,metal,solid=True,sides=12)
+                tube((0,h+.14,0),(0,h+.2,0),r*1.07,(102,108,99),sides=12);obstacle(r*2,r*2)
+        elif kind in ("fire hydrant","drinking fountain"):
+            fire=kind=="fire hydrant";tone=(142,67,48) if fire else (76,87,83)
+            tube((0,.14,0),(0,.78,0),.14,tone,solid=True);ball(0,.77,0,.18,.14,.18,tone)
+            if fire:
+                tube((-.23,.56,0),(.23,.56,0),.095,tone);tube((0,.76,0),(0,.94,0),.055,tone)
+            else:tube((0,.81,0),(0,.9,0),.10,pale,.23);tube((.10,.9,0),(.10,.97,0),.025,metal)
+            obstacle(.38,.38)
+        elif kind=="fountain" and t.get("wikidata")=="Q17510112":
+            # The cast-bronze stepped fountain supports the winged aluminium figure.
+            bronze_f=(74,83,69);silver=(154,164,159)
+            for j in range(4):
+                tube((0,.13+j*.19,0),(0,.32+j*.19,0),3.05-j*.25,stone,solid=True,sides=24)
+            for lo,hi,r,r2 in ((.89,1.14,1.8,1.7),(1.12,2.7,1.27,.82),(2.67,3.31,.84,1.74),
+                                 (3.31,3.53,1.74,1.7),(3.52,4.48,.63,.37),(4.45,4.79,.38,.71)):
+                tube((0,lo,0),(0,hi,0),r,bronze_f,r2,lo<3,sides=20)
+            tube((0,4.75,0),(.11,5.6,.05),.12,silver,.18)
+            tube((.11,5.6,.05),(-.45,5.25,-.48),.13,silver,.075)
+            ball(.1,5.89,.12,.22,.42,.18,silver);ball(.1,6.34,.28,.17,.2,.17,silver)
+            tube((.13,6.04,.18),(.41,5.99,.85),.09,silver,.056)
+            tube((-.02,6.01,.19),(-.40,5.76,.62),.08,silver,.052)
+            for side in (-1,1):
+                wing=[(.1,6.03,.02),(side*1.04,6.99,-.57),(side*.83,6.24,-.72),(side*.27,5.84,-.23)]
+                for direction in (-1,1):polygon(wing,silver,(0,0,direction))
+            obstacle(5.4,5.4)
+        elif kind=="fountain":
+            radius=max(.80,min(6,width*.44 if shape.geom_type=="Polygon" else 1.18))
+            tube((0,.14,0),(0,.48,0),radius,stone,solid=True,sides=20)
+            tube((0,.48,0),(0,.49,0),radius*.91,(74,120,122),sides=20)
+            tube((0,.48,0),(0,1.02,0),radius*.14,pale,radius*.09)
+            tube((0,1.02,0),(0,1.09,0),radius*.13,pale,radius*.38);obstacle(radius*1.8,radius*1.8)
+        elif kind in ("mural","plaque","fence marker","relief"):
+            w,h,y=(2.6,1.58,1.8) if kind=="mural" else (.72,.42,1.49)
+            if not wall:
+                box(0,.89,0,.09,1.45,.09,metal,True);obstacle(.12,.12)
+            box(0,y,.012,w,h,.045,bronze);sign(label or kind.title(),"",0,y,.041,w*.98,h*.96,"mural" if kind=="mural" else "plaque")
+        elif kind=="pavement plaque":
+            tube((0,.154,0),(0,.17,0),min(2.5,width*.48),bronze,sides=20)
+        elif kind=="memorial wall":
+            box(0,.68,0,width,1.08,depth,stone,True);obstacle(width,depth)
+            if label:sign(label,"",0,.83,depth*.5+.013,min(width*.9,2.8),.29,"plaque")
+        elif kind in ("memorial column","stele","stone","bell","bust"):
+            box(0,.24,0,1.10,.23,.98,stone,True)
+            if kind=="memorial column":
+                tube((0,.35,0),(0,2.28,0),.36,pale,.28,True,12);box(0,2.36,0,.79,.16,.79,pale)
+            elif kind=="bell":
+                box(0,.58,0,.92,.47,.87,stone,True)
+                tube((0,.83,0),(0,1.08,0),.42,bronze,.28,True,16)
+                tube((0,1.08,0),(0,1.45,0),.28,bronze,.18,True,16)
+            elif kind=="bust":
+                box(0,.83,0,.60,.96,.55,stone,True);ball(0,1.48,0,.34,.22,.20,bronze)
+                ball(0,1.79,0,.16,.22,.15,bronze)
+            else:
+                top=1.6 if kind=="stele" else .87
+                box(0,(.34+top)*.5,0,.80,top-.34,.43,stone,True)
+                if label:sign(label,"",0,(.34+top)*.5,.23,.72,.25,"plaque")
+            obstacle(1.10,.98)
+        elif kind=="monument" and (t.get("memorial")=="obelisk" or t.get("monument")=="obelisk" or "obelisk" in name):
+            measured=number(t.get("height"),0)
+            height=min(85,max(1.5,measured)) if measured>0 else 8
+            width=min(4,max(.78,height*.16))
+            podium=width*1.55
+            box(0,height*.043,0,podium,height*.086,podium,stone,True)
+            box(0,height*.122,0,width*1.19,height*.072,width*1.19,stone,True)
+            box(0,height*.171,0,width*1.30,height*.026,width*1.30,pale,True)
+            # A four-sided shaft tapers to a distinct pyramidion.
+            tube((0,height*.184,0),(0,height*.915,0),width*.65,pale,width*.41,True,4)
+            tube((0,height*.915,0),(0,height,0),width*.41,pale,.008,True,4)
+            obstacle(podium,podium)
+            if label:sign(label,"",0,height*.126,width*.603,min(width,.95),.17,"plaque")
+            ranges["profile"]="obelisk"
+            ranges["heightMetres"]=round(height,2)
+            ranges["heightSource"]="mapped height" if measured>0 else "inferred obelisk proportions"
+        elif kind in ("statue","sculpture","monument"):
+            animal="bull" in name or "calf" in name or "dog" in name or "grayhound" in name
+            person=kind=="statue" or "fearless girl" in name or "washington" in name
+            custom_house=key in ("way/1190058224","way/1190058228","way/1190058230","way/1190058239")
+            finish={"marble":(203,196,181),"limestone":stone,"granite":stone,"cast_iron":(72,75,72),"metal":metal}.get(t.get("material"),bronze)
+            base=.20 if "charging bull" in name else .68 if person else .43
+            w=2.2 if custom_house else 1.88 if animal else 1.09
+            d=4.6 if "charging bull" in name else 1.8 if custom_house else 1.3 if animal else .95
+            box(0,.19,0,w+.19,.15,d+.18,stone,True);box(0,(base+.25)/2,0,w,abs(base-.25)+.04,d,stone,True)
+            if animal:
+                bovine="bull" in name or "calf" in name
+                k=1.92 if "bull" in name else .78
+                ball(0,base+.88*k,-.14*k,.39*k,.43*k,.81*k,finish,True)
+                ball(0,base+1.02*k,.35*k,.43*k,.51*k,.49*k,finish,True)
+                ball(0,base+.68*k,.84*k,.25*k,.28*k,.39*k,finish,True)
+                ball(0,base+.57*k,1.12*k,.19*k,.15*k,.18*k,finish)
+                for side in (-1,1):
+                    for z in (-.58,.42):
+                        knee=(side*.29*k,base+.37*k,(z-.10)*k)
+                        foot=(side*.32*k,base+.055,(z+.19*side)*k)
+                        tube((side*.25*k,base+.74*k,z*k),knee,.13*k,finish,.084*k)
+                        tube(knee,foot,.085*k,finish,.055*k)
+                        ball(foot[0],foot[1],foot[2]+.036*k,.096*k,.055*k,.11*k,finish)
+                    ball(side*.21*k,base+.73*k,1.01*k,.034*k,.035*k,.033*k,metal)
+                    ball(side*.24*k,base+.79*k,.75*k,.15*k,.057*k,.072*k,finish)
+                    if bovine:
+                        root_tip=(side*.40*k,base+.79*k,1.02*k)
+                        tube((side*.14*k,base+.81*k,.93*k),root_tip,.077*k,finish,.052*k)
+                        tube(root_tip,(side*.56*k,base+1.03*k,1.14*k),.054*k,finish,.008*k)
+                tail=(.23*k,base+1.05*k,-1.12*k)
+                tube((0,base+1.05*k,-.74*k),tail,.054*k,finish,.04*k)
+                tube(tail,(.34*k,base+1.39*k,-1.12*k),.042*k,finish,.024*k)
+            elif custom_house:
+                box(0,base+.50,-.22,1.18,1.0,.92,finish,True)
+                ball(0,base+1.71,-.16,.49,.72,.36,finish,True)
+                ball(0,base+2.58,-.16,.25,.31,.23,finish)
+                for side in (-1,1):
+                    tube((side*.25,base+1.02,-.16),(side*.37,base+.97,.57),.26,finish,.22)
+                    tube((side*.37,base+.97,.57),(side*.43,base+.12,.70),.22,finish,.13)
+                    ball(side*.43,base+.12,.79,.16,.12,.23,finish)
+                    tube((side*.38,base+2.13,-.17),(side*.58,base+1.60,.11),.15,finish,.12)
+                    tube((side*.58,base+1.60,.11),(side*.39,base+1.43,.40),.12,finish,.09)
+            elif person:
+                for side in (-1,1):
+                    tube((side*.125,base+.91,0),(side*.19,base+.09,side*.085),.118,finish,.074)
+                    ball(side*.19,base+.07,side*.085+.07,.105,.078,.18,finish)
+                    tube((side*.22,base+1.39,0),(side*.32,base+1.12,.075),.098,finish,.075)
+                    tube((side*.32,base+1.12,.075),(side*.23,base+1.04,.18),.076,finish,.053)
+                    ball(side*.22,base+1.015,.18,.063,.084,.048,finish)
+                ball(0,base+1.16,0,.27,.39,.17,finish,True);tube((0,base+1.44,0),(0,base+1.55,0),.08,finish)
+                if "washington" in name or "hanson" in name:tube((0,base+.69,-.049),(0,base+1.16,-.045),.26,finish,.18)
+                ball(0,base+1.69,.015,.125,.17,.12,finish);ball(0,base+1.68,.130,.030,.048,.037,finish)
+                ball(0,base+1.78,-.018,.13,.093,.125,finish)
+            elif kind=="monument" or "monolith" in name or "spire" in name:
+                tube((0,base,0),(0,base+1.94,0),.40,stone,.13,True,4)
+            else:
+                for i in range(16):
+                    def bend(j):
+                        a=j*math.tau/16;return (.70*math.cos(a),base+.92+.82*math.sin(a),.32*math.sin(2*a))
+                    tube(bend(i),bend(i+1),.095,bronze,solid=True,sides=6)
+            obstacle(w,d)
+            if label and base>.38:sign(label,"",0,.36,d*.5+.01,min(w-.07,1.22),.18,"plaque")
+        if clearance and kind in STREET_FITTINGS and faces:
+            projected=[(x,z) for _,_,pts,_,_,_ in faces for x,y,z in pts]
+            for panel,*_ in labels[label_start:]:
+                for side in (-.5,.5):
+                    projected.append((panel["x"]+nz*panel["w"]*side,panel["z"]-nx*panel["w"]*side))
+            outline=MultiPoint(projected).convex_hull.buffer(.06)
+            shift=clearance.place(outline,q,(nx,nz),solid_tree,shape.geom_type=="Point" and not attached_roof)
+            if shift is None:
+                del labels[label_start:];del nav[nav_start:]
+                continue
+            dx,dz=shift
+            if dx or dz:
+                q=translate(q,dx,dz)
+                faces=[(layer,coll,[(x+dx,y,z+dz) for x,y,z in pts],col,mode,inds) for layer,coll,pts,col,mode,inds in faces]
+                nav[nav_start:]=[translate(poly,dx,dz) for poly in nav[nav_start:]]
+                for panel,*_ in labels[label_start:]:
+                    old=ground.height(panel["x"],panel["z"])
+                    panel["x"]+=dx;panel["z"]+=dz
+                    panel["y"]+=ground.height(panel["x"],panel["z"])-old
+            clearance.occupied.append(translate(outline,dx,dz))
+        for part_args in parts_to_emit:site_parts.put(*part_args,walkable=True)
+        for layer,coll,pts,col,mode,inds in faces:
+            batch=group(layer,q.coords[0],coll)
+            span=ranges.setdefault("body" if coll else "detail",[len(batch[1]),0])
+            face(batch,pts,[(p[0],p[2]) for p in pts],col,mode,inds)
+            span[1]+=len(inds)
+        pinned[kind].append(q);counts[kind]+=1
+        if kind in roof_types:pinned["roof"].append(q)
+        address=t.get("addr:full") or " ".join(t[k] for k in ("addr:housenumber","addr:street") if t.get(k))
+        entries.append(dict(osm=key,kind=kind,park=in_park,nx=round(nx,4),nz=round(nz,4),name=label,address=address,x=round(q.x,2),z=round(q.y,2),
+                            tile=f"[{math.floor(q.x/96)},{math.floor(q.y/96)}]",**ranges))
+    print("Street objects:",dict(sorted(counts.items())))
+    tw,th,cols=200,90,8;rows=max(1,math.ceil(len(labels)/cols));atlas=Image.new("RGB",(cols*tw,rows*th),"#333c3d")
+    fonts={n:ImageFont.truetype(str(root/"Assets/Resources/Interface.ttf"),n) for n in range(8,40,2)}
+    cjk_path=root/"Assets/Resources/NotoSansCJKjp-Regular.otf"
+    cjk={n:ImageFont.truetype(str(cjk_path),n) for n in fonts} if cjk_path.exists() and any(any(ord(c)>0x2e80 for c in text) for _,text,_,_ in labels) else {}
+    for i,(s,text,sub,style) in enumerate(labels):
+        x,y=i%cols*tw,i//cols*th
+        w=max(48,min(700,round(th*s["w"]/s["h"])))
+        board=Image.new("RGB",(w,th),"#22577c" if style=="transit" else "#e4dfd1" if style=="schedule" else "#6e5840");d=ImageDraw.Draw(board)
+        if style=="mural":
+            # An original painted panel identifies a mapped mural without copying an artist's work.
+            for j,col in enumerate(("#387b83","#c48a47","#944b46","#597354","#d0b293")):d.polygon([(j*w/4-w*.3,90),(j*w/4+8,0),(j*w/4+w*.3,0),(j*w/4-4,90)],fill=col)
+            d.rectangle((0,62,w,90),fill="#314646")
+        elif style=="transit":
+            mid=w//2;d.rounded_rectangle((mid-20,8,mid+20,46),radius=6,fill="#f7f5e9");d.rectangle((mid-15,14,mid+15,30),fill="#32566a")
+            for j in (mid-15,mid+8):
+                d.rounded_rectangle((j,42,j+7,51),radius=2,fill="#f7f5e9");d.ellipse((j,35,j+5,40),fill="#32566a")
+        elif style=="schedule":
+            for j in range(5):d.line((5,32+j*9,w-5,32+j*9),fill="#718088",width=2)
+        else:d.rectangle((3,3,w-4,86),outline="#b7a47c",width=2)
+        if style=="underground":d.rectangle((0,0,w,th),fill="#263c70")
+        word=("BUS "+sub).strip() if style=="transit" else text
+        max_font=22 if style in ("mural","schedule") else 38
+        available=cjk if cjk and any(ord(c)>0x2e80 for c in word) else fonts
+        f=next((font for n,font in reversed(available.items()) if n<=max_font and font.getlength(word)<w-8),available[8])
+        pos=45 if style in ("underground","metro","ticket") else 70 if style=="transit" else 77 if style=="mural" else 15 if style=="schedule" else 45
+        d.text((w/2,pos),word,font=f,anchor="mm",fill="#263341" if style=="schedule" else "#f1e8cf")
+        atlas.paste(board.resize((tw,th),Image.Resampling.LANCZOS),(x,y));s.update(u=(x+1)/atlas.width,v=1-(y+th-1)/atlas.height,uw=(tw-2)/atlas.width,vh=(th-2)/atlas.height)
+    atlas.save(res/"CivicSigns.png");return entries,[s[0] for s in labels]
+
