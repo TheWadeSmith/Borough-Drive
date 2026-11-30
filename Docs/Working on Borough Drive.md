@@ -11,6 +11,8 @@ git lfs pull
 
 Open the cloned folder in Unity Hub using **Unity 6000.6.7f1** with Windows Build Support. Open `Assets/Scenes/FinancialDistrict.unity` and enter Play mode. Allow space for Unity's first import and its local Library. To play the accepted build immediately, download and extract the [Windows release](https://github.com/TheWadeSmith/Borough-Drive/releases/tag/alpha-1.23.0-frederick).
 
+For a code-only review, set the environment variable `GIT_LFS_SKIP_SMUDGE=1` before cloning. The checkout will contain pointers for the large files. Before opening Unity, unset the variable and run `git lfs pull`. Use `git lfs track` for new large binary assets and commit the updated `.gitattributes` with the asset.
+
 ## Finding the code
 
 | Path | Purpose |
