@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: 95a6be3194cd14a90b86c210c9025304
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences: []
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 394532
+  packageName: "UI Shapes \u2013 Procedural Image Effects"
+  packageVersion: 1.5.2
+  assetPath: Assets/UI Shapes/Scripts/AxisSliderAttribute.cs
+  uploadId: 1032118

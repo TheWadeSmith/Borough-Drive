@@ -1,0 +1,16 @@
+{
+  "name": "com.prizmgames.uishapes",
+  "version": "1.5.2",
+  "displayName": "UI Shapes",
+  "description": "Procedural UI shapes for uGUI: fill, drop shadow, inner shadow, glow, outline, bevel, texture and background blur - all in one component!",
+  "unity": "2022.3",
+  "unityRelease": "0f1",
+  "author": {
+    "name": "PRIZM GAMES",
+    "email": "contact@prizmgames.net",
+    "url": "https://prizmgames.net"
+  },
+  "dependencies": {
+    "com.unity.ugui": "1.0.0"
+  }
+}

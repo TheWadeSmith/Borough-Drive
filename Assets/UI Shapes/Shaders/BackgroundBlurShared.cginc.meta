@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: 8bde0b32e590d471ca1051a3ad10acf5
+ShaderIncludeImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 394532
+  packageName: "UI Shapes \u2013 Procedural Image Effects"
+  packageVersion: 1.5.2
+  assetPath: Assets/UI Shapes/Shaders/BackgroundBlurShared.cginc
+  uploadId: 1032118

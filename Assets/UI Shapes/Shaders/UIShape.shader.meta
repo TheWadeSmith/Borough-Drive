@@ -1,0 +1,16 @@
+fileFormatVersion: 2
+guid: c3ad3c95986384babb26b010d516a47b
+ShaderImporter:
+  externalObjects: {}
+  defaultTextures: []
+  nonModifiableTextures: []
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 394532
+  packageName: "UI Shapes \u2013 Procedural Image Effects"
+  packageVersion: 1.5.2
+  assetPath: Assets/UI Shapes/Shaders/UIShape.shader
+  uploadId: 1032118

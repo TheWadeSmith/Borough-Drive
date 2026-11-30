@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: 67111cb959b4148c7a75ad63d4feb9ee
+AssemblyDefinitionImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 394532
+  packageName: "UI Shapes \u2013 Procedural Image Effects"
+  packageVersion: 1.5.2
+  assetPath: Assets/UI Shapes/Scripts/PrizmGames.UIShapes.asmdef
+  uploadId: 1032118

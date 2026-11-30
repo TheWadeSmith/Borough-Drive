@@ -1,0 +1,16 @@
+fileFormatVersion: 2
+guid: 74ff7cd4494af4777bffd62fa5128808
+ShaderImporter:
+  externalObjects: {}
+  defaultTextures: []
+  nonModifiableTextures: []
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 394532
+  packageName: "UI Shapes \u2013 Procedural Image Effects"
+  packageVersion: 1.5.2
+  assetPath: Assets/UI Shapes/Shaders/SoftClipImage.shader
+  uploadId: 1032118

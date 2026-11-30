@@ -1,0 +1,85 @@
+Third-Party Notices for UI Shapes
+=================================
+
+UI Shapes is published by PRIZM GAMES. All source code, shaders, demo scenes and
+demo artwork in this package are original works by PRIZM GAMES, except for the
+items listed below.
+
+
+1. TextMeshPro SDF shader
+-------------------------
+File: Shaders/SoftClipTMP.shader
+
+This shader is derived from the "TMP_SDF-Mobile" shader that ships with Unity's
+TextMeshPro package. The glyph rendering, outline and underlay math originate
+with that shader; PRIZM GAMES added the rounded and chamfered soft clipping and
+inlined the uniform declarations so that no TextMeshPro include files are
+required.
+
+Copyright (c) Unity Technologies.
+Licensed under the Unity Companion License for Unity-dependent projects:
+https://unity.com/legal/licenses/unity-companion-license
+
+Under that license this derived shader may be used only in connection with
+Unity engine software.
+
+
+2. Rounded rectangle shadow approximation
+-----------------------------------------
+File: Shaders/UIShape.shader
+
+The analytic drop shadow and glow use the closed-form Gaussian approximation for
+rounded rectangles described by Evan Wallace in "Fast Rounded Rectangle Shadows"
+(https://madebyevan.com/shaders/fast-rounded-rectangle-shadows/). The
+implementation in this package was written by PRIZM GAMES from the published
+technique and extended with per-corner radii, chamfered corners, spread and
+anisotropic skew correction.
+
+Reference implementation copyright (c) Evan Wallace.
+Licensed under the MIT License:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+
+3. Generative AI disclosure
+---------------------------
+Files: Demo/Textures/female_ranger_avatar.png
+       Demo/Textures/dpad_down.png
+
+These demo textures were generated with a generative AI image tool. They are
+included only as placeholder content in the demo scenes and are not part of the
+runtime functionality of UI Shapes.
+
+
+4. Procedurally generated demo icons
+------------------------------------
+Files: Demo/Textures/coin-stack.png
+       Demo/Textures/potion-bottle.png
+
+These two demo icons are original works owned by PRIZM GAMES. They were not
+drawn by hand; each is rasterised from an original geometric description
+(ellipses, circles and rounded rectangles composited with a coverage-based
+anti-aliaser) in a generator script written with AI coding assistance. No
+third-party icon set, image model or reference artwork was used as source
+material, and no third-party license applies to them.
+
+
+Unity, TextMeshPro and uGUI are trademarks or registered trademarks of Unity
+Technologies. UI Shapes is not affiliated with or endorsed by Unity
+Technologies.

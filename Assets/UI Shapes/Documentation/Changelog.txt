@@ -1,0 +1,401 @@
+UI Shapes Changelog
+=====================
+
+1.5.2
+-----
+Bug Fixes:
+- On the Built-in pipeline, editing a Background Blur shape logged a shader keyword error.
+- On the Built-in pipeline, Background Blur showed stripes on Android in landscape, and broke on a panel rotated by 90 degrees.
+
+
+1.5.1
+-----
+New:
+- Axis setting for Drop Shadow, Inner Shadow and Glow. Limits the effect to one axis, for example a glow that spreads only left and right.
+- Filter setting for Background Blur on URP and HDRP. Smooth shows less grain behind a still background, while Stable, the default, stays steady when the background moves.
+
+Improvements:
+- Rounded corners now flow more smoothly from the straight edge into the curve, most visibly on pill shapes and large radii.
+
+Bug Fixes:
+- A shape copied while the game runs could keep drawing the original's look after the copy was switched off or hidden.
+- A Drop Shadow, Inner Shadow or Glow with Radius 0 had a jagged edge.
+- Effects that follow the picture drifted off it on a Squircle shape.
+- A thin light line could show along the curved edges of a shape with an Inner Shadow, most visibly with Background Blur or a bright shadow on a dark fill.
+- An Inner Shadow on a tapered shape (Skew Mode Mirrored or Custom) could draw a wedge of shadow color into its rounded corners.
+- A Drop Shadow or Inner Shadow on a tapered shape with Skew Axis Vertical rounded the wrong corners when the corners had different radii.
+- With Even Effect Width on, a tapered shape's rounded corners were slightly too square at the wide end and too round at the narrow end, which also bent wide outlines.
+- On URP and HDRP, a Background Blur panel looked darker in the Scene View than in the Game View.
+- On URP, a Background Blur panel caused errors and a blank camera image when a camera rendered to a Render Texture or had HDR off.
+- On a state tab, ticking the Easing Strength override did not start from the Normal value.
+- On URP, a shape with only Background Blur turned on could stay invisible after the scene started, until any shape on the same canvas changed.
+
+
+1.5.0
+-----
+New:
+- Events module. Every button state can call your own methods as the shape enters or leaves it, for example showing and hiding a tooltip on hover.
+- Sound module. Every button state can play a clip as the shape enters it, with its own volume and pitch, each able to pick a random value from a range.
+- Size in the Transform module. Every button state can change the shape's width and height, growing away from the pivot.
+
+Improvements:
+- Selecting several shapes now shows the state tabs and every module under them, so a whole set of buttons can be restyled in one pass.
+- The inspector now groups the modules a Selectable drives (Transition, Transform, Events) directly under the state tabs, above the style picker.
+- The Transition module now starts collapsed.
+- Module headers with no on/off switch now show an icon in place of the checkbox.
+- The manual is now grouped into five parts, so its contents list is easier to scan.
+
+Bug Fixes:
+- Assigning one Selectable to several shapes at once made their effects disappear on hover and press.
+- A Toggle's checked-state tabs did not stay in sync with a loaded style asset.
+- Settings could go missing from the Shape and Skew modules on a button state tab.
+- A parent Layout Group no longer overrides a button state's Offset and Size.
+- A state tab or module header could stay highlighted after the overridden setting was hidden by another setting.
+- Overriding the Fill gradient did not highlight the Fill module header.
+
+
+1.4.0
+-----
+New:
+- Transition module. Every button state now sets its own cross-fade time, easing and strength for arriving in that state.
+- Easing for state transitions: Ease In, Out, In Out, Back, Elastic and Bounce, with a strength slider and a curve preview.
+- New Texture Fit: Sliced. Use traditional 9-sliced sprites with all effects.
+
+Improvements:
+- Picking a state tab now previews it on every shape sharing the same Selectable, so a whole slider or dropdown changes at once.
+- Transition Duration now goes up to 3 seconds.
+- Ready-made controls now turn gray at full opacity when disabled instead of fading out, and their labels gray out with them.
+
+Changes:
+- A saved style now carries the look only. Transition settings and a state's Offset, Rotation and Scale stay on the shape they were authored on.
+
+
+1.3.4
+-----
+Improvements:
+- Smoother transition from straight line into rounded corners
+- Outlines no longer appear a bit thinner along rounded corners
+- Inner Shadow is cheaper on a shape with a gradient Fill.
+- UI Shapes now has its own icon, shown on shapes in the Hierarchy and on style assets in the Project window.
+- The URP setup reminder for Background Blur now has a Fix button that adds the renderer feature for you.
+
+Bug Fixes:
+- A dark color could show faint bands of slightly different color across a shape.
+- A shape did not draw on the first frame, so it popped in shortly after play started.
+- Effects that trace a sprite showed as a rectangle for a moment before they matched the sprite.
+- A shape with a Fill and an Inner Shadow snapped to a slightly different look part way through an animated change.
+- A thin Inside outline let the background show through as a faint line along the shape's edge.
+- Effects that trace a sprite were cut flat, with sharp kinks, where the sprite's shape met the edge of the shape's rectangle.
+- On a shape whose effects trace a sprite, the picture stepped slightly in size as the Outline width passed a certain point.
+
+
+1.3.3
+-----
+- Fixed: compile errors on Unity 6.5 and newer, where GetInstanceID() was removed from the engine.
+- Fixed: saving a button's Normal look as a style did not load that style onto the button.
+- Fixed: undoing the creation of a UI Shape left one of the shape's hidden helper objects in the scene.
+- Fixed: a CanvasGroup's alpha did not fade a shape correctly.
+
+1.3.2
+-----
+- New: 'Use Texture Outline for Effects' in the Texture module. Outline, Drop Shadow, Glow, Inner Shadow and Bevel trace the sprite's own shape instead of the shape's rectangle.
+- Fixed: an error could show when editing a button whose TextMeshPro label sits on a turned-off object.
+- Fixed: shapes that share one button now change state together, even when the button's Selectable sits on a plain object rather than a UI Shape.
+- Fixed: previewing a button state in the inspector no longer marks the scene or prefab as unsaved.
+- Fixed: an effect that only one button state switches on now fades in and out cleanly, instead of flashing or changing its size part way through.
+
+1.3.1
+-----
+- Fixed: a thin dark line showed between a shape and its Drop Shadow or Glow, and between an inside Outline and them.
+- Fixed: Inner Shadow swelled and pinched around rounded and squircle corners.
+- Fixed: fill color showed through the Inner Shadow at rounded, squircle and octagonal corners.
+- Improved: Drop Shadow and Inner Shadow are cheaper to draw on slanted shapes.
+- Improved: Inner Shadow is cheaper on a shape that also has a Fill.
+- New: 'Even Effect Width' setting in the Skew module.
+
+1.3.0
+-----
+- New: Text Transitions apply a shape's button states to the TextMeshPro labels on and under it. Each label is authored on its own: a state can set its color, font style and spacing, and move, turn or resize it.
+- Changed: assigning a Selectable no longer turns its Navigation off.
+- Fixed: Progress can be applied to Background Blur.
+- Fixed: a shape with Fill turned off now catches clicks.
+- Fixed: shapes placed edge to edge no longer show a faint line where they meet.
+- Fixed: Inner Shadow drew a thin dark line just outside the shape, like an unwanted outline.
+
+1.2.1
+-----
+- Fixed: a Simple mask could stop clipping its children until play mode was entered.
+- Fixed: switching Masking Mode away from Simple left the shape's fill attached to the shape's own object.
+- Fixed: a shape set to Simple masking clipped away its own effects, such as an outside outline.
+- Fixed: outlines now sit exactly on the shape's edge. Masked children no longer overlap an outside outline, and an inside outline no longer shows a thin line past the masked area.
+- Improved: a shape used as a Simple mask now draws its fill with smooth edges, matching an unmasked shape.
+
+1.2.0
+-----
+New
+- Ready-Made Controls: New entries at the top of the GameObject > UI menu create Button, Toggle, Slider, Dropdown, Input Field and vertical or horizontal Scroll View, built entirely from UI Shapes with their states already set up. The inspector's Add... button does the same for a shape you have already styled.
+
+- Button States: New Transform module moves, turns and resizes a shape per state, so a button can sink when pressed or grow on hover. Values are changes on top of the Rect Transform and cross-fade with the rest of the look.
+
+Improvements
+- Button States: An Animation transition on the Selectable no longer shows a warning. It works alongside the state looks.
+- Masking: Any number of Soft masks can now be active at once. Previously only one worked at a time, so a second scrolling panel did not clip.
+- Glow: Now traces the shape at an even width instead of rounding off at the corners, and is noticeably cheaper to draw.
+- Background Blur: Rendering is now significantly smoother with no striped artifacts over high-contrast backgrounds, especially in URP and HDRP.
+- Demo: One demo scene, "UI Shapes Demo Scene", that runs on every render pipeline.
+- Inspector Tooltips: Rewritten to be shorter, clearer, and added to several previously blank fields.
+- Scripting: Simpler, safer script API with clearer property names. Existing scenes, prefabs and styles are unaffected.
+
+Bug Fixes
+- Workflow: The Scene view now updates immediately when loading a style asset, duplicating, or copy-pasting a UI shape.
+- Styles: Fixed effect drawing order when switching between styles, preventing issues like flat-looking bevels.
+- Progress: Now correctly trims a shape's Texture by default alongside the Fill.
+- Shapes & Outlines: Resolved multiple rendering bugs specifically affecting thick outlines, skewed/tapered shapes, and Squircle corners.
+- Tapered Shapes: Wide effects no longer narrow towards the pointed end.
+- Button States: Fixed an error when a shape followed a Selectable hosted on another shape that was not driven by one itself.
+- Masking: A Simple mask nested inside a Soft mask now clips its contents correctly, instead of the two cancelling each other out.
+- Background Blur: A panel with Squircle corners now blurs to that corner shape instead of a plain rounded one.
+
+1.1.2
+-----
+- Fixed: hiding a UI Shape with the hierarchy's eye button (Scene Visibility) left its effects drawn in the Scene view.
+
+1.1.1
+-----
+- Fixed: opening a demo scene threw a NullReferenceException when a soft mask contained TextMeshPro text and TMP Essential Resources had not been imported yet.
+
+1.1.0
+-----
+- Added: Squircle corner style with a Squareness slider (superellipse corners, the iOS / Figma look). Every effect, soft masking and hit-testing follow it, and it renders through its own shader variant so other shapes are unaffected.
+- Fixed: on a skewed shape, outlines drifted off the corners and thickened noticeably at the acute ones. Strokes now trace the shape and keep an even width all the way around, at any skew angle.
+
+1.0.0
+-----
+- First submission to the Unity Asset Store.
+
+0.22.3
+------
+- Improved: Background Blur is noticeably smoother.
+
+0.22.2
+------
+- Fixed: Simple masking not working for TMP text after switching between masking modes.
+- Added: the Masking module now warns when Soft is selected while a Unity Mask or RectMask2D
+  is still on the same GameObject.
+
+0.22.1
+------
+- Fixed: turning a shape's Raycast Target off also blocked clicks from reaching anything parented
+  under it (child buttons, images, text, nested shapes). Hit-testing now applies only to the shape
+  itself. Children keep their own pointer behaviour, including where they overlap a rounded corner
+  or reach past the shape's edge.
+
+0.22.0
+------
+- Added: Soft mask Padding. Inset the clip area per side (left, right, top, bottom), like
+  RectMask2D's padding. Negative values expand it so children can spill past the shape.
+- Added: Soft mask Softness. Fade the clip out per side instead of ending at a hard edge,
+  for effects like a top and bottom fade on a scrolling list.
+- Fixed: undo/redo in the editor could silently stop a Soft mask from clipping its children,
+  most visibly TMP text, which stayed unmasked until the masked content changed. Soft masks now
+  also recover on their own if a text's hidden clip component is lost for any reason.
+- Fixed: a soft-masked element scrolling back into view could draw one frame of its previous
+  (unclipped) appearance.
+
+0.21.1
+------
+- Fixed: the Bevel Angle now matches its description: 90 degrees lights the shape from
+  above (it was lit from below).
+
+0.21.0
+------
+- New: "Sharp" corner style, a plain rectangle, now the default for new shapes.
+  Switching between Sharp, Rounded and Octagonal animates as a smooth corner collapse.
+- Improved: drop shadows, glows and inner shadows are cheaper on large panels.
+
+0.20.0
+------
+- New: Background Blur quality setting (Low / Medium / High) per shape, plus a capture
+  resolution setting on the URP feature. Together they cut the blur's cost a lot on
+  mobile.
+- Improved: the blur inspector now explains the effect's cost and how to reduce it.
+
+0.19.0
+------
+- Improved: large performance gain on mobile GPUs; typical shapes cost far less per
+  pixel than before.
+
+0.18.1
+------
+- Improved: on URP the blur's screen capture only runs while a blur panel is visible,
+  so the renderer feature is free to leave installed.
+- Improved: general shader and geometry optimizations.
+
+0.18.0
+------
+- New: Toggle support. Assign a Toggle (or click Add Toggle) and author every
+  interaction state separately for the checked and unchecked side. Add Toggle also
+  drops in a ready-made checkmark child. isOn changes from code and Toggle Groups are
+  picked up automatically.
+- New: a child shape (like a checkmark) can follow its parent's hover / press / selected
+  state across the whole parent, without catching pointer events of its own.
+- Improved: state overrides are flagged with prefab-style orange gutter bars.
+
+0.17.0
+------
+- New: reusable styles. Save any tab as a style asset and load it onto other shapes.
+  Edits to a loaded style update every shape using it, live.
+
+0.16.0
+------
+- New: Texture module. Draw a sprite on top of the shape with its own blend mode and
+  opacity, independent of the fill.
+- New: Texture Fit: Stretch, Aspect Fit, Aspect Fill or Constant Size.
+- Fixed: a texture no longer slants along with a skewed shape; it stays upright.
+
+0.15.0
+------
+- New: Skew Mode. Turn a slant into a symmetric trapezoid (Mirrored) or give each edge
+  its own angle (Custom). A steep taper settles into a clean triangle.
+- New: clicks now register against the shape you can see, including corners, chamfer,
+  skew and taper, instead of the bounding rectangle.
+
+0.14.4
+------
+- Fixed: stray pixels at the corners of a strongly skewed square-cornered shape.
+
+0.14.3
+------
+- Fixed: with Octagonal corners, outlines, shadows and glows now follow the chamfer
+  instead of staying rounded.
+- Fixed: an octagonal outline on a skewed shape drew misshapen corners.
+- Fixed: a one-pixel rim of fill colour showing through the inner shadow.
+
+0.14.2
+------
+- Fixed: a faint one-pixel seam where an outline met a same-coloured fill; shape edges
+  are slightly cleaner too.
+- Fixed: outlines rounded off the corners of a square-cornered shape instead of mitering
+  to a sharp point.
+- Fixed: outlines on skewed shapes thinned along the slanted edges and notched at the
+  corners.
+
+0.14.1
+------
+- Fixed: effects didn't show in the Normal state once a button was assigned.
+- Fixed: entering Play mode while previewing a state could overwrite the Normal settings.
+- Fixed: toggling a module on the Normal tab wrongly flagged every other state as changed.
+
+0.14.0
+------
+- New: redesigned inspector. Each effect is a collapsible module with its enable
+  checkbox in the header, and button states are tabs that preview live on the shape.
+- New: Skew, Progress and Masking are collapsible modules too.
+- New: "Add Button" shortcut next to the Selectable field; assigning a Selectable
+  configures it automatically.
+- Improved: Background Blur shows a performance note and a per-pipeline setup hint.
+
+0.13.0
+------
+- New: soft masks cull rows that scroll out of view, so long lists only cost the rows
+  on screen.
+- New: soft masks also clip child RawImages.
+
+0.12.0
+------
+- New: Octagonal corners, each corner cut as a 45° chamfer.
+- New: Skew. Slant the whole shape horizontally or vertically; animatable and followed
+  by every effect, soft masking and blur.
+- Fixed: outlines, shadows and glows read thinner on a skewed shape's slanted edges.
+
+0.11.0
+------
+- New: Progress. Reveal a fraction of the shape like an Image's Fill Amount. Radial or
+  linear, animatable, with a pick of which effects it trims.
+
+0.10.0
+------
+- New: the fill can display a texture, clipped to the rounded corners.
+
+0.9.1
+-----
+- Fixed: Background Blur panels rendered black in the URP Scene view.
+- Fixed: a faint jagged rim on very round blur corners.
+
+0.9.0
+-----
+- New: two-colour gradients for fill, drop shadow, inner shadow, glow and outline, at
+  any angle. Colours blend like Photoshop, Figma and CSS.
+- Improved: transparent colours fade more evenly.
+
+0.8.0
+-----
+- New: Background Blur now works on URP (add the provided Renderer Feature) and HDRP
+  (no setup).
+- New: demo scenes are provided per render pipeline.
+- Fixed: overlapping blur panels ignored each other's content.
+- Fixed: duplicating TextMeshPro text inside a soft mask, and blurry clipped text on
+  Unity 6.
+
+0.7.0
+-----
+- New: Background Blur. A frosted-glass blur of everything behind the shape (Built-in
+  render pipeline).
+
+0.6.0
+-----
+- New: bevel "Invert" toggle. The shape appears pressed in instead of raised.
+- Fixed: drop shadows and glows showed through transparent fills.
+
+0.5.3
+-----
+- Fixed: bevel shading showed seams on circles and rounded rectangles.
+
+0.5.2
+-----
+- Fixed: bevel seams when Softness exceeded the corner radius.
+
+0.5.1
+-----
+- Fixed: bevel Softness now also smooths the transitions between edges.
+
+0.5.0
+-----
+- New: Bevel, a Photoshop-style inner bevel with independent highlight and shadow.
+
+0.4.3
+-----
+- Fixed: a soft-masked TextMeshPro text's material settings showed as disabled.
+
+0.4.2
+-----
+- Fixed: a soft-masked TextMeshPro text could lose its material preset on play or save.
+
+0.4.1
+-----
+- Fixed: switching a TextMeshPro material preset inside a soft mask was reverted.
+
+0.4.0
+-----
+- New: soft masking preserves TextMeshPro outline and underlay effects.
+- New: "UI Shape" added to the hierarchy right-click menu, with Canvas and EventSystem
+  set up automatically.
+
+0.3.0
+-----
+- New: soft masking clips TextMeshPro text (when TMP is installed).
+
+0.2.0
+-----
+- New: soft masking clips child UI Shapes and all their effects.
+
+0.1.1
+-----
+- Fixed: soft masking did nothing in player builds, and allocated memory each frame.
+
+0.1.0
+-----
+- Initial feature set: one component with rounded-rect fill, drop shadow, inner shadow,
+  glow and outline, rendered analytically, with no sprites, no blur passes. Per-corner radii,
+  per-effect blend modes, Simple and Soft masking, button state transitions, Animator
+  support and a full scripting API. Distributed as a UPM package.

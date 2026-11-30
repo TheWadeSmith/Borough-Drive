@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: 4e5367e097cd5431fbc535a9a6ada0ee
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences: []
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 394532
+  packageName: "UI Shapes \u2013 Procedural Image Effects"
+  packageVersion: 1.5.2
+  assetPath: Assets/UI Shapes/Scripts/Editor/UIShapeStyleAssetEditor.cs
+  uploadId: 1032118

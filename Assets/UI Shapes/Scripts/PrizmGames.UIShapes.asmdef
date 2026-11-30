@@ -1,0 +1,41 @@
+{
+    "name": "PrizmGames.UIShapes",
+    "rootNamespace": "PrizmGames.UIShapes",
+    "references": [
+        "UnityEngine.UI",
+        "Unity.TextMeshPro",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.HighDefinition.Runtime"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.textmeshpro",
+            "expression": "",
+            "define": "UISHAPES_TMP"
+        },
+        {
+            "name": "com.unity.ugui",
+            "expression": "[2.0.0,999.999.999]",
+            "define": "UISHAPES_TMP"
+        },
+        {
+            "name": "com.unity.render-pipelines.universal",
+            "expression": "[14.0.0,999.999.999]",
+            "define": "UISHAPES_URP"
+        },
+        {
+            "name": "com.unity.render-pipelines.high-definition",
+            "expression": "[14.0.0,999.999.999]",
+            "define": "UISHAPES_HDRP"
+        }
+    ],
+    "noEngineReferences": false
+}

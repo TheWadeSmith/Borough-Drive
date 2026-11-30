@@ -1,0 +1,16 @@
+fileFormatVersion: 2
+guid: b4f557fb79e5248cdb7a93636ae4924b
+ShaderImporter:
+  externalObjects: {}
+  defaultTextures: []
+  nonModifiableTextures: []
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 394532
+  packageName: "UI Shapes \u2013 Procedural Image Effects"
+  packageVersion: 1.5.2
+  assetPath: Assets/UI Shapes/Shaders/BackgroundBlur.shader
+  uploadId: 1032118
