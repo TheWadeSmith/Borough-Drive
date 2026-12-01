@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.7",
+      "title": "Parked cars you can drive",
+      "notes": [
+        "Cars parked in lots, driveways and by the kerb of built areas are real cars now. Walk to the driver door and take one, or sit in the passenger seat.",
+        "A parked car dents and moves when you hit it, like any other car. The car you were driving stays where you left it, and the one you took leaves its space empty.",
+        "Parked cars are separate from the NPC car setting under Esc > World, so the amount of traffic on the road does not change.",
+        "Areas saved earlier keep working, and areas without parking data look the same as before. Both players need this update to drive together in multiplayer."
+      ]
+    },
+    {
       "version": "1.23.5",
       "title": "One-way streets",
       "notes": [

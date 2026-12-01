@@ -55,7 +55,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
         public Vector3 netPosition;
         public byte revision;public ParkedCar parked;public CoupeBody parkedVisual;public VehicleWear wear;
     }
-    readonly Vehicle[] cars=new Vehicle[Capacity];
+    readonly Vehicle[] cars=new Vehicle[Slots];
     readonly RaycastHit[] hits=new RaycastHit[20];
     TrafficCircuit[] routes;
     RoadControl[] controls;
@@ -141,7 +141,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
         Trim();
     }
     void Populate(int batch){
-        int limit=Mathf.Min(requestedSlots,Count+batch);
+        int limit=Mathf.Min(requestedSlots,RoadCount+batch);
         EnsureSlots(limit);
         for(int i=0;i<limit;i++){
             if(cars[i].body.gameObject.activeSelf)continue;
@@ -316,6 +316,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
         if(!session||!session.Ready)return;
         if(!Watching&&Count>requestedSlots&&Time.unscaledTime>=nextTrim){nextTrim=Time.unscaledTime+.4f;Trim();}
         if(!Watching&&populatePending&&Time.unscaledTime>=nextPopulate)Populate(4);
+        UpdateLots();
         signalTime+=Time.fixedDeltaTime;signals.Update(signalTime);
         for(int i=0;i<Count;i++){
             var c=cars[i];
@@ -403,7 +404,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
         float clock=r.ReadSingle();if(!(clock>=0&&clock<100000000))return false;
         signalTime=clock;
         int level=r.ReadByte(),count=r.ReadByte();
-        if(level>PopulationScale.TrafficMax||count>Capacity||end-r.BaseStream.Position<count+3)return false;
+        if(level>PopulationScale.TrafficMax||count>Slots||end-r.BaseStream.Position<count+3)return false;
         EnsureSlots(count);
         for(int i=0;i<count;i++){
             if(end-r.BaseStream.Position<1)return false;
@@ -411,7 +412,8 @@ public sealed partial class StreetTraffic : MonoBehaviour
             if(route==byte.MaxValue){Enable(cars[i],false);continue;}
             if(end-r.BaseStream.Position<10)return false;
             float distance=r.ReadSingle(),speed=r.ReadSingle();
-            if(route>=routes.Length||!(distance>=0&&distance<=routes[route].Length&&speed>=0&&speed<30))return false;
+            // Lot slots only ever hold parked cars, so they carry no route and work on maps without traffic circuits.
+            if(i>=Capacity?!(distance==0&&speed==0):route>=routes.Length||!(distance>=0&&distance<=routes[route].Length&&speed>=0&&speed<30))return false;
             var c=cars[i];byte revision=r.ReadByte();int outfit=r.ReadByte();
             if(outfit>=session.Crowd.Outfits.Length)return false;SetOccupant(c,outfit);
             if(revision!=0){
@@ -437,7 +439,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
         Count=count;Density=level;
         if(end-r.BaseStream.Position<3)return false;
         ushort answer=r.ReadUInt16();byte result=r.ReadByte();ParkedCar collected=default;
-        if((result&127)>Capacity || (result!=0&&result<128&&!ParkedCar.Read(r,end,out collected,session.Map)))return false;
+        if((result&127)>Slots || (result!=0&&result<128&&!ParkedCar.Read(r,end,out collected,session.Map)))return false;
         session.Foot.Answer(answer,result,collected);Received++;return true;
     }
     void OnDestroy(){foreach(var c in cars)c?.parkedVisual?.Dispose();signals?.Dispose();if(paint)Destroy(paint);}
