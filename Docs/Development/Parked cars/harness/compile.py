@@ -18,6 +18,8 @@ mainfiles={}
 for st,path in changed:
     if st=="A":mainfiles[path]=None;continue
     t=out/"main-src"/path;t.parent.mkdir(parents=True,exist_ok=True);t.write_bytes(git("show","main:"+path));mainfiles[path]=str(t)
+for st,p in changed:
+    if st=="A":untracked.append(p)
 for p in untracked:mainfiles[p]=None
 print("changed against main:",", ".join(f"{s} {p}" for s,p in changed),"| untracked:",untracked)
 rsp=repo/"Library/Bee/artifacts/1900b0aPDev.dag/Assembly-CSharp.rsp"

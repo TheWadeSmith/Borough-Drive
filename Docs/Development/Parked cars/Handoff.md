@@ -42,7 +42,7 @@ All are small and none touch driving, turns, stop lines or signals:
 
 ## Checks
 
-Method: `harness/` (a probe, a Roslyn compile of main and branch sources, run and pair scripts). Runs used a Development Windows player built from main, `-batchmode -noaudio`, an explicit 1,920 x 1,080 render, and copies of the generated Downtown Frederick area. Wade's saved areas were only copied. Unity compiled the branch with 0 errors and the same warning count as main (190).
+Method: `harness/` (a probe, a Roslyn compile of main and branch sources, launch scripts). Runs used a Development Windows player built from main, `-batchmode -noaudio`, an explicit 1,920 x 1,080 render, and copies of the generated Downtown Frederick area. Wade's saved areas were only copied. Unity compiled the branch with 0 errors and the same warning count as main (190).
 
 | | main | branch |
 |---|---|---|
@@ -68,12 +68,30 @@ Two clients on loopback, branch build: both see the same 600 proxies at the star
 
 [Captures: on foot at a door](captures/foot-at-door.jpg), [driver's seat in the lot](captures/driver-seat-in-lot.jpg), [after backing out](captures/driven-out.jpg), [passenger seat](captures/passenger.jpg).
 
+## Regression checks (added in the revision)
+
+Run muted on a private, never-shown desktop (`harness/hidden_run.ps1`), so nothing reached the screen. Release QA players: one Unity release build of the branch under its own product name (profile `Borough Drive ParkedQA`, no real saves or prefs), and a copy of it with `main`'s recompiled `Assembly-CSharp` swapped in as the baseline. A Development player is no use for these, because `DriverCareer` throws on `main` there (a `NavMeshPath` field initializer).
+
+| Career scenario | Map | main | branch |
+|---|---|---|---|
+| `fairness` | shipped Downtown Frederick | PASS | PASS |
+| `police-reach` (9 of 9 trials reached) | shipped Downtown Frederick | PASS (median 7.2 s) | PASS (median 10.4 s) |
+| `police-bailout` | shipped Downtown Frederick | PASS | PASS |
+| `fairness` | generated Downtown Frederick (600 lot cars) | PASS | PASS |
+| `police-reach` (9 of 9) | generated Downtown Frederick | PASS (median 6.5 s) | PASS (median 6.5 s) |
+| `police-bailout` | generated Downtown Frederick | PASS | PASS |
+
+The `police-reach` median differs by 3 s on the shipped map (7.2 s vs 10.4 s) while all 9 trials reach the player in both; the generated-map runs are identical. I did not repeat the shipped-map run to see its run-to-run spread.
+
+Old area (Saint Paul's Chapel, saved without `parkingLayout`, copy): loads in about 17 s on both builds with no exception, 0 parked proxies, 0 stalls, road traffic 56 active / 56 target through 25 s.
+
+Controller: entering a lot car as driver and as passenger uses the existing bindings, so it works on a pad. `FootDriver.Update` calls `Interact()` on F or the West button, which falls through to `RequestTraffic(false)`, and `PassengerInteract()` on G or D-pad up, which calls `RequestTraffic(true)`. Lot slots are ordinary traffic slots to both.
+
 ## Not verified
 
-- The existing career scenarios (`yield`, `working`, `police-*`, ...) were **not run** on main or on the branch. They need a release player; this one was a Development player, where `DriverCareer`'s `NavMeshPath` field initializer throws on main too.
-- Loading an area saved before parking existed was **not run** (a Saint Paul's Chapel copy without `parkingLayout` is prepared). By code it creates no records and no slots.
 - A crowded spot (many cars within 6 m) was not measured: the probe found no free spot. The ceiling is 15 live lot cars.
-- Nothing was run with the editor or a windowed game, and no sound was checked.
+- The two-client run and the performance numbers were taken earlier with a normal windowless launch, not on the private desktop. They were not repeated.
+- No sound was checked, and nothing was run with the editor or a windowed game.
 
 ## Limitations
 
