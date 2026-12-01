@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "1.23.5",
+      "title": "One-way streets",
+      "notes": [
+        "The driver career GPS follows one-way streets in Downtown Frederick and Lower Manhattan. Fares, delivery estimates, the speed bonus and safe exit stops use the same route.",
+        "Look for ONE WAY arrows beside cross streets and DO NOT ENTER at wrong-way entries.",
+        "Where a one-way street leaves the district and offers no legal way through, the GPS warns \"Against one-way\".",
+        "Previously saved areas keep working and treat every street as two-way. Newly built areas record one-way streets in their detailed district.",
+        "Both players need this update to drive together in multiplayer."
+      ]
+    },
+    {
       "version": "1.23.4",
       "title": "Police on foot",
       "notes": [

@@ -1,14 +1,36 @@
 using UnityEngine;
 using UnityEngine.AI;
 
-public sealed class BreakawayPole : MonoBehaviour
+// A mount that shears above its threshold. The vehicle keeps the speed the mount does not absorb.
+public interface IShearingMount
+{
+    float Threshold {get;}
+    float ResidualSpeed(float closing,float carMass);
+}
+
+public sealed class BreakawayPole : MonoBehaviour, IShearingMount
 {
     [HideInInspector] public int index;
     [HideInInspector] public bool lamp;
     public bool Fallen { get; private set; }
     public float Threshold => lamp ? 10.5f : 6.2f;
-    public float ResidualSpeed(float closing,float carMass)=>
-        Mathf.Sqrt(Mathf.Max(0,closing*closing-Threshold*Threshold))*carMass/(carMass+Body.mass);
+    public float ResidualSpeed(float closing,float carMass)=>Residual(closing,Threshold,carMass,Body.mass);
+    internal static float Residual(float closing,float threshold,float carMass,float mountMass)=>
+        Mathf.Sqrt(Mathf.Max(0,closing*closing-threshold*threshold))*carMass/(carMass+mountMass);
+    // Fastest horizontal approach along any contact, with the normal pointing the way the car was going.
+    internal static float Closing(Collision hit,DriveCar car,out Vector3 normal){
+        var incoming=Vector3.ProjectOnPlane(car.ApproachVelocity,Vector3.up);
+        normal=Vector3.zero;float closing=0;
+        for(int i=0;i<hit.contactCount;i++){
+            var n=Vector3.ProjectOnPlane(hit.GetContact(i).normal,Vector3.up).normalized;
+            if(Vector3.Dot(incoming,n)<0)n=-n;
+            float speed=Vector3.Dot(incoming,n);if(speed>closing){normal=n;closing=speed;}
+        }
+        return closing;
+    }
+    // The solver has already resisted the anchored shaft. Return the momentum left after fracture.
+    internal static void Release(Rigidbody vehicle,Vector3 normal,float remaining)=>
+        vehicle.AddForce(normal*(remaining-Vector3.Dot(vehicle.linearVelocity,normal)),ForceMode.VelocityChange);
     public Rigidbody Body { get; private set; }
     public Vector3 Base { get; internal set; }
     DistrictSession session;
@@ -53,20 +75,10 @@ public sealed class BreakawayPole : MonoBehaviour
         var vehicle=hit.rigidbody;
         if(Fallen||!Body||!vehicle||session==null||!session.Ready||hit.contactCount==0)return;
         if(vehicle.TryGetComponent<DriveCar>(out var car)){
-            // The solver has already resisted the anchored shaft. On fracture, return
-            // only the portion of normal momentum left after bending the mount.
-            var incoming=Vector3.ProjectOnPlane(car.ApproachVelocity,Vector3.up);
-            Vector3 normal=Vector3.zero;float closing=0;
-            for(int i=0;i<hit.contactCount;i++){
-                var n=Vector3.ProjectOnPlane(hit.GetContact(i).normal,Vector3.up).normalized;
-                if(Vector3.Dot(incoming,n)<0)n=-n;
-                float speed=Vector3.Dot(incoming,n);if(speed>closing){normal=n;closing=speed;}
-            }
+            float closing=Closing(hit,car,out var normal);
             var impact=normal*closing;
             if(!Tip(impact))return;
-            float remaining=ResidualSpeed(closing,vehicle.mass);
-            float change=remaining-Vector3.Dot(vehicle.linearVelocity,normal);
-            vehicle.AddForce(normal*change,ForceMode.VelocityChange);
+            Release(vehicle,normal,ResidualSpeed(closing,vehicle.mass));
             if(session.Link.IsGuest){predicted=true;predictedAt=Time.unscaledTime;session.Fixtures.Request(index,impact);}
         }
     }

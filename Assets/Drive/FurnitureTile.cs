@@ -108,7 +108,12 @@ public sealed class FurnitureTile : MonoBehaviour
             if(tileCollider.Raycast(new Ray(start,hit.normal),out var surface,.5f))face=surface.triangleIndex;
         }
         var id=Identify(hit.point,face);
-        district.Crash(id,impact);
+        var mount=car?GetComponent<SignMount>():null;
+        if(!mount){district.Crash(id,impact);return;}
+        float closing=BreakawayPole.Closing(collision,car,out var normal);
+        if(closing<mount.Threshold)return;
+        district.Shear(id,normal*closing);
+        BreakawayPole.Release(rb,normal,mount.ResidualSpeed(closing,rb.mass));
     }
     void OnDestroy(){if(live)Destroy(live);if(replacementBase)Destroy(replacementBase);}
 }

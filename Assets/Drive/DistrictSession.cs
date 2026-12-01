@@ -3,7 +3,8 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-[Serializable] public class StreetLine {public string name;public float widthMetres;public Vector2[] points;}
+// oneway is +1 along the points, -1 against them, and 0 for two-way or unrecorded roads.
+[Serializable] public class StreetLine {public string name;public float widthMetres;public Vector2[] points;public int oneway;}
 [Serializable] public class StreetSign {public float x,z,yaw;public string a,b;}
 [Serializable] public class HeightGrid {
     public int x,z,step,cols,rows;
@@ -282,6 +283,8 @@ public class DistrictSession : MonoBehaviour
         Furniture=districtRoot.AddComponent<DistrictFurniture>();Furniture.Build(this,geometry);
         Exits=districtRoot.AddComponent<ExitScenery>();if(!Map.HasTown)Exits.Build(Map,streetSurface,foliage);
         districtRoot.AddComponent<StreetBlades>().Build(Map,Fixtures,Location);
+        Physics.SyncTransforms();
+        districtRoot.AddComponent<OneWaySigns>().Build(this,Furniture);
         Extras=districtRoot.AddComponent<DriveExtras>();Extras.Initialize(this);
         Extras.SetNight(night);Extras.SetHeadlights(headlights);Extras.SetRamps(ramps);
         if(!Link){Link=gameObject.AddComponent<DriveLink>();Link.Initialize(this);}

@@ -22,6 +22,16 @@ def measured_width(value):
             return width
 
 
+def travel_direction(tags):
+    """Legal travel along a way's node order: 1 forward, -1 reverse, 0 both ways or unrecorded."""
+    value=str(tags.get("oneway","")).lower()
+    if value in ("yes","true","1"):return 1
+    if value in ("-1","reverse"):return -1
+    # Roundabouts are one-way in node order unless a tag says otherwise.
+    if not value and tags.get("junction") in ("roundabout","circular"):return 1
+    return 0
+
+
 def surface_level(tags):
     return (tags.get("layer","0") in ("0","") and tags.get("level","0") in ("0","")
             and tags.get("location")!="underground" and tags.get("indoor")!="yes"

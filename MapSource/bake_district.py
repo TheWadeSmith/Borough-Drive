@@ -221,7 +221,7 @@ def solid(layer,p,lo,hi,color,mode=0,roof=None,collision=True,facade=None,roof_m
 def strip(layer,line,width,lo,hi,color,mode=0):
     for p in pieces(line.buffer(width/2,cap_style=2,join_style=2).intersection(VIEW),"Polygon"):
         solid(layer,p,lo,hi,color,mode)
-from carriageways import Carriageways, ROAD_TYPES
+from carriageways import Carriageways, ROAD_TYPES, travel_direction
 road_types = ROAD_TYPES
 road_query=[]
 decks={};ground_roads=[]
@@ -1856,6 +1856,9 @@ spawn_options=[]
 for key,t,ls,width,lanes in road_query:
     name=road_label(t)
     data["roads"].append({"osmWay":key,"name":name,"widthMetres":round(width,2),"widthSource":carriageways.widths[key],"kerbSamples":carriageways.samples[key],"points":[{"x":round(x,2),"y":round(z,2)} for x,z in ls.coords]})
+    # The game treats a road without this field as two-way, as older saved areas are.
+    direction=travel_direction(t)
+    if direction:data["roads"][-1]["oneway"]=direction
     if key in decks:data["roads"][-1]["verticalProfile"]=dict(kind=decks[key].kind,source="Terrain at portals or abutments; clearance estimated at mapped crossings",stations=sorted(decks[key].anchors.items()))
     if key in state_name_matches:data["roads"][-1]["stateStreetName"]=state_name_matches[key]
     data["roads"][-1]["nameSource"]="MassGIS" if key in supplemented_names else "OpenStreetMap" if any(t.get(k) for k in ("name","official_name","ref")) else "Road classification"

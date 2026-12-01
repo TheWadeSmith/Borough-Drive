@@ -130,9 +130,9 @@ public sealed partial class DriverCareer : MonoBehaviour
             for(int attempt=0;attempt<25;attempt++){
                 var pick=starts[rng.Next(starts.Count)];var drop=ends[rng.Next(ends.Count)];
                 if(a.jobs.Count>0&&(a.jobs[0].ride||a.jobs[0].pickup.name==pick.name||Vector3.Distance(a.jobs[0].pickup.curb,pick.curb)>=200))continue;
-                float metres=CareerStreets.Length(streets.Route(pick.curb,drop.curb));
+                float metres=CareerStreets.Length(streets.LegalRoute(pick.curb,drop.curb));
                 if(!float.IsFinite(metres)||metres<35||metres>2000)continue;
-                float approach=CareerStreets.Length(streets.Route(Position(a.key),pick.curb));if(!float.IsFinite(approach))continue;
+                float approach=CareerStreets.Length(streets.LegalRoute(Position(a.key),pick.curb));if(!float.IsFinite(approach))continue;
                 int tier=rng.NextDouble()<Mathf.Lerp(.12f,.78f,(a.Rating-1)/4)?2:0;
                 a.offers.Add(new CareerJob{id=++shift.serial,district=session.Location.id,ride=ride,pickup=pick,drop=drop,metres=metres,
                     baseCents=Mathf.RoundToInt((ride?390:310)+metres*1.12f),estimate=65+(metres+approach)/6,customer=tier,preference=rng.Next(3)});break;
@@ -178,7 +178,7 @@ public sealed partial class DriverCareer : MonoBehaviour
         if(early){
             string driver=VehicleOwner(j,a);
             Vector3 at=wreckExit?(driver==owner?session.Car.transform.position:session.Link.LastVehicle.position):Position(driver);
-            float remaining=CareerStreets.Length(streets.Route(at,j.drop.curb));
+            float remaining=CareerStreets.Length(streets.LegalRoute(at,j.drop.curb));
             float progress=Mathf.Clamp(j.metres-remaining,0,j.metres);
             fraction=Mathf.Clamp01(Mathf.Min(j.travelled,progress)/Mathf.Max(1,j.metres));
             destination="Early exit · "+streets.Road(CareerStreets.Flat(at)).street;
