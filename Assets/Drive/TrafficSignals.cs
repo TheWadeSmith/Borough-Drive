@@ -16,7 +16,7 @@ public sealed class TrafficSignals
     // wide junction. Move each one back to about 1.2 m before the crosswalk, or 1 m before the
     // crossing carriageway, and move the lane stops with it. Returns, per control, the distance
     // from the line to the far edge of the junction, which a car needs free before it enters.
-    const float BakedSetback=3.7f,CrosswalkHalf=1.57f,MaxSetback=18;
+    const float BakedSetback=3.7f,CrosswalkHalf=1.57f,MaxSetback=20;
     public static float[] PlaceStopLines(RoadControl[] controls,TrafficCircuit[] routes,DistrictData map){
         var clearance=new float[controls.Length];var shift=new float[controls.Length];
         var crossings=map.curbCrossings??System.Array.Empty<CrossingApproaches.Crossing>();
@@ -52,7 +52,7 @@ public sealed class TrafficSignals
             var c=controls[stop.control];var line=new Vector2(c.x,c.z);
             var v=new Vector2(Mathf.Sin(c.yaw*Mathf.Deg2Rad),Mathf.Cos(c.yaw*Mathf.Deg2Rad));
             float at=stop.at-shift[stop.control],ahead=Vector2.Dot(route.At(stop.at)-line,v);
-            for(float d=stop.at-.25f;d>=stop.at-shift[stop.control]-12;d-=.25f){
+            for(float d=stop.at-.25f;d>=stop.at-shift[stop.control]-24;d-=.25f){
                 float side=Vector2.Dot(route.At(d)-line,v);
                 if(side<=0){at=d+.25f*side/(side-ahead);break;}
                 ahead=side;

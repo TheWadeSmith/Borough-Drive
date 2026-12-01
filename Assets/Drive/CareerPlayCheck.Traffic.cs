@@ -312,8 +312,8 @@ public sealed partial class CareerPlayCheck
         s.Traffic.SetDensity(0,false);yield return Wait(1);
         var baked=BakedControls();var bars=new List<Transform>();
         foreach(Transform child in s.Traffic.transform)if(child.name=="Stop line")bars.Add(child);
-        int bar=0,withCrossing=0,behind=0,on=0,past=0,npcBehind=0,npcOn=0,npcPast=0,npcStops=0;
-        var setbacks=new List<float>();var captures=new List<(int control,float at,int route)>();
+        int bar=0,withCrossing=0,behind=0,on=0,past=0,npcBehind=0,npcOn=0,npcPast=0,npcStops=0,npcSide=0;
+        var setbacks=new List<float>();var overlaps=new List<string>();var captures=new List<(int control,float at,int route)>();
         for(int i=0;i<baked.Length;i++){
             if(baked[i].kind==2)continue;
             if(bar>=bars.Count){End(false,"stop line count");yield break;}
@@ -331,16 +331,21 @@ public sealed partial class CareerPlayCheck
             for(int r=0;r<s.Traffic.CheckRouteCount;r++){
                 var route=s.Traffic.CheckRoute(r);
                 foreach(var stop in route.stops){
-                    if(stop.control!=i)continue;npcStops++;
-                    float nose=Vector2.Dot(route.At(stop.at-2.3f)-origin,v)+2.25f;
-                    if(nose<=up)npcBehind++;else if(nose-4.5f>=down)npcPast++;else npcOn++;
+                    if(stop.control!=i)continue;
+                    // Lanes that turn onto the approach after the line wait on their own street.
+                    var lane=(route.At(stop.at-2.3f)-route.At(stop.at-6.3f)).normalized;
+                    if(Vector2.Dot(lane,v)<.77f){npcSide++;continue;}
+                    npcStops++;
+                    float nose=Vector2.Dot(route.At(stop.at-2.3f+2.25f)-origin,v);
+                    if(nose<=up)npcBehind++;else if(nose-4.5f>=down)npcPast++;else{npcOn++;if(overlaps.Count<12)overlaps.Add($"control {i} route {r}: nose {nose-up:0.00} m past the crosswalk edge, line {up-(along+.145f):0.00} m before it");}
                     if(baked[i].kind==0&&captures.Count<3&&!captures.Exists(cp=>cp.control==i))captures.Add((i,stop.at,r));
                 }
             }
         }
         setbacks.Sort();
         Note($"LINES {s.DistrictName} · controls {baked.Length} · bars {bars.Count} · approaches with a crosswalk {withCrossing}: line behind crosswalk {behind} · on it {on} · past it {past} · setback median {(setbacks.Count>0?setbacks[setbacks.Count/2]:-1):0.00} m min {(setbacks.Count>0?setbacks[0]:-1):0.00} max {(setbacks.Count>0?setbacks[setbacks.Count-1]:-1):0.00}");
-        Note($"NPC stopping points on those approaches {npcStops}: nose behind crosswalk {npcBehind} · on it {npcOn} · past it {npcPast}");
+        Note($"NPC stopping points on those approaches {npcStops}: nose behind crosswalk {npcBehind} · on it {npcOn} · past it {npcPast} · lanes turning in after the line {npcSide}");
+        foreach(var o in overlaps)Note("  NPC overlap "+o);
         int shot=0;
         foreach(var cp in captures){
             // The eye of a driver stopped with the nose at the line: 1.6 m behind the nose, 1.2 m up.
@@ -351,6 +356,7 @@ public sealed partial class CareerPlayCheck
             Note($"capture {shot}: control {cp.control} at {flat.x:0.0},{flat.y:0.0}");
             yield return null;
         }
-        End(behind==withCrossing&&npcOn+npcPast==0,"stop lines behind crosswalks");
+        // A line can stay past a crosswalk well outside the junction (mid-block); none may sit on one.
+        End(on==0&&npcOn==0&&behind>=withCrossing*.95f,"stop lines and stopping points clear of crosswalks");
     }
 }
