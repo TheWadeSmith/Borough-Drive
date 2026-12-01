@@ -12,6 +12,59 @@ public sealed class TrafficSignals
     public bool Dark(int i)=>masts[i] && !masts[i].activeSelf;
     float next;
     Mesh yieldMark;
+    // Baked controls sit 3.7 m before the junction node, which can be on a crosswalk or inside a
+    // wide junction. Move each one back to about 1.2 m before the crosswalk, or 1 m before the
+    // crossing carriageway, and move the lane stops with it. Returns, per control, the distance
+    // from the line to the far edge of the junction, which a car needs free before it enters.
+    const float BakedSetback=3.7f,CrosswalkHalf=1.57f,MaxSetback=18;
+    public static float[] PlaceStopLines(RoadControl[] controls,TrafficCircuit[] routes,DistrictData map){
+        var clearance=new float[controls.Length];var shift=new float[controls.Length];
+        var crossings=map.curbCrossings??System.Array.Empty<CrossingApproaches.Crossing>();
+        for(int i=0;i<controls.Length;i++){
+            var c=controls[i];var v=new Vector2(Mathf.Sin(c.yaw*Mathf.Deg2Rad),Mathf.Cos(c.yaw*Mathf.Deg2Rad));
+            var node=new Vector2(c.x,c.z)+v*BakedSetback;
+            float edge=0,far=0;
+            foreach(var road in map.roads){
+                if(road.points==null)continue;float half=road.widthMetres>0?road.widthMetres*.5f:5;
+                for(int k=1;k<road.points.Length;k++){
+                    var a=road.points[k-1];var b=road.points[k];var axis=b-a;float length=axis.magnitude;
+                    if(length<.5f||SegmentDistance(node,a,b)>2)continue;
+                    axis/=length;float along=Mathf.Abs(Vector2.Dot(axis,v));
+                    if(along>.82f){far=Mathf.Max(far,half);continue;}
+                    float reach=half/Mathf.Max(.5f,Mathf.Sqrt(1-along*along));
+                    edge=Mathf.Max(edge,reach);
+                }
+            }
+            float crosswalk=0;
+            foreach(var x in crossings){
+                var across=new Vector2(x.dx,x.dz).normalized;if(Mathf.Abs(Vector2.Dot(across,v))>.5f)continue;
+                var rel=node-new Vector2(x.x,x.z);float upstream=Vector2.Dot(rel,v),side=Mathf.Abs(rel.x*v.y-rel.y*v.x);
+                if(side<4.5f&&upstream>-1&&upstream<edge+8)crosswalk=Mathf.Max(crosswalk,upstream+CrosswalkHalf+1.2f);
+            }
+            float setback=Mathf.Min(MaxSetback,Mathf.Max(BakedSetback,edge+1,crosswalk));
+            shift[i]=setback-BakedSetback;c.x-=v.x*shift[i];c.z-=v.y*shift[i];
+            clearance[i]=setback+Mathf.Max(3,Mathf.Max(edge,far));
+        }
+        // Each lane stops where it crosses the moved line, which on a curving approach is not
+        // simply the same distance further back along the lane.
+        foreach(var route in routes)foreach(var stop in route.stops){
+            if(stop.control<0||stop.control>=shift.Length||shift[stop.control]<=0)continue;
+            var c=controls[stop.control];var line=new Vector2(c.x,c.z);
+            var v=new Vector2(Mathf.Sin(c.yaw*Mathf.Deg2Rad),Mathf.Cos(c.yaw*Mathf.Deg2Rad));
+            float at=stop.at-shift[stop.control],ahead=Vector2.Dot(route.At(stop.at)-line,v);
+            for(float d=stop.at-.25f;d>=stop.at-shift[stop.control]-12;d-=.25f){
+                float side=Vector2.Dot(route.At(d)-line,v);
+                if(side<=0){at=d+.25f*side/(side-ahead);break;}
+                ahead=side;
+            }
+            stop.at=Mathf.Repeat(at,route.Length);
+        }
+        return clearance;
+    }
+    internal static float SegmentDistance(Vector2 p,Vector2 a,Vector2 b){
+        var d=b-a;float t=d.sqrMagnitude<1e-6f?0:Mathf.Clamp01(Vector2.Dot(p-a,d)/d.sqrMagnitude);
+        return (a+d*t-p).magnitude;
+    }
     public static int Aspect(RoadControl c,float clock){
         float t=Mathf.Repeat(clock+c.group*7.3f+c.phase*18f,36);
         return t<14?2:t<16.5f?1:0;

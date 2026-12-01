@@ -41,6 +41,7 @@ public sealed partial class CareerPlayCheck : MonoBehaviour
         if(role=="guest"){yield return Until(()=>c.Active,50);if(!c.Active){End(false,"career handshake");yield break;}}
         c.Act("board");yield return Wait(1);if(DriverCareer.Arg("-careerRecord")!=null)BeginFilm();
         if(scenario.StartsWith("police")){yield return PoliceScenario();yield break;}
+        if(scenario.StartsWith("traffic")){yield return TrafficScenario();yield break;}
         if(DriverCareer.Arg("-careerCompact")!=null&&role!="host"){
             Press(Key.F2);yield return null;yield return null;Press();yield return null;
             if(!c.CompactHud){End(false,"compact shortcut");yield break;}
