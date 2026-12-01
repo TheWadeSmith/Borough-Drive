@@ -267,7 +267,7 @@ public sealed partial class DriverCareer : MonoBehaviour
     void Update(){
         if(!session.Ready)return;
         bool remote=Guest;if(!session.Link.Together&&guest!=null){
-            DropUnit(guest);DropUnit(guest+"-backup");shift.cases.RemoveAll(c=>c.target==guest);guest=null;peerCollision=0;
+            DropUnit(guest);DropUnit(guest+"-backup");DropOfficer(guest);shift.cases.RemoveAll(c=>c.target==guest);guest=null;peerCollision=0;
         }if(wasGuest&&!remote){
             guest=null;guestAlias=null;HideMissionPresentation();
             if(localShiftBeforeJoin!=null){shift=localShiftBeforeJoin;localShiftBeforeJoin=null;}

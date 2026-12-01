@@ -44,7 +44,7 @@ public sealed partial class CareerPlayCheck
         if(car)Destroy(car);
     }
     void InputPad(GamepadState state)=>InputSystem.QueueStateEvent(pad,state);
-    IEnumerator Walk(Vector3 goal,float reach){
+    IEnumerator Walk(Vector3 goal,float reach,bool sprint=true){
         var foot=s.Foot;
         if(!NavMesh.SamplePosition(foot.Position,out var start,10,PedestrianCrowd.ReturnMask)||!NavMesh.SamplePosition(goal,out var end,6,PedestrianCrowd.ReturnMask))yield break;
         var path=new NavMeshPath();if(!NavMesh.CalculatePath(start.position,end.position,PedestrianCrowd.ReturnMask,path))yield break;
@@ -53,7 +53,7 @@ public sealed partial class CareerPlayCheck
             var diff=corners[i]-foot.Position;diff.y=0;
             if(diff.magnitude<(i==corners.Count-1?reach:.9f)){i++;continue;}
             var aim=foot.Aim;aim.y=0;var local=Quaternion.Inverse(Quaternion.LookRotation(aim))*diff.normalized;
-            InputPad(new GamepadState{leftStick=new Vector2(local.x,local.z)}.WithButton(GamepadButton.LeftStick));yield return null;
+            var state=new GamepadState{leftStick=new Vector2(local.x,local.z)};InputPad(sprint?state.WithButton(GamepadButton.LeftStick):state);yield return null;
         }
         InputPad(default);yield return null;
     }

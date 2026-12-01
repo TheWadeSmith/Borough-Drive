@@ -48,6 +48,14 @@ public sealed partial class DriverCareer
             if(police.cooperating&&police.state==CareerHeat.Roadside)caption="Hold here";
             else if(police.cooperating&&police.caption.StartsWith("Stop acknowledged"))caption="Stop acknowledged";
             context=chase&&local?"Stop · K or Dispatch → Surrender":police.cooperating?(local?"Job timers paused":"Their timers paused")+"   ·   "+police.reason:maneuver;
+            if(police.officerOut&&police.state!=CareerHeat.Clear){
+                heading+="   /   OFFICER ON FOOT";
+                if(local)context=police.officerTask==OfficerWindow?"Officer at your window · Hold here":
+                    police.officerTask==OfficerCover?"Officer behind cover · Stop · K or Dispatch → Surrender":
+                    police.officerTask==OfficerSearch?"Officer searching on foot":
+                    police.officerTask==OfficerReturn?"Officer returning to the cruiser":
+                    police.state==CareerHeat.Signal||police.state==CareerHeat.Roadside?"Officer walking up · Hold here":"Officer on foot · Stop · K or Dispatch → Surrender";
+            }
     }
     void DrawCompactInfo(CareerAccount a,CareerCase police,float w){
         string heading,title,detail;

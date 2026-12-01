@@ -5,10 +5,12 @@ using UnityEngine;
 public sealed partial class DriverCareer
 {
     sealed class Patrol {
-        public Transform root;public GameObject red,blue;public int slot;
-        public Transform officer;public WalkerRig uniform;public int shotSerial;
+        public Transform root;public GameObject red,blue;public int slot;public int shotSerial;
         public List<Vector3> path;public int next,patrolIndex;
-        public float repath,stalled;
+        // Recovery: seconds spent trying to move without getting anywhere, and what has been tried.
+        // noCloser: seconds without getting 2 m closer to the current goal, across recovery attempts.
+        public float repath,stalled,reverseUntil,noCloser,bestGap=float.MaxValue;public Vector3 lastMoved,lastGoal;public int recoveries;
+        public bool detouring,reenter,roadEnd;public Vector3 detour;
     }
     readonly Dictionary<string,Patrol> patrols=new();
     AudioSource voice,effects;int audioPriority;
@@ -31,11 +33,11 @@ public sealed partial class DriverCareer
     void ResetPoliceMap(){ReleaseUnits();heard.Clear();}
     void ReleaseUnits(){
         foreach(var p in patrols.Values)Release(p);
-        patrols.Clear();
+        patrols.Clear();ReleaseOfficers();
     }
     void Release(Patrol p){
         if(session&&session.Traffic&&session.Traffic.VehicleTransform(p.slot)==p.root){session.Traffic.OfficerOutside(p.slot,false);if(!Guest)session.Traffic.ReleasePatrol(p.slot);}
-        if(p.red)Destroy(p.red);if(p.blue)Destroy(p.blue);if(p.officer)Destroy(p.officer.gameObject);
+        if(p.red)Destroy(p.red);if(p.blue)Destroy(p.blue);
     }
     void DropUnit(string key){
         if(patrols.TryGetValue(key,out var p)){Release(p);patrols.Remove(key);}
@@ -46,7 +48,7 @@ public sealed partial class DriverCareer
             DropUnit(key);
         }
         var root=session.Traffic.VehicleTransform(slot);if(!root)return null;
-        p=new Patrol{root=root,slot=slot};
+        p=new Patrol{root=root,slot=slot,lastMoved=root.position};
         GameObject Piece(string name,Vector3 at,Vector3 scale,Color color){
             var o=GameObject.CreatePrimitive(PrimitiveType.Cube);o.name=name;o.transform.SetParent(p.root,false);
             var shape=o.GetComponent<Collider>();shape.enabled=false;Destroy(shape);o.transform.localPosition=at;o.transform.localScale=scale;
@@ -156,17 +158,43 @@ public sealed partial class DriverCareer
     }
     void Move(Patrol p,ref Vector3 pos,ref float yaw,Vector3 dest,float speed,float dt){
         pos=p.root.position;yaw=p.root.eulerAngles.y;p.repath-=dt;
-        if(p.path==null||p.repath<=0){p.path=streets.Route(pos,dest);p.next=1;p.repath=2;}
+        float gap=CareerStreets.Flat(dest-pos).magnitude;
+        if((pos-p.lastMoved).sqrMagnitude>4||gap<14||speed<=0){p.lastMoved=pos;p.stalled=0;}else p.stalled+=dt;
+        if((dest-p.lastGoal).sqrMagnitude>100){p.lastGoal=dest;p.bestGap=gap;p.noCloser=0;}
+        if(gap<p.bestGap-2||gap<14){p.bestGap=Mathf.Min(p.bestGap,gap);p.noCloser=0;}else p.noCloser+=dt;
+        if(Time.time<p.reverseUntil){
+            // Back straight out of whatever holds the nose before trying again.
+            session.Traffic.GuidePatrol(p.slot,pos-p.root.forward*3,yaw,4);return;
+        }
+        if(p.stalled>3)Recover(p,pos,dest);
+        if(p.detouring&&CareerStreets.Flat(p.detour-pos).sqrMagnitude<18*18){p.detouring=false;p.repath=0;}
+        if(p.path==null||p.repath<=0){
+            p.path=p.detouring?Join(streets.Route(pos,p.detour),streets.Route(p.detour,dest)):streets.Route(pos,dest);p.next=1;p.repath=2;
+            // Stop at the kerb when the goal is off the carriageway; the officer continues on foot.
+            if(p.path!=null&&p.path.Count>2&&CareerStreets.Flat(p.path[p.path.Count-1]-p.path[p.path.Count-2]).sqrMagnitude>25)p.path.RemoveAt(p.path.Count-1);
+        }
+        if(p.path==null)p.stalled+=dt*2;
         Vector3 next=pos;
         if(p.path!=null){
             while(p.next<p.path.Count&&CareerStreets.Flat(p.path[p.next]-pos).sqrMagnitude<5)p.next++;
             if(p.next<p.path.Count)next=p.path[p.next];
         }
+        p.roadEnd=p.path!=null&&p.next>=p.path.Count&&gap>=14;
+        if(p.roadEnd){p.stalled=0;p.lastMoved=pos;}
         var delta=Vector3.ProjectOnPlane(next-pos,Vector3.up);
         if(delta.sqrMagnitude>.2f)yaw=Mathf.Atan2(delta.x,delta.z)*Mathf.Rad2Deg;
         if(EntersVehicleSpace(pos,pos+delta.normalized,session.Car.transform.position)||
             session.Link.Together&&EntersVehicleSpace(pos,pos+delta.normalized,session.Link.LastVehicle.position))speed=0;
         session.Traffic.GuidePatrol(p.slot,next,yaw,delta.sqrMagnitude>.2f?speed:0);
+    }
+    static List<Vector3> Join(List<Vector3> a,List<Vector3> b){if(a==null||b==null)return a??b;a.AddRange(b);return a;}
+    // A unit that cannot progress reverses, then approaches from beyond the goal, then hands over to a fresh unit.
+    void Recover(Patrol p,Vector3 pos,Vector3 dest){
+        p.stalled=0;p.lastMoved=pos;p.recoveries++;p.repath=0;
+        if(p.recoveries%2==1){p.reverseUntil=Time.time+1.6f;return;}
+        var beyond=CareerStreets.Flat(dest)+(CareerStreets.Flat(dest-pos).normalized*45);
+        var road=streets.Road(beyond);p.detouring=road.node>=0;p.detour=streets.Ground(road.pos);
+        if((p.recoveries>=4||p.noCloser>20)&&CareerStreets.Flat(dest-pos).sqrMagnitude>45*45&&!Sight(session.PlayerPosition+Vector3.up*1.6f,pos+Vector3.up))p.reenter=true;
     }
     readonly RaycastHit[] corridorHits=new RaycastHit[20];
     bool Blocked(string key){
@@ -188,66 +216,90 @@ public sealed partial class DriverCareer
         }
         c.sinceIncident+=dt;c.phase+=dt;
         if(c.state==CareerHeat.Clear){
+            if(c.officerOut){OfficerAfterOutcome(key,c,dt);return;}
             int routine=session.Traffic.FindPatrol(pos);
             var tr=session.Traffic.VehicleTransform(routine);
             c.cruiser=tr?tr.position:default;c.heading=tr?tr.eulerAngles.y:0;
             return;
         }
+        if(patrols.TryGetValue(key,out var stuck)&&stuck.reenter){
+            // Hand over to a fresh unit entering along a reachable road out of view.
+            int old=stuck.slot;DropUnit(key);c.patrolSlot=session.Traffic.DispatchPatrol(pos,old);
+        }
         if(!session.Traffic.PatrolAvailable(c.patrolSlot)||!patrols.ContainsKey(key)){
+            if(c.officerOut&&c.patrolSlot>=0&&!session.Traffic.PatrolAvailable(c.patrolSlot))c.cruiserWreck=true;
             DropUnit(key);c.patrolSlot=session.Traffic.DispatchPatrol(pos);
         }
-        if(c.patrolSlot<0){if(c.phase>40)Resolve(key,false,"No patrol available");return;}
-        var u=Unit(key,c.patrolSlot);
-        c.cruiser=u.root.position;c.heading=u.root.eulerAngles.y;
-        session.Traffic.GuidePatrol(u.slot,c.cruiser,c.heading,0);
+        // Where police believe the suspect is: never the true position once contact is lost.
+        var known=c.state==CareerHeat.Investigate?c.incident:c.state>=CareerHeat.Pursuit?c.lastSeen:pos;
+        if(c.officerOut&&Vector3.Distance(c.officerAt,known)>150&&!Sight(pos+Vector3.up*1.6f,c.officerAt+Vector3.up)){
+            // An officer left far behind and out of view boards off-screen; a distant cruiser hands over to a nearer unit.
+            c.officerOut=false;c.officerTask=0;c.cruiserWreck=false;DropOfficer(key);
+            if(c.patrolSlot>=0&&Vector3.Distance(c.cruiser,known)>150){int old=c.patrolSlot;DropUnit(key);c.patrolSlot=session.Traffic.DispatchPatrol(known,old);}
+        }
+        Patrol u=c.patrolSlot>=0?Unit(key,c.patrolSlot):null;
+        if(u==null&&!c.officerOut){if(c.phase>40)Resolve(key,false,"No patrol available");return;}
+        if(u!=null){
+            c.cruiser=u.root.position;c.heading=u.root.eulerAngles.y;
+            session.Traffic.GuidePatrol(u.slot,c.cruiser,c.heading,0);
+        }
         if(c.state==CareerHeat.Investigate){
+            if(c.officerOut){OfficerToCruiser(key,c,u,OfficerWalk,dt);return;}
             Move(u,ref c.cruiser,ref c.heading,c.incident,10,dt);
             if(c.identified&&c.phase>=2&&Vector3.Distance(c.cruiser,pos)<75){
                 c.state=CareerHeat.Signal;c.phase=0;c.finalPosition=pos;c.previousSpeed=speed;
                 c.Announce("Your vehicle · "+c.reason+" · Pull over when safe","signal");
             }else if(c.phase>40)Resolve(key,false,"Investigation closed");
         }else if(c.state==CareerHeat.Signal||c.state==CareerHeat.Roadside){
-            if(Vector3.Distance(c.cruiser,pos)>9)Move(u,ref c.cruiser,ref c.heading,pos,11,dt);
+            if(!c.officerOut&&u!=null){
+                if(Vector3.Distance(c.cruiser,pos)>9)Move(u,ref c.cruiser,ref c.heading,pos,11,dt);
+                // The officer walks up to the driver's window once the car has stopped, even when the cruiser is held back by traffic.
+                float gap=Vector3.Distance(c.cruiser,pos);
+                if(c.state==CareerHeat.Roadside&&(gap<14||gap<45&&(u.noCloser>3||u.roadEnd||c.phase>5)))
+                    OfficerOut(c,u,pos,"Officer walking up · Hold here · "+c.reason);
+            }else if(c.officerOut)OfficerAtStop(key,c,u,pos,speed,dt);
             bool blocked=Blocked(key);bool brake=key==owner?session.Car.Braking:session.Link.LastVehicle.brake;
             ObserveStop(key,c,pos,speed,brake,blocked,dt);
-        }else{
-            bool sight=Vector3.Distance(c.cruiser,pos)<72&&Sight(c.cruiser+Vector3.up*1.4f,pos+Vector3.up);
-            if(sight){c.lastSeen=pos;c.lost=0;session.Traffic.CareerYield(c.cruiser,c.heading);}else c.lost+=dt;
-            Move(u,ref c.cruiser,ref c.heading,sight?pos:c.lastSeen,c.state==CareerHeat.Search?8:19,dt);
-            if(c.state==CareerHeat.Search){
-                if(sight){c.state=CareerHeat.Pursuit;c.phase=0;c.Announce("Pursuit · Vehicle sighted","flight");}
-                else if(c.phase>=18)Resolve(key,false,"All clear · Search ended");
-            }else if(c.lost>=6&&(Vector3.Distance(c.cruiser,c.lastSeen)<60||c.lost>35)){c.state=CareerHeat.Search;DropUnit(key+"-backup");c.backupSlot=-1;c.officerOut=false;c.phase=0;c.Announce("Search · Police lost contact","investigate");}
-            else{
-                if(c.state==CareerHeat.Pursuit&&session.Traffic.FindPatrol(pos)>=0&&c.phase>=18&&c.severity>=2&&!shift.cases.Exists(other=>other!=c&&other.state>=CareerHeat.Signal)){c.state=CareerHeat.Backup;c.backupSlot=session.Traffic.FindPatrol(pos);c.Announce("Pursuit · Backup responding","flight");}
-                if(c.state==CareerHeat.Backup){
-                    if(session.Traffic.PatrolAvailable(c.backupSlot)){
-                        var spare=Unit(key+"-backup",c.backupSlot);
-                        Move(spare,ref c.backup,ref c.backupHeading,c.lastSeen,17,dt);
-                    }else{DropUnit(key+"-backup");c.backupSlot=-1;c.state=CareerHeat.Pursuit;}
-                }
-                float range=Vector3.Distance(c.cruiser,pos);
-                if(sight&&range<52&&Time.time>=c.nextShot&&(speed>1||!c.officerOut||Time.time<c.returnFireUntil)){
-                    c.nextShot=Time.time+1.8f;
-                    var start=c.officerOut?c.officerAt+Vector3.up*1.4f:c.cruiser+Vector3.up*1.85f;
-                    if(session.Foot.PatrolShot(key!=owner,start,pos+Vector3.up,u.root.GetComponent<Collider>())){
-                        c.shotSerial++;c.shotStart=start;c.shotEnd=pos+Vector3.up;
-                    }
-                }
-                if(sight&&range<16&&speed<1){
-                    session.Traffic.GuidePatrol(u.slot,c.cruiser,c.heading,0);
-                    if(!c.officerOut){c.officerAt=u.root.TransformPoint(new Vector3(-1.5f,0,0));c.officerOut=true;}
-                    var goal=Vector3.MoveTowards(c.officerAt,pos,3.8f*dt);
-                    if(!Physics.Linecast(c.officerAt+Vector3.up,goal+Vector3.up,1,QueryTriggerInteraction.Ignore)){
-                        goal.y=session.Map.ground.Height(goal.x,goal.z);c.officerAt=goal;
-                    }
-                    c.stationary+=dt;
-                    if(c.stationary>=2&&(c.officerAt-pos).sqrMagnitude<10)Resolve(key,true,"Captured · "+c.reason);
-                }else{c.officerOut=false;c.stationary=0;}
-            }
-        }
+            if(c.state==CareerHeat.Roadside&&c.officerOut&&c.officerTask!=OfficerWindow)c.phase=Mathf.Min(c.phase,8);
+        }else Chase(key,c,u,pos,speed,dt);
         c.previousSpeed=speed;
     }
+    void Chase(string key,CareerCase c,Patrol u,Vector3 pos,float speed,float dt){
+        bool sight=Sees(c.cruiser,pos,u!=null)||c.officerOut&&Sees(c.officerAt,pos,true);
+        if(sight){c.lastSeen=pos;c.lost=0;if(u!=null&&!c.officerOut)session.Traffic.CareerYield(c.cruiser,c.heading);}else c.lost+=dt;
+        if(u!=null&&!c.officerOut)Move(u,ref c.cruiser,ref c.heading,sight?pos:c.lastSeen,c.state==CareerHeat.Search?8:19,dt);
+        // A replacement for a wrecked cruiser drives to the officer on foot.
+        else if(u!=null&&c.cruiserWreck&&Vector3.Distance(c.cruiser,c.officerAt)>10)Move(u,ref c.cruiser,ref c.heading,c.officerAt,10,dt);
+        var eyes=c.officerOut?c.officerAt:c.cruiser;
+        if(c.state==CareerHeat.Search){
+            if(sight){c.state=CareerHeat.Pursuit;c.phase=0;c.Announce("Pursuit · "+(OnFoot(key)?"Suspect":"Vehicle")+" sighted","flight");}
+            else if(c.phase>=18){Resolve(key,false,"All clear · Search ended");return;}
+        }else if(c.lost>=6&&(Vector3.Distance(eyes,c.lastSeen)<30||c.lost>35)){
+            c.state=CareerHeat.Search;DropUnit(key+"-backup");c.backupSlot=-1;c.phase=0;c.stationary=0;c.Announce("Search · Police lost contact","investigate");
+        }else if(c.state==CareerHeat.Pursuit&&session.Traffic.FindPatrol(pos)>=0&&c.phase>=18&&c.severity>=2&&!shift.cases.Exists(other=>other!=c&&other.state>=CareerHeat.Signal)){
+            c.state=CareerHeat.Backup;c.backupSlot=session.Traffic.FindPatrol(pos);c.Announce("Pursuit · Backup responding","flight");
+        }
+        if(c.state==CareerHeat.Backup){
+            if(session.Traffic.PatrolAvailable(c.backupSlot)){
+                var spare=Unit(key+"-backup",c.backupSlot);
+                Move(spare,ref c.backup,ref c.backupHeading,c.lastSeen,17,dt);
+            }else{DropUnit(key+"-backup");c.backupSlot=-1;c.state=CareerHeat.Pursuit;}
+        }
+        OfficerInPursuit(key,c,u,pos,speed,sight,dt);
+        if(c.state==CareerHeat.Clear)return;
+        // Fire only at confirmed flight or an armed suspect; a suspect who stops is approached instead.
+        bool flight=speed>1.2f,armed=c.reason=="Person shot"||Time.time<c.returnFireUntil;
+        c.officerArmed=c.state!=CareerHeat.Search&&(flight||armed);
+        float range=Vector3.Distance(eyes,pos);
+        if(sight&&c.officerArmed&&range<(c.officerOut?40:52)&&Time.time>=c.nextShot&&(u!=null||c.officerOut)){
+            c.nextShot=Time.time+1.8f;
+            var start=c.officerOut?c.officerAt+Vector3.up*1.4f:c.cruiser+Vector3.up*1.85f;
+            if(session.Foot.PatrolShot(key!=owner,start,pos+Vector3.up,u!=null?u.root.GetComponent<Collider>():null)){
+                c.shotSerial++;c.shotStart=start;c.shotEnd=pos+Vector3.up;
+            }
+        }
+    }
+    static bool Sees(Vector3 from,Vector3 to,bool present)=>present&&Vector3.Distance(from,to)<72&&Sight(from+Vector3.up*1.4f,to+Vector3.up);
     void RequestEarlyExit(string driver){
         foreach(var account in shift.accounts)foreach(var job in account.jobs){
             if(!job.ride||!job.aboard||job.scared||VehicleOwner(job,account)!=driver)continue;
@@ -260,7 +312,7 @@ public sealed partial class DriverCareer
         if(yielding&&!c.cooperating){c.cooperating=true;c.Announce("Stop acknowledged · Job timers paused","ack");}
         if(speed<.65f)c.stationary+=dt;else c.stationary=0;
         if(c.state==CareerHeat.Signal&&c.stationary>=2){c.state=CareerHeat.Roadside;c.phase=0;c.Announce("Roadside stop · Hold here · "+c.reason,"ack");}
-        if(c.state==CareerHeat.Roadside&&speed<1&&c.phase>=12){Resolve(key,true,c.warnings==0&&c.severity==1?"Warning · Drive safely":"Citation · "+c.reason);return;}
+        if(c.state==CareerHeat.Roadside&&speed<1&&c.phase>=12&&(!c.officerOut||c.officerTask==OfficerWindow)){Resolve(key,true,c.warnings==0&&c.severity==1?"Warning · Drive safely":"Citation · "+c.reason);return;}
         if(yielding||blocked&&speed<6){
             c.opportunity=0;
             if(c.final){
@@ -287,7 +339,9 @@ public sealed partial class DriverCareer
             shift.Account(key).Post(new CareerEntry{label="Police outcome",reason=label,fine=fine});
             if(arrest){label="Arrest · Active jobs ended";shift.Account(key).jobs.Clear();}
         }
-        DropUnit(key);DropUnit(key+"-backup");c.patrolSlot=c.backupSlot=-1;c.officerOut=false;
+        // An officer on foot walks back to the cruiser before it rejoins traffic.
+        DropUnit(key+"-backup");c.backupSlot=-1;c.officerArmed=false;
+        if(c.officerOut)c.officerTask=OfficerReturn;else{DropUnit(key);c.patrolSlot=-1;}
         c.pressure=0;c.state=CareerHeat.Clear;c.cooperating=c.final=false;c.settled=true;c.phase=c.stationary=0;
         c.Announce(label+" · Route restored",enforcement?"release":"clear");
         Offers(shift.Account(key));
@@ -296,7 +350,8 @@ public sealed partial class DriverCareer
         Save();
     }
     void PresentUnit(CareerCase c,string key,int slot,bool backup){
-        if(shift.closed||slot<0||c.state==CareerHeat.Clear||backup&&c.state!=CareerHeat.Backup||!session.Traffic.PatrolAvailable(slot)){
+        bool walkingBack=!backup&&c.state==CareerHeat.Clear&&c.officerOut;
+        if(shift.closed||slot<0||c.state==CareerHeat.Clear&&!walkingBack||backup&&c.state!=CareerHeat.Backup||!session.Traffic.PatrolAvailable(slot)){
             DropUnit(key);return;
         }
         var p=Unit(key,slot);
@@ -305,22 +360,12 @@ public sealed partial class DriverCareer
         if(backup)return;
         if(Guest&&c.state>=CareerHeat.Pursuit&&c.state!=CareerHeat.Search&&p.shotSerial!=c.shotSerial&&c.shotSerial!=0)session.Foot.NpcReport(c.shotStart,c.shotEnd);
         p.shotSerial=c.shotSerial;
-        session.Traffic.OfficerOutside(slot,c.officerOut);
-        if(c.officerOut){
-            if(!p.officer){
-                p.officer=new GameObject("Arresting officer").transform;p.officer.SetParent(transform,false);
-                p.uniform=new WalkerRig(p.officer,session.Crowd.Outfits[session.Traffic.DriverOutfit(slot)]);
-            }
-            p.officer.gameObject.SetActive(true);p.officer.position=c.officerAt;
-            Vector3 toward=Vector3.ProjectOnPlane(Position(c.target)-c.officerAt,Vector3.up);
-            if(toward.sqrMagnitude>.02f)p.officer.rotation=Quaternion.LookRotation(toward);
-            p.uniform.Walk(Time.time*8,2.4f,0);
-        }else if(p.officer)p.officer.gameObject.SetActive(false);
+        session.Traffic.OfficerOutside(slot,c.officerOut&&!c.cruiserWreck);
     }
     void PresentPolice(){
         foreach(var c in shift.cases){
             if(c.target!=LocalKey&&!session.Link.Together)continue;
-            PresentUnit(c,c.target,c.patrolSlot,false);
+            PresentUnit(c,c.target,c.patrolSlot,false);PresentOfficer(c);
             PresentUnit(c,c.target+"-backup",c.backupSlot,true);
             if(heard.TryGetValue(c.target,out int serial)&&serial==c.serial)continue;heard[c.target]=c.serial;
             if(c.serial==0||c.target!=LocalKey&&!InFriendCar(owner)&&Vector3.Distance(c.cruiser,session.PlayerPosition)>45)continue;
