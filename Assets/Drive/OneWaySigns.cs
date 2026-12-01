@@ -24,7 +24,6 @@ public sealed class OneWaySigns : MonoBehaviour
     Mesh arrow,bar;
 
     void OnDestroy(){
-        if(material)Destroy(material);
         if(arrow)Destroy(arrow);
         if(bar)Destroy(bar);
     }
@@ -36,7 +35,8 @@ public sealed class OneWaySigns : MonoBehaviour
         sites.RemoveAll(s=>Mathf.Abs(s.junction.x)>map.halfX-3||Mathf.Abs(s.junction.y)>map.halfZ-3);
         Planned=sites.Count;
         if(sites.Count==0)return;
-        material=new Material(Resources.Load<Shader>("PrintedSign")){name="One-way signs",mainTexture=Resources.Load<Texture2D>("OneWaySigns"),enableInstancing=true};
+        // A saved material keeps the instancing shader variant in player builds.
+        material=Resources.Load<Material>("OneWaySignFace");
         arrow=MakeMesh("One way sign",ArrowSize,Right,Left);
         bar=MakeMesh("Do not enter sign",BarSize,Bar,Metal);
         float keep=map.drivingSide=="left"?-1:1;
