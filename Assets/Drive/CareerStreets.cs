@@ -55,9 +55,11 @@ public sealed class CareerStreets
     public static Vector2 Flat(Vector3 p)=>new(p.x,p.z);
     Stop Place(Vector2 p,string label,float reach){
         // Stops sit on streets a driver can both reach and leave without breaking a one-way rule.
-        var snap=graph.Nearest(p);if(!graph.Connected(snap.segment))return null;
-        var r=Describe(snap);if(Vector2.Distance(r.pos,p)>48)return null;
+        // A cut-off lane nearby does not rule out a connected street within the same reach.
+        var r=Describe(graph.Nearest(p,connectedOnly:true));if(r.node<0||Vector2.Distance(r.pos,p)>48)return null;
         var normal=(p-r.pos).normalized;var curb=r.pos+normal*Mathf.Clamp(r.width*.5f-1.15f,1.4f,6.5f);
+        // The GPS snaps to the road nearest the curb, so that one has to be connected too.
+        if(!graph.Connected(graph.Nearest(curb).segment))return null;
         if(!NavMesh.SamplePosition(Ground(p),out var door,reach,1))return null;
         var walkStart=Ground(curb+normal*2.5f);
         if(!NavMesh.SamplePosition(walkStart,out var walk,5,1))return null;

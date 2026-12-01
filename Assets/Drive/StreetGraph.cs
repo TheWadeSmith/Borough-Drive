@@ -51,10 +51,11 @@ public sealed class StreetGraph
     const float HeadingReach=5;
     // With a heading, a road the car can legally follow that way beats a slightly nearer one it
     // cannot, so a crossing one-way street does not capture the route inside a junction.
-    public Snap Nearest(Vector2 p,Vector2 heading=default){
+    public Snap Nearest(Vector2 p,Vector2 heading=default,bool connectedOnly=false){
         float best=float.PositiveInfinity;var found=new Snap(-1,0,default);
         bool facing=heading.sqrMagnitude>.01f;if(facing)heading.Normalize();
         for(int i=0;i<segments.Count;i++){
+            if(connectedOnly&&!Connected(i))continue;
             var a=nodes[segments[i].a];var d=nodes[segments[i].b]-a;float t=Mathf.Clamp01(Vector2.Dot(p-a,d)/d.sqrMagnitude);
             var q=a+t*d;float dist=(q-p).magnitude;if(dist>=best)continue;
             if(facing){
