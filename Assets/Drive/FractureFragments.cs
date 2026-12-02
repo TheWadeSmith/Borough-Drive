@@ -92,11 +92,16 @@ sealed class FractureFragments
             bounds[0]=model.sharedMesh.bounds;
         }
     }
-    public void Finish(){
+    public void Finish(DriveCar fenceVehicle=null){
+        // A fallen fence is loose debris, never a second barrier for the
+        // local car on either peer. Keep collision with the ground and scenery.
+        var vehicleColliders=fenceVehicle?fenceVehicle.GetComponentsInChildren<Collider>():null;
         for(int i=0;i<parts.Length;i++){
             var root=parts[i];if(!root)continue;
             var box=root.AddComponent<BoxCollider>();box.center=bounds[i].center;
             box.size=Vector3.Max(Vector3.one*.06f,bounds[i].size*.85f);
+            if(vehicleColliders!=null)foreach(var vehicleCollider in vehicleColliders)
+                if(vehicleCollider.enabled)Physics.IgnoreCollision(box,vehicleCollider);
             var body=root.AddComponent<Rigidbody>();body.mass=i==0?8:3;body.centerOfMass=box.center;
             body.linearVelocity=velocity+Vector3.up*(i==0?.6f:1.5f);
             body.angularVelocity=Vector3.Cross(Vector3.up,velocity+Vector3.right)*(i==0?.8f:-1.1f);

@@ -13,7 +13,7 @@ public sealed class DistrictFurniture : MonoBehaviour
     readonly Queue<(int id,ushort speed)> requests=new();
     // Only the host commits a fence break. A guest hides its impacted span
     // while waiting for the existing host-validated history message.
-    readonly Dictionary<int,float> fencePredictions=new();
+    readonly Dictionary<int,(float deadline,Vector3 impact)> fencePredictions=new();
     readonly List<int> expiredFences=new();
     int sent;
     sealed class Item
@@ -140,7 +140,7 @@ public sealed class DistrictFurniture : MonoBehaviour
         if(session.Link.IsGuest){
             if(!car||requests.Count>=16)return;
             requests.Enqueue((id+1,(ushort)Mathf.CeilToInt(Mathf.Min(90,closing)*100)));
-            fencePredictions.Add(id,Time.unscaledTime+2);
+            fencePredictions.Add(id,(Time.unscaledTime+2,normal*closing));
             ChangeTile(id,null);
         }else Crash(id,normal*closing);
         if(car&&Hidden(id))
@@ -150,7 +150,7 @@ public sealed class DistrictFurniture : MonoBehaviour
         if(fencePredictions.Count==0)return;
         expiredFences.Clear();
         foreach(var pending in fencePredictions)
-            if(Time.unscaledTime>=pending.Value)expiredFences.Add(pending.Key);
+            if(Time.unscaledTime>=pending.Value.deadline)expiredFences.Add(pending.Key);
         foreach(int id in expiredFences){
             fencePredictions.Remove(id);
             ChangeTile(id,null);
@@ -193,7 +193,7 @@ public sealed class DistrictFurniture : MonoBehaviour
             }else debris?.CopyProp(item.prop);
             item.prop.SetActive(false);
         }else ChangeTile(id,debris);
-        debris?.Finish();
+        debris?.Finish(item.fence?session.Car:null);
     }
     public bool HasRequest=>requests.Count>0;
     public void WriteRequest(BinaryWriter w){
@@ -216,7 +216,8 @@ public sealed class DistrictFurniture : MonoBehaviour
         int n=r.ReadByte();if(n>32||end-r.BaseStream.Position<n*4)return false;
         for(int i=0;i<n;i++){
             int id=r.ReadInt32();if(id<0||id>=items.Count)return false;
-            Break(id,Vector3.forward*2,(items[id].basePoint-session.PlayerPosition).sqrMagnitude<45*45);
+            var push=fencePredictions.TryGetValue(id,out var predicted)?predicted.impact:Vector3.forward*2;
+            Break(id,push,(items[id].basePoint-session.PlayerPosition).sqrMagnitude<45*45);
         }
         return true;
     }
