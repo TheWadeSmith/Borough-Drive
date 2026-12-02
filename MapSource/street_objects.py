@@ -4,12 +4,15 @@ import math
 import numpy as np
 from PIL import Image,ImageDraw,ImageFont
 from shapely.geometry import Point,LineString,Polygon,MultiPoint
+from shapely.geometry.polygon import orient
+from shapely import constrained_delaunay_triangles
 from shapely.affinity import translate
 from furniture_space import STREET_FITTINGS
 from mapped_utilities import flag_cloth, flag_identity, ground_flagpole
 from shapely.ops import nearest_points
 from shapely.strtree import STRtree
-from recreation_details import cover_kind, shelter_ring
+from recreation_details import (at_grade_shelter, cover_kind, fallback_shelter_supports, shelter_foot,
+                                shelter_overhead_clear, shelter_ring)
 
 def category(t):
     if t.get("_residential_accessory"):return None
@@ -66,7 +69,7 @@ def owns_footprint(t,category):
     if category in ("mural","plaque","relief","fence marker") and t.get("building") not in (None,"no","roof"):return False
     return t.get("building") in (None,"no","yes","shelter","roof","carport","hut","shed","statue","monument","memorial","gazebo","pavilion")
 
-def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,ground,group,face,nav,solid,number,landmark_mask=None,park_paths=None,site_parts=None,transit_labels=(),clearance=None):
+def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,ground,group,face,nav,solid,number,landmark_mask=None,park_paths=None,site_parts=None,transit_labels=(),clearance=None,*,canopy_ownership=None):
     stone=(155,149,135);bronze=(86,84,68);metal=(62,74,74);pale=(193,191,174);wood=(128,92,62)
     entries=[];labels=list(transit_labels);counts=collections.Counter();pinned=collections.defaultdict(list)
     road_tree=STRtree([r[2] for r in roads]);solid_tree=STRtree([p for _,_,p in buildings])
@@ -92,10 +95,15 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         kind=category(t)
         if kind=="bicycle rack" and k in replaced_racks:continue
         if kind:candidates.append(("node/"+k,t,Point(nodes[k]),kind))
-    # The platform way is often paired with a pole node. Prefer a precise stop node.
-    candidates.sort(key=lambda v:0 if v[3]=="bus stop" and v[0].startswith("node/") else 1)
-    roof_types=("shelter","canopy","picnic shelter","gazebo")
-    explicit_roofs=STRtree([s for _,_,s,k in candidates if k in roof_types])
+    park_roof_types=("picnic shelter","gazebo")
+    roof_types=("shelter","canopy",*park_roof_types)
+    # Resolve park roof ownership before covered furniture decisions. Prefer
+    # exact bus stop nodes within the remaining fixture pass.
+    candidates.sort(key=lambda row: (0 if row[3] in park_roof_types else
+                                     1 if row[3]=="bus stop" and row[0].startswith("node/") else 2))
+    other_roofs=[s for _,_,s,k in candidates if k in ("shelter","canopy")]
+    accepted_park_roofs=[]
+    explicit_roofs=None
     mapped_benches=STRtree([s for _,_,s,k in candidates if k=="bench"])
     # Some mapped statues stand on a U-shaped wall describing three faces of
     # their pedestal. A ground-level figure would be hidden behind that wall.
@@ -110,6 +118,10 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
     plinth_tree=STRtree(plinths);built_plinths=set()
     area=play.buffer(12)
     for key,t,shape,kind in candidates:
+        if explicit_roofs is None and kind not in park_roof_types:
+            explicit_roofs=STRtree([*other_roofs,*accepted_park_roofs])
+        if canopy_ownership is not None and kind in roof_types and canopy_ownership.took(key,shape):
+            continue
         q=shape.representative_point()
         if not area.covers(q) or (landmark_mask is not None and landmark_mask.covers(q)):continue
         label=t.get("name",""); name=label.lower()
@@ -197,6 +209,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             except ValueError:pass
         # Store index ranges so individual furnishings can leave their shared render/collision tile.
         ranges={}
+        park_roof=None
         faces=[];parts_to_emit=[]
         nav_start=len(nav);label_start=len(labels)
         def world(v):
@@ -330,34 +343,78 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                     nav.append(bench_line.buffer(.24,cap_style="flat"))
                 else:nav.append(outline)
                 break
-        elif kind in ("gazebo","picnic shelter"):
+        elif kind in park_roof_types:
+            if not at_grade_shelter(t):
+                continue
             if shape.geom_type=="Point":
                 width,depth=(4.4,4.4) if kind=="gazebo" else (6.0,4.0)
+            elif shape.geom_type=="Polygon":
+                # A hole or recess can put the interior point near one end.
+                q=shape.minimum_rotated_rectangle.centroid
             ring=shelter_ring(kind,width,depth)
             eaves=Polygon([(x,z) for x,_,z in [world((u,0,v)) for u,v in ring]])
             keepout=clearance.protected if clearance else road_area
             posts=[(x*.84,z*.84) for i,(x,z) in enumerate(ring) if kind!="gazebo" or width>10 or i%2==0]
             post_width=max(.13,min(.28,width*.016))
-            feet=[Point((a,c)).buffer(post_width*.8) for a,_,c in [world((x,0,z)) for x,z in posts]]
-            if not area.covers(eaves) or keepout.intersects(eaves) or len(solid_tree.query(eaves,predicate="intersects")):
-                continue
-            if any(park_paths is not None and park_paths.intersects(p) for p in feet):
-                continue
+            hints=[(x,z) for x,_,z in [world((u,0,v)) for u,v in posts]]
             peak=min(9,max(2.9,number(t.get("height"),3.65 if kind=="gazebo" else 3.9)))
             eave=max(2.35,peak-min(1.25,max(.6,depth*.24)))
             roof=(86,103,93)
-            roof_edges=[(x,eave,z) for x,z in ring]
-            ridge=[(x*.60,peak,0) for x,_ in ring] if kind=="picnic shelter" else [(0,peak,0)]*len(ring)
-            for i,a in enumerate(roof_edges):
-                j=(i+1)%len(ring);b=roof_edges[j]
-                top=[ridge[j],ridge[i]] if ridge[j]!=ridge[i] else [ridge[i]]
-                polygon([a,b,*top],roof,(0,1,0),True)
-                polygon([(a[0],eave-.13,a[2]),(b[0],eave-.13,b[2]),b,a],pale,
-                        ((a[0]+b[0])*.5,0,(a[2]+b[2])*.5))
+            exact=shape if shape.geom_type=="Polygon" else eaves
+            locality=exact.union(eaves).envelope.buffer(.5)
+            overhead_traffic=road_area
+            if clearance:
+                overhead_traffic=road_area.intersection(locality).union(clearance.traffic.intersection(locality))
+            support_keepout=keepout.intersection(locality)
+            if park_paths is not None:
+                support_keepout=support_keepout.union(park_paths.intersection(locality))
+            heading=(nx,nz)
+            if (t.get("roof:shape")!="flat" and exact.buffer(.25).covers(eaves)
+                    and not keepout.intersects(eaves)
+                    and shelter_overhead_clear(eaves,area,overhead_traffic,solid_tree)
+                    and all(not support_keepout.intersects(shelter_foot(at,post_width,heading)) for at in hints)):
+                roof_edges=[(x,eave,z) for x,z in ring]
+                ridge=[(x*.60,peak,0) for x,_ in ring] if kind=="picnic shelter" else [(0,peak,0)]*len(ring)
+                for i,a in enumerate(roof_edges):
+                    j=(i+1)%len(ring);b=roof_edges[j]
+                    top=[ridge[j],ridge[i]] if ridge[j]!=ridge[i] else [ridge[i]]
+                    polygon([a,b,*top],roof,(0,1,0),True)
+                    polygon([(a[0],eave-.13,a[2]),(b[0],eave-.13,b[2]),b,a],pale,
+                            ((a[0]+b[0])*.5,0,(a[2]+b[2])*.5))
+                ranges["profile"]="octagonal open shelter" if kind=="gazebo" else "gabled open pavilion"
+                park_roof=eaves
+            else:
+                # The mapped shelter still owns an open footprint when the
+                # higher-detail pose fails. Fit the canopy and clear the path.
+                if not shelter_overhead_clear(exact,area,overhead_traffic,solid_tree):
+                    continue
+                fitted=fallback_shelter_supports(exact,hints,post_width,heading,support_keepout)
+                if not fitted:
+                    continue
+                def local(at,y):
+                    x,z=at[0]-q.x,at[1]-q.y
+                    return nz*x-nx*z,y,nx*x+nz*z
+                cap=constrained_delaunay_triangles(exact)
+                if cap.is_empty:
+                    continue
+                for tri in cap.geoms:
+                    pts=list(tri.exterior.coords)[:3]
+                    polygon([local(v,eave+.16) for v in pts],roof,(0,1,0),True)
+                    polygon([local(v,eave) for v in pts],pale,(0,-1,0),True)
+                boundary=orient(exact)
+                for edge in (boundary.exterior,*boundary.interiors):
+                    for a,b in zip(edge.coords,list(edge.coords)[1:]):
+                        u,_,v=local(a,0)
+                        x,_,z=local(b,0)
+                        polygon([(u,eave,v),(x,eave,z),(x,eave+.16,z),(u,eave+.16,v)],
+                                pale,(z-v,0,u-x))
+                posts=[(u,v) for u,_,v in (local(at,0) for at in fitted)]
+                ranges["profile"]="mapped open canopy fallback"
+                park_roof=exact
             for x,z in posts:
                 box(x,(eave+.10)*.5,z,post_width,eave-.10,post_width,wood,True)
-                obstacle(post_width+.08,post_width+.08,x,z)
-            ranges["profile"]="octagonal open shelter" if kind=="gazebo" else "gabled open pavilion"
+                wx,_,wz=world((x,0,z))
+                nav.append(shelter_foot((wx,wz),post_width,heading))
         elif kind in roof_types or attached_roof:
             if kind=="bus stop":width,depth=3.35,1.45
             z0=-1.0 if kind=="bus stop" else 0
@@ -586,6 +643,9 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             obstacle(w,d)
             if label and base>.38:sign(label,"",0,.36,d*.5+.01,min(w-.07,1.22),.18,"plaque")
         def placement():
+            # Park roof checks distinguish overhead space from the support pads.
+            if park_roof is not None:
+                return 0.,0.,None
             if park_fitting and any(park_paths.intersects(p) for p in nav[nav_start:]):
                 return None
             if not (clearance and kind in STREET_FITTINGS and faces):
@@ -641,6 +701,10 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             span=ranges.setdefault("body" if coll else "detail",[len(batch[1]),0])
             face(batch,pts,[(p[0],p[2]) for p in pts],col,mode,inds)
             span[1]+=len(inds)
+        if park_roof is not None:
+            accepted_park_roofs.append(park_roof)
+            if clearance:
+                clearance.occupied.extend(nav[nav_start:])
         if "catalogGeometry" in ranges:
             catalogue.include_object(ranges["catalogGeometry"]["id"])
             reviewed_bench_count+=1

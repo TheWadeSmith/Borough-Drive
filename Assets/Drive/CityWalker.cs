@@ -43,7 +43,7 @@ public partial class CityWalker : MonoBehaviour
     Vector3 deadOrigin;
     static readonly int WorldMask=(1<<0)|(1<<2);
     const int WalkingSolids=(1<<0)|(1<<2)|(1<<11)|(1<<12);
-    public void Initialize(PedestrianCrowd director,int id,GameObject outfit){
+    public void Initialize(PedestrianCrowd director,int id,GameObject outfit,bool guest=false){
         crowd=director;Id=id;random=new System.Random(9013+id*109);gameObject.layer=10;
         var body=gameObject.AddComponent<Rigidbody>();body.isKinematic=true;body.useGravity=false;
         sensor=gameObject.AddComponent<CapsuleCollider>();sensor.isTrigger=true;sensor.radius=.29f;sensor.height=1.72f;sensor.center=Vector3.up*.88f;
@@ -54,7 +54,8 @@ public partial class CityWalker : MonoBehaviour
         agent.radius=.30f;agent.height=1.83f;agent.baseOffset=0;agent.updateRotation=false;agent.updatePosition=false;
         walkSpeed=1.05f+(float)random.NextDouble()*.56f;agent.speed=walkSpeed;agent.acceleration=2.9f;agent.stoppingDistance=.28f;
         agent.angularSpeed=180;agent.autoRepath=true;agent.areaMask=PedestrianCrowd.WalkOnly;agent.SetAreaCost(3,5);
-        agent.obstacleAvoidanceType=ObstacleAvoidanceType.MedQualityObstacleAvoidance;agent.avoidancePriority=22+(id*31)%58;agent.Warp(transform.position);
+        agent.obstacleAvoidanceType=ObstacleAvoidanceType.MedQualityObstacleAvoidance;agent.avoidancePriority=22+(id*31)%58;
+        if(guest)agent.enabled=false;else agent.Warp(transform.position);
         nextDecision=Time.time+.12f+(director.Session.MapId!=0?(id%80)*.026f:id*.075f);
     }
     void EnsureRig(){if(rig==null)rig=new WalkerRig(transform,outfit);if(CutMask!=0)rig.SeparateSkin(CutMask);rig.HeadDetached=(CutMask&HeadCut)!=0;}
@@ -73,6 +74,7 @@ public partial class CityWalker : MonoBehaviour
         else if(parkGoal!=null && Vector3.Distance(parkApproach,transform.position)<.68f && ArriveAtPark())return 0;
         if(State==Motion.Walking && TryParkVisit())return 1;
         var points=crowd.Destinations(Id);Vector3 origin=transform.position;
+        if(points==null||points.Count<2){nextDecision=Time.time+.4f;return 0;}
         var chosen=origin;float best=float.NegativeInfinity;
         if(State==Motion.Returning){
             // Nearest safe pavement first. The path test rules out walls between it and the walker.
@@ -400,6 +402,18 @@ public partial class CityWalker : MonoBehaviour
         if(Down){w.Write(guestCarMark);w.Write(hitNumber);w.Write(CutMask);}
         if(pose)rig.WritePose(w,p,State==Motion.GettingUp);
     }
+    internal static bool ValidNetworkPosition(Vector3 p,DistrictData map){
+        if(!float.IsFinite(p.x)||!float.IsFinite(p.y)||!float.IsFinite(p.z)||
+            Mathf.Abs(p.x)>=map.WorldX+80||Mathf.Abs(p.z)>=map.WorldZ+80)return false;
+        // Legacy town saves may lack regional grade. A remote page need not
+        // be loaded while its host snapshot is decoded.
+        if(map.HasTown&&map.ground.regional?.values?.Length is not >0&&
+            (Mathf.Abs(p.x)>=map.halfX-3||Mathf.Abs(p.z)>=map.halfZ-3))
+            return Mathf.Abs(p.y)<12000;
+        float ground=map.ground.Height(p.x,p.z);
+        return p.y>ground-8&&p.y<ground+180;
+    }
+
     public bool Read(BinaryReader r,int end){
         if(end-r.BaseStream.Position<20)return false;
         byte bits=r.ReadByte();bool hasPose=(bits&128)!=0;var state=(Motion)(bits&7);
@@ -412,7 +426,8 @@ public partial class CityWalker : MonoBehaviour
         float v=receivedCue>=0 || gesture==8 ? 0f : speedOrCue/48f;
         groundOffset=r.ReadSByte()*.01f;
         byte health=r.ReadByte();
-        if((byte)state>(byte)Motion.Dead||health>MaxHealth||(state==Motion.Dead)!=(health==0)||!(Mathf.Abs(p.x)<crowd.Session.Map.halfX+80&&Mathf.Abs(p.z)<crowd.Session.Map.halfZ+80&&p.y>crowd.Session.Map.ground.Height(p.x,p.z)-8&&p.y<crowd.Session.Map.ground.Height(p.x,p.z)+180))return false;
+        if((byte)state>(byte)Motion.Dead||health>MaxHealth||(state==Motion.Dead)!=(health==0)||
+            !ValidNetworkPosition(p,crowd.Session.Map))return false;
         bool snap=!isRemote||(netPos-p).sqrMagnitude>36||State!=state;
         if(!isRemote)BeginGuest();
         if(reaction==8&&gesture!=8)rig?.StowImmediately();

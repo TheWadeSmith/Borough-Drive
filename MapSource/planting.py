@@ -107,7 +107,7 @@ def survey(source, city, origin, scale, view, *, include_woody=True):
         return LandCover()
 
 
-def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=(),reviewed_catalog=None,cape_canopy=()):
+def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=(),reviewed_catalog=None,cape_canopy=(),motorway=None):
     rng=random.Random(12963)
     records=Counter()
     from reviewed_art import tree_detail, emit_branches
@@ -134,6 +134,10 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     hard=[p for _,t,p in polygons if t.get("amenity")=="parking" or t.get("surface") in ("asphalt","paved","concrete","paving_stones","gravel")]
     blocked=unary_union([roads.buffer(.5),buildings.buffer(.45),water,access,clear_activity,*paths,*hard])
     clear_ground=view.difference(blocked)
+    woody_setback=motorway.woody_clearance if motorway is not None else Polygon()
+    woody_safe=prep(woody_setback)
+    crown_setback=motorway.crown_clearance if motorway is not None else Polygon()
+    crown_nearby=prep(crown_setback.buffer(7.35)) if not crown_setback.is_empty else prep(crown_setback)
     safe=prep(clear_ground)
     interior=prep(view.difference(blocked.buffer(1.55)))
     beds=prep(unary_union([p for _,t,p in polygons if t.get("landuse")=="flowerbed" or t.get("garden:type")=="flower_garden"]))
@@ -150,6 +154,9 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         return randomizer.choices(("shade","small","conifer"),weights)[0]
 
     def crown(x,z,base,top,radius,layer):
+        if layer.startswith("Shrub") and (woody_safe.intersects(Point(x,z)) or
+                (crown_nearby.intersects(Point(x,z)) and crown_setback.dwithin(Point(x,z),radius))):
+            return False
         r=local_random(layer,x,z) if regional else rng
         batch=group(layer,(x,z),False);phase=r.random()*math.tau
         rings=[]
@@ -160,6 +167,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
             for j in range(7):
                 k=(j+1)%7;face(batch,[a[j],b[j],b[k],a[k]],[(0,0)]*4,(98,130,70),0,[0,1,2,0,2,3])
         face(batch,rings[-1],[(0,0)]*7,(115,145,85),0,[v for j in range(1,6) for v in (0,j+1,j)])
+        return True
 
     def branch(start,end,radius,layer="Tree branches"):
         x,y,z=start;ex,ey,ez=end;batch=group(layer,(x,z),False)
@@ -172,7 +180,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     def tree(x,z,t,reason,identifier=None):
         q=Point(x,z);key=(math.floor(x/8),math.floor(z/8))
         identified=reason in ("mappedTrees","surveyTrees","censusTrees")
-        if identified and activity.covers(q):return
+        if (identified and activity.covers(q)) or woody_safe.intersects(q):return
         if not (mapped_safe if identified else safe).covers(q):return
         separation=2.6 if reason=="censusTrees" else 1.1 if identified else 5.2 if reason=="canopySurveyTrees" else 7.5 if reason=="overhangEstimates" else 6.3
         for i in range(-1,2):
@@ -200,6 +208,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
             width_range=(.36,.56) if needle else (.50,.78)
         width_ratio=r.uniform(*width_range)
         width=max(1.8,min(14,number(t.get("diameter_crown"),h*width_ratio)))
+        if crown_nearby.intersects(q) and crown_setback.dwithin(q,width*.5+.26):return
         stem=max(.11,min(.66,number(t.get("circumference"),h*.14)/math.tau))
         footprint=q.buffer(stem,quad_segs=2)
         if activity.intersects(footprint):return
@@ -345,7 +354,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
             if segment.geom_type!="LineString" or (not planned_hedge and segment.length<1):continue
             if hedge:
                 h=max(.45,min(2.4,height));r=max(.25,min(1.2,width*.5))
-                core=segment.buffer(r*.82,cap_style=2)
+                core=segment.buffer(r*.82,cap_style=2).difference(woody_setback)
                 if not planned_hedge:
                     core=core.difference(blocked)
                 for band in getattr(core,"geoms",(core,)):
@@ -369,8 +378,8 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                 a,b=x+r.uniform(-.85,.85),z+r.uniform(-.85,.85)
                 radius=r.uniform(.58,.95)
                 if patch.covers(Point(a,b).buffer(radius,quad_segs=3)):
-                    crown(a,b,.15,r.uniform(.72,1.30),radius,"Shrub crowns")
-                    records["shrubPatches"]+=1
+                    if crown(a,b,.15,r.uniform(.72,1.30),radius,"Shrub crowns"):
+                        records["shrubPatches"]+=1
     for key,edge,doors in foundations:
         a,b=edge;length=math.dist(a,b)
         if length<3:continue
@@ -382,8 +391,8 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
             if regional and r.random()<.25:continue
             radius=.48+.15*r.random();foot=Point(x,z).buffer(radius)
             if safe.covers(foot) and lawn.covers(foot):
-                crown(x,z,.16,.70+.23*r.random(),radius,"Shrub crowns foundation")
-                records["inferredFoundationShrubs"]+=1
+                if crown(x,z,.16,.70+.23*r.random(),radius,"Shrub crowns foundation"):
+                    records["inferredFoundationShrubs"]+=1
     if pedestrian_clearance is not None:
         for _,t,p in polygons:
             if t.get("landuse")!="flowerbed" and t.get("garden:type")!="flower_garden":continue
@@ -398,7 +407,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                     for z in np.arange(z0+.35,z1,step):
                         q=Point(x+rng.uniform(-.2,.2),z+rng.uniform(-.2,.2))
                         if not piece.covers(q.buffer(.24)):continue
-                        crown(q.x,q.y,.15,.42,.27,"Shrub crowns bed")
+                        if not crown(q.x,q.y,.15,.42,.27,"Shrub crowns bed"):continue
                         batch=group("Planted ground cover",q.coords[0],False)
                         tone=rng.choice(((185,139,177),(208,185,112),(212,203,184)))
                         for j in range(5):

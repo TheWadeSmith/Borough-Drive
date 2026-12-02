@@ -7,6 +7,7 @@ import shapely
 from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
+from wall_surfaces import BRICK_LAYERS, wall_uv
 
 
 def polygon_parts(geom):
@@ -276,10 +277,11 @@ class HouseRoof:
         roof_mesh=group("Surveyed roof planes",center,True)
         shell=group(wall_layer or "Buildings",center,True)
         if wall_layer:wall_mode=0
+        if wall_layer in BRICK_LAYERS:wall=(255,255,255)
         trim=group("Residential joinery",center,False)
-        self.build_walls(None,shell,wall,wall_mode,face,trim,roof,roof_mode)
+        self.build_walls(None,shell,wall,wall_mode,face,trim,roof,roof_mode,shared_brick=wall_layer in BRICK_LAYERS)
         for section in self.parts:
-            self.build_walls(section,shell,wall,wall_mode,face)
+            self.build_walls(section,shell,wall,wall_mode,face,shared_brick=wall_layer in BRICK_LAYERS)
             for i,plane in enumerate(section.planes):
                 patch=section.polygon
                 for j,other in enumerate(section.planes):
@@ -299,7 +301,7 @@ class HouseRoof:
                     for tri in shapely.constrained_delaunay_triangles(piece).geoms:
                         roof_triangle(list(orient(tri,sign=-1.).exterior.coords)[:3])
 
-    def build_walls(self,section,shell,wall,mode,face,trim=None,roof=None,roof_mode=27):
+    def build_walls(self,section,shell,wall,mode,face,trim=None,roof=None,roof_mode=27,*,shared_brick=False):
         # Trace each surveyed edge directly. Intersecting two separately clipped
         # copies of a nearly parallel edge can drop its wall on rotated footprints.
         exterior=section is None
@@ -351,8 +353,9 @@ class HouseRoof:
                         f2=neighbour.height(*right) if neighbour else .10
                         if (h1-f1)+(h2-f2)<=.00001:continue
                         ax,az=self.world(*left);bx,bz=self.world(*right)
-                        face(shell,[(ax,f1,az),(ax,h1,az),(bx,h2,bz),(bx,f2,bz)],
-                             [(lo,f1),(lo,h1),(hi,h2),(hi,f2)],wall,mode,[0,1,2,0,2,3])
+                        vertices=[(ax,f1,az),(ax,h1,az),(bx,h2,bz),(bx,f2,bz)]
+                        uv=wall_uv(vertices,(self.world(*a),self.world(*b))) if shared_brick else [(lo,f1),(lo,h1),(hi,h2),(hi,f2)]
+                        face(shell,vertices,uv,wall,mode,[0,1,2,0,2,3])
                         if exterior:
                             # The roof edge and its fascia follow the measured
                             # slope, including the rakes around a front gable.

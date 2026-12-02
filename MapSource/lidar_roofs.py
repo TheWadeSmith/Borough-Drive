@@ -9,6 +9,8 @@ from PIL import Image
 from shapely import contains_xy
 from shapely.geometry import MultiPoint
 from shapely.ops import triangulate
+from shapely.geometry.polygon import orient
+from wall_surfaces import BRICK_LAYERS, wall_uv
 
 SERVICE="https://environment.data.gov.uk/spatialdata/lidar-composite-digital-surface-model-last-return-dsm-1m/wcs"
 COVERAGE="9ba4d5ac-d596-445a-9056-dae3ddec0178:Lidar_Composite_Elevation_LZ_DSM_1m"
@@ -150,7 +152,7 @@ class SurveyRoof:
         heights=(self.height_at((a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n)) for i in range(n+1))
         return max(self.eave,min(heights))
 
-    def build(self,wall,roof,group,face,wall_mode=0,roof_mode=0):
+    def build(self,wall,roof,group,face,wall_mode=0,roof_mode=0,*,wall_layer=None,metric_wall=False):
         import shapely
         poly=self.poly
         ring_points=[p for ring in (poly.exterior,*poly.interiors) for p in ring.segmentize(4.5).coords]
@@ -172,11 +174,17 @@ class SurveyRoof:
                     if piece.geom_type!="Polygon" or piece.area<1e-6:continue
                     for patch in shapely.constrained_delaunay_triangles(piece).geoms:
                         emit(list(patch.exterior.coords)[:3])
-        for ring in (poly.exterior,*poly.interiors):
-            coords=list(ring.segmentize(4.5).coords)
-            for a,b in zip(coords,coords[1:]):
-                h1,h2=self.height_at(a),self.height_at(b)
-                if max(h1,h2)<=self.eave+.001:continue
-                vertices=[(a[0],self.eave,a[1]),(a[0],h1,a[1]),(b[0],h2,b[1]),(b[0],self.eave,b[1])]
-                face(g,vertices,[(0,self.eave),(0,h1),(math.dist(a,b),h2),(math.dist(a,b),self.eave)],wall,wall_mode,[0,1,2,0,2,3])
+        shell=group(wall_layer,poly.centroid.coords[0],True) if wall_layer else g
+        boundary=orient(poly,1) if wall_layer or metric_wall else poly
+        for ring in (boundary.exterior,*boundary.interiors):
+            points=list(ring.segmentize(4.5).coords)
+            for a,b in zip(points,points[1:]):
+                lo=self.eave;h1=self.height_at(a);h2=self.height_at(b)
+                if max(h1,h2)<=lo+.001:continue
+                vertices=[(a[0],lo,a[1]),(a[0],h1,a[1]),(b[0],h2,b[1]),(b[0],lo,b[1])]
+                length=math.dist(a,b)
+                if length<.001:continue
+                uv=wall_uv(vertices,(a,b)) if metric_wall or wall_layer in BRICK_LAYERS else [(0,lo),(0,h1),(length,h2),(length,lo)]
+                color=(255,255,255) if wall_layer in BRICK_LAYERS else wall
+                face(shell,vertices,uv,color,0 if wall_layer else wall_mode,[0,1,2,0,2,3])
 

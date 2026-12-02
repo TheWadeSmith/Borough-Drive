@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "version": "1.23.17",
+      "title": "Motorways, water and large districts",
+      "notes": [
+        "Create Area builds motorway carriageways and ramps with graded approaches, shoulders and roadside barriers. Concrete barriers stop vehicles and guardrails can break on impact.",
+        "Lakes, ponds and pools have level water surfaces. Vehicles can pass through the water surface and make contact with the bed beneath.",
+        "Generated districts bring traffic and pedestrians closer to the players exploring them. Motorway vehicles can enter and leave at the playable boundary.",
+        "A generated fuel canopy replaces the generic shelter at the same location. Regenerate older districts for revised geometry and motorway routes.",
+        "Building finishes continue around matching masonry surfaces. Inferred windows follow the building layout and exposed wall space.",
+        "Both multiplayer players need the updated version."
+      ]
+    },
+    {
       "version": "1.23.16",
       "title": "Upper windows on ordinary masonry buildings",
       "notes": [

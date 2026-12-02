@@ -1,19 +1,44 @@
 """Resolve OSM water polygons, open waterways and oriented coastline."""
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, Polygon
 import math
-from shapely.ops import polygonize, unary_union
+from collections import defaultdict
+from shapely.ops import polygonize, substring, unary_union
+
+
+FLOW_WIDTHS = {"river": 8, "canal": 6, "stream": 2.2}
+
+
+def open_waterway(tags):
+    return (
+        tags.get("tunnel", "no") == "no" and tags.get("covered", "no") == "no"
+        and tags.get("intermittent") != "yes" and tags.get("indoor") != "yes"
+        and tags.get("location") != "underground"
+    )
+
+
+def surface_water(tags):
+    return (
+        (tags.get("natural") == "water" or tags.get("waterway") == "riverbank"
+         or tags.get("landuse") == "reservoir" or tags.get("leisure") == "swimming_pool"
+         or tags.get("landuse") == "basin" and tags.get("basin") == "retention")
+        and tags.get("amenity") != "fountain"
+        and tags.get("location") != "underground" and tags.get("indoor") != "yes"
+        and tags.get("covered", "no") == "no"
+    )
 
 
 def water_areas(polygons, ways, nodes, view, roads, walks, *, separate_decks=False):
-    areas=[p for _,t,p in polygons if (t.get("natural")=="water" or t.get("waterway")=="riverbank") and t.get("amenity")!="fountain" and t.get("location")!="underground" and t.get("indoor")!="yes"]
+    areas=[p for _,t,p in polygons if surface_water(t)]
     mapped=unary_union(areas)
+    mapped_holes = unary_union([Polygon(ring) for area in areas for ring in area.interiors]).difference(mapped)
+    endpoints = defaultdict(list)
     coasts=[]
     bridges=[]
     for t,refs in ways.values():
         coast=t.get("natural")=="coastline"
         kind=t.get("waterway")
         bridge=t.get("bridge") not in (None,"no") and t.get("highway") in ("footway","path","pedestrian","cycleway","steps")
-        if not (coast or bridge or kind in ("river","canal","stream")):continue
+        if not (coast or bridge or kind in FLOW_WIDTHS):continue
         pts=[nodes[r] for r in refs if r in nodes]
         if len(pts)<2:continue
         line=LineString(pts)
@@ -21,10 +46,29 @@ def water_areas(polygons, ways, nodes, view, roads, walks, *, separate_decks=Fal
         if coast:coasts.append(line)
         elif bridge:
             if not separate_decks:bridges.append(line.buffer(1.3))
-        elif t.get("tunnel","no")=="no" and t.get("covered","no")=="no" and not t.get("intermittent")=="yes":
-            try:width=float(t.get("width",""))
-            except ValueError:width={"river":8,"canal":6,"stream":2.2}[kind]
-            areas.append(line.difference(mapped.buffer(.5)).buffer(width/2,cap_style=2))
+        elif open_waterway(t):
+            try:
+                width = float(t.get("width", ""))
+            except ValueError:
+                width = FLOW_WIDTHS[kind]
+            if not math.isfinite(width) or not .25 <= width <= 500:
+                width = FLOW_WIDTHS[kind]
+            radius = width / 2
+            missing = line.difference(mapped)
+            for span in getattr(missing, "geoms", (missing,)):
+                if span.geom_type != "LineString" or span.length < .01:
+                    continue
+                # Extend inside the polygon just enough to join it. A gap here
+                # formerly left a strip of dry land between mapped sources.
+                a, b = sorted(line.project(Point(p)) for p in (span.coords[0], span.coords[-1]))
+                connected = substring(line, max(0, a - .35), min(line.length, b + .35))
+                areas.append(connected.buffer(radius, cap_style=2).difference(mapped_holes))
+            for end in (pts[0], pts[-1]):
+                if not mapped.covers(Point(end)):
+                    endpoints[end].append(radius)
+    for point, radii in endpoints.items():
+        if len(radii) > 1:
+            areas.append(Point(point).buffer(min(radii)).difference(mapped_holes))
     sea=[]
     if coasts:
         parts=polygonize(unary_union([view.boundary]+[line.intersection(view) for line in coasts]))

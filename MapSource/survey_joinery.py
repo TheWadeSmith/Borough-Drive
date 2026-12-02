@@ -174,7 +174,8 @@ def upper(edge,top,facts,group,face,pitch=None,height_limit=None):
             prev=left
             for j in range(n):
                 u=grid_l+(j+.5)*bay;l,r=u-half,u+half
-                if not clearance.window(edge,l-.04,r+.04,sill-.09,head+.07):continue
+                observed="bays" in zone or "bays" in facts
+                if not clearance.window(edge,l-.075,r+.075,sill-.095,head+.07,observed=observed):continue
                 kit.block(prev,l,lo,hi,.005,.22,wall)
                 kit.block(l,r,lo,sill,.005,.22,wall)
                 opening(kit,u,half,sill,head-rise,rise,hi,.041,.22,wall,frame,lights=facts.get("group",1),sash=facts.get("sash",""))
@@ -252,11 +253,21 @@ def shop_intervals(w,facts,doors,signs):
         intervals.append((a,b,u))
     return intervals
 
-def storefront(edge,facts,doors,signs,group,face):
+def storefront(edge,facts,doors,signs,group,face,*,wall_finish=None,metric_wall=False):
     kit=painted_elevation(edge,facts,group,face);w=kit.span
-    wall=facts.get("material","pressedbrick")
+    wall=facts.get("material",wall_finish or "pressedbrick")
+    if metric_wall and "material" not in facts:kit.metric_field=wall
     intervals=shop_intervals(w,facts,doors,signs)
     if not intervals:return None
+    if clearance.attached(edge) and not (facts.get("pairedShopEntries") or "portal" in facts):
+        fitted=[]
+        for a,b,u in intervals:
+            if not any(abs(door-u)<.18 for door in doors):
+                outer=min(1.05,(b-a)*.5-.11)+.08
+                u=clearance.fit_entry(edge,u,outer,a,b)
+                if u is None:return None
+            fitted.append((a,b,u))
+        intervals=fitted
     for axis in facts.get("pierAxes",[]):
         clearance.reserve(edge,"structural pier",w*axis-.275,w*axis+.275,.12,35)
     for i,(a,b,u) in enumerate(intervals):

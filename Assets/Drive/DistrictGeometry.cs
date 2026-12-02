@@ -37,6 +37,11 @@ public static class DistrictGeometry
             var title=Encoding.UTF8.GetString(file.ReadBytes(nameLength));
             remaining-=nameLength+11;
             bool collides = file.ReadBoolean();
+            // Keep legacy as well as freshly baked water tops render-only.
+            if (title.StartsWith("Mapped water [",System.StringComparison.Ordinal) ||
+                title.StartsWith("Harbor and river backdrop [",System.StringComparison.Ordinal) ||
+                title.StartsWith("East River [",System.StringComparison.Ordinal))
+                collides = false;
             if(!meshNames.Add(title))title+=collides?" solid":" details";
             int vc = file.ReadInt32(), ic = file.ReadInt32();
             long bytes=24L*vc+4L*ic;

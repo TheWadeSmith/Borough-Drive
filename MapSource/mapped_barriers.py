@@ -1,6 +1,7 @@
 """Resolve mapped barriers and emit independently breakable fence spans."""
 from dataclasses import dataclass
 import math
+import re
 from functools import lru_cache
 
 from shapely.geometry import LineString, Point
@@ -27,6 +28,7 @@ class Barrier:
     width: float
     height: float
     style: str
+    motorway: bool = False
 
 
 def lines(geometry):
@@ -70,7 +72,22 @@ def path_crossings(source, paths, widths, locked, width):
                 yield point, half
 
 
-def plan(ways, nodes, node_tags, gate_widths, view, buildings, clearance, decks, ground, public_roads):
+def motorway_material(kind, tags):
+    """Honor explicit composition before falling back to the mapped barrier type."""
+    materials = set(re.split(r"[;,+/ ]+", tags.get("material", "").strip().lower()))
+    if materials & {"concrete", "cement"}:
+        return "jersey_barrier", "concrete"
+    if materials & {"brick", "stone", "masonry"}:
+        finish = next(name for name in ("brick", "stone", "masonry") if name in materials)
+        return "wall", finish
+    if materials & {"wood", "timber", "wooden"}:
+        return "guard_rail", "wood"
+    if materials & {"metal", "steel", "galvanised", "galvanized", "iron", "aluminium", "aluminum"}:
+        return "guard_rail", "metal"
+    return (kind, "concrete" if kind == "jersey_barrier" else "metal")
+
+
+def plan(ways, nodes, node_tags, gate_widths, view, buildings, clearance, decks, ground, public_roads, *, motorway=None):
     """Return canonical surviving centre lines for both lot access and rendering."""
     from grade_separation import clear_bridge_lane
 
@@ -122,6 +139,13 @@ def plan(ways, nodes, node_tags, gate_widths, view, buildings, clearance, decks,
                 style = "mesh"
             else:
                 style = "rails"
+        motorway_barrier = (motorway is not None and kind in ("guard_rail", "jersey_barrier") and
+                            motorway.near.intersects(source))
+        if motorway_barrier:
+            kind, style = motorway_material(kind, tags)
+            width, height = {"guard_rail": (.32, .76), "jersey_barrier": (.60, .88),
+                             "wall": DIMENSIONS["wall"]}[kind]
+            width = max(.15, min(1.5, measured_width(tags.get("width")) or width))
         height = min(4.2, max(.35, measured_width(tags.get("height")) or height))
         if kind in ("hedge","wall","retaining_wall"):
             width = min(2.4 if kind=="hedge" else 1.5, measured_width(tags.get("width")) or width)
@@ -148,6 +172,8 @@ def plan(ways, nodes, node_tags, gate_widths, view, buildings, clearance, decks,
             # classified as service roads. Public through roads always win.
             protected=unary_union([point.buffer(half+width/2+.08) for point,half in locked])
             surviving=surviving.difference(access_mask.difference(protected)).difference(road_mask)
+        if motorway_barrier:
+            surviving = motorway.protect_mapped(surviving, width)
         if surviving.is_empty:
             continue
         openings = [(Point(nodes[ref]),half) for ref,half in gates]
@@ -160,7 +186,7 @@ def plan(ways, nodes, node_tags, gate_widths, view, buildings, clearance, decks,
             surviving = clear_bridge_lane(surviving, decks, ground, width, height)
         segments = tuple(sorted(lines(surviving), key=lambda line:(source.project(line.interpolate(.5, normalized=True)), line.bounds)))
         if segments or gates:
-            barriers.append(Barrier(key,kind,source,segments,tuple(gates),width,height,style))
+            barriers.append(Barrier(key,kind,source,segments,tuple(gates),width,height,style,motorway_barrier))
     return barriers
 
 

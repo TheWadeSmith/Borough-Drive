@@ -89,7 +89,7 @@ def basement(kit, edge, step, data):
     for axis,width in data.get("basementWindows",[]):
         l,r = (axis-width/2)*kit.span,(axis+width/2)*kit.span
         sill,head = .19,step-.27
-        if head-sill<.36 or not clearance.window(edge,l-.03,r+.03,sill-.02,head+.02):
+        if head-sill<.36 or not clearance.window(edge,l-.03,r+.03,sill-.02,head+.02,observed=True):
             continue
         holes.append((l,r,sill,head))
         kit.block(l,r,sill,head,.075,.09,((54,62,66),23))
@@ -141,7 +141,7 @@ def build(edge, height, door, run, survey, group, face, entry_footprints=None):
             half = spec["width"]*kit.span/2
             l,r = axis-half,axis+half
             bottom = step if is_door else sill
-            if not is_door and not clearance.window(edge,l-.18,r+.18,bottom-.08,head+.18):
+            if not is_door and not clearance.window(edge,l-.18,r+.18,bottom-.08,head+.18,observed=True):
                 continue
             kit.block(cursor,l,lo,hi,.01,.26,field)
             kit.block(l,r,lo,bottom,.01,.26,field)

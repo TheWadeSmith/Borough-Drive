@@ -211,7 +211,8 @@ def run(c):
     if municipality:
         core_share(1)
         from municipal_map import build
-        build(c,streets,output,town_dir,municipality,source/"DiscoveredLandmarks")
+        build(c,streets,output,town_dir,municipality,source/"DiscoveredLandmarks",
+              water_plan=source/"municipal-water.json.gz",core_osm=osmfile)
         desc["name"]=municipality[0][:60]
     landmarks=streets.get("landmarks",[])
     desc["landmarkModels"]=sum(r["status"] in ("specific model","source-matched model") for r in landmarks)
@@ -231,6 +232,10 @@ def run(c):
                 for index in range(len(streets["town"]["pages"])):
                     archive.write(town_dir/f"{index}.bin",f"Town/{index}.bin")
                 archive.write(town_dir/"sources.json","Town/sources.json")
+                roadside=town_dir/"Roadside"
+                if (roadside/"Index.bin").is_file():
+                    for file in sorted(roadside.glob("*.bin")):
+                        archive.write(file,"Town/Roadside/"+file.name)
             for file in [source/"source-catalog.json",*source.glob("phl-*.json.gz")]:archive.write(file,"Sources/"+file.name)
             for file in source.glob("world-cover.*"):archive.write(file,"Sources/"+file.name)
             if (source/"global-footprints.json.gz").is_file():

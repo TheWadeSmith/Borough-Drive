@@ -2,7 +2,7 @@
 import hashlib,math,json
 from pathlib import Path
 from functools import lru_cache
-from shapely.geometry import Point,LineString,Polygon,MultiPolygon
+from shapely.geometry import Point,LineString,Polygon,MultiPolygon,MultiPoint
 from shapely.ops import unary_union,nearest_points,substring
 from shapely import affinity, get_coordinates
 from shapely.strtree import STRtree
@@ -55,7 +55,7 @@ def angle(v):return math.degrees(math.atan2(v[0],v[1]))
 def orient(deg):
     rad=math.radians(deg);return math.sin(rad),math.cos(rad)
 def labels(tags):return str(tags.get("amenity",""))+" "+str(tags.get("landuse",""))+" "+str(tags.get("shop",""))
-def fuel_under_roofs(all_polys,nodes,tags):
+def fuel_under_roofs(all_polys,nodes,tags,*,ownership=None):
     def public_fuel(t):
         return (t.get("amenity") == "fuel" and t.get("access") not in ("private", "no")
                 and not any(k in t for k in ("disused:amenity", "demolished:amenity", "abandoned:amenity")))
@@ -83,8 +83,10 @@ def fuel_under_roofs(all_polys,nodes,tags):
             isroof=(tag.get("building") in ("roof","canopy") or tag.get("building:part")=="roof"
                     or (own_shape and (tag.get("building") == "pavilion" or profile_for(key, t))))
             if not isroof and not (tag.get("building")=="yes" and poly.covers(p) and any(4<q.distance(poly)<60 for q in shops) and not tag.get("building:levels") and axes(poly)[1]/axes(poly)[2]>2):continue
-            matches.append((-1 if own_shape and isroof else 0 if poly.covers(p) else poly.distance(p)+1,str(k),poly,isroof))
+            matches.append((-1 if own_shape and isroof else 0 if poly.covers(p) else poly.distance(p)+1,str(k),poly,isroof,tag))
         roof=min(matches,key=lambda a:a[:2]) if matches else None
+        if roof is not None and ownership is not None:
+            ownership.match(key,roof[1],roof[4],roof[2])
         result.append((key,t,p,None if not roof else roof[2],"mapped roof" if roof and roof[3] else "mapped footprint over fuel point, with separate shop" if roof else None))
     return result
 
@@ -115,13 +117,20 @@ def ground_fit(ground,c,v):
 @lru_cache(maxsize=1)
 def art():return json.loads(Path(__file__).with_name("forecourt-parts.json").read_text())
 COLORS=dict(concrete=(154,151,142),steel=(139,145,145),porcelain=(222,221,211),charcoal=(52,54,55),screen=(40,59,59),safety=(210,168,56),glass=(86,111,116),light=(238,229,189),trim=(127,76,61),hose=(38,38,37))
-def part(name,c,v,y,scale,ground,group,face,collision=True):
+def part(name,c,v,y,scale,ground,group,face,collision=True,*,nav=None):
     side=(v[1],-v[0]);g=group("Fuel "+name,c,collision);datum=ground.height(*c)+.17
+    footprint=set() if nav is not None else None
     for material,verts in art()[name]:
         xyz=[]
         for x,z,h in verts:
             xx,zz=add(add(c,side,x*scale[0]),v,z*scale[1]);xyz.append((xx,datum+y+h*scale[2],zz))
         face(g,xyz,[(a[0],a[2]+a[1]) for a in xyz],COLORS[material],0,[0,2,1],world_space=True)
+        if footprint is not None:
+            footprint.update((x,z) for x,_,z in xyz)
+    if footprint:
+        hull=MultiPoint(sorted(footprint)).convex_hull
+        if hull.geom_type=="Polygon":
+            nav.append(hull)
 def reading(poly, tags, landmarks):
     if any(poly.distance(p)<5 for p,_ in landmarks["public"]):return "municipal"
     name=tags.get("name","").lower()
@@ -400,14 +409,95 @@ def stripe_direction(poly,cover):
         if any(all(n+k in intervals for k in range(4)) for n in intervals):return v
     return None
 
-def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=()):
+def forecourt_obstacles(all_polys,water,shells):
+    return join([water,shells,*[p for _,t,p in all_polys if t.get("amenity") in ("loading_dock","marketplace")
+                              or t.get("highway")=="pedestrian" or t.get("place")=="square"
+                              or t.get("landuse") in ("grass","meadow") or t.get("leisure")=="garden"]])
+
+
+def forecourt_placement(site,match,all_polys,view,origin,scale,cover,
+                        evidence,public_roads,pavement,shells,forbidden,grass):
+    key,t,p,roof,basis=site
+    profile=profile_for(key,t)
+    store=match[1] if match else None
+    observed_parcel=curated_parcels(profile,origin,scale,roof,store)
+    lot=observed_parcel if observed_parcel is not None else next(
+        (poly for poly,_ in evidence["parcels"] if poly.covers(p)),None)
+    bounded=lot is not None
+    if lot is None:
+        lot=next((g for _,tg,g in all_polys
+                  if tg.get("amenity")=="fuel" and not (tg.get("building") or tg.get("building:part"))
+                  and g.covers(p)),None)
+    if lot is None:
+        if roof is not None and cover.rgb is not None:
+            # Some stations tag the canopy itself as amenity=fuel. Its roof
+            # cannot also be the extent of the ground forecourt.
+            lot=roof.buffer(13).intersection(p.buffer(39))
+        else:
+            lot=p.buffer(28) if roof is None else roof.buffer(4)
+    lot=lot.intersection(view).intersection(p.buffer(96))
+    if roof is None and (store is None or not bounded):
+        return None
+    if roof is None:
+        near=min(public_roads,key=lambda a:a[2].distance(p))[2]
+        v=line_dir(near,near.project(p))
+        c=coord(p)
+        length,depth=12,7.5
+        roof=rect(c,v,depth,length)
+        basis="inferred inside parcel"
+    else:
+        c=coord(roof.centroid)
+        v,length,depth=axes(roof)
+    if (not view.covers(roof) or roof.intersection(shells).area>roof.area*.05
+            or (basis=="inferred inside parcel" and not lot.covers(roof))):
+        return None
+    yard=lot.difference(forbidden.union(pavement))
+    if not grass.is_empty:yard=yard.difference(grass.difference(roof).buffer(.15))
+    yard_parts=polygons(yard);yard=max(yard_parts,key=lambda q:q.intersection(roof).area,default=Polygon())
+    if yard.is_empty:return None
+    return roof,basis,lot,observed_parcel,bounded,yard,c,v,length,depth
+
+
+def plan_mapped_forecourts(stations,ownership,all_polys,roads,view,water,buildings,origin,scale,cover,
+                           evidence,station_stores,landmarks,grass):
+    """Admit mapped roofs before generic buildings publish solids or render."""
+    if not ownership.matches:
+        return {}
+    public=[a for a in roads if a[1].get("highway") not in
+            ("service","pedestrian","footway","cycleway","steps","path","track")]
+    if not public:
+        return {}
+    candidates=[site for site in stations if site[0] in ownership.matches and view.covers(site[2])
+                and view.covers(site[3]) and not landmarks.owns(site[3])]
+    if not candidates:
+        return {}
+    context=join(site[2].buffer(96).union(site[3]) for site in candidates)
+    is_roof=ownership.shell_filter(candidates={site[0] for site in candidates})
+    shells=join(p for key,t,p in buildings if t.get("building") not in ("roof","canopy")
+                and p.intersects(context) and not is_roof(key,t,p))
+    local_polys=[row for row in all_polys if row[2].intersects(context)]
+    forbidden=forecourt_obstacles(local_polys,water,shells)
+    pavement=join(line.buffer(w/2) for _,_,line,w,_ in public if line.distance(context)<=w/2)
+    result={}
+    # A fuel-tagged roof wins over a second node referring to the same physical roof.
+    for site in sorted(candidates,key=lambda s: ownership.matches.get(s[0],("",))[0].partition("/")[2] != s[0]):
+        key=site[0]
+        placement=forecourt_placement(site,station_stores.get(key),all_polys,view,origin,scale,cover,
+                                      evidence,public,pavement,shells,forbidden,grass)
+        if placement is not None and ownership.plan(key):
+            result[key]=placement
+    return result
+
+
+def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=(),*,mapped_forecourts=None,ownership=None,nav=None,grass=None):
     evidence=evidence if evidence is not None else collect(origin,scale,view)
     lots=[];cars=[];stations_out=[];garages=[];used=OccupiedShapes();stalls=[];keep=OccupiedShapes()
     roof_shapes={roof.wkb for _,_,_,roof,_ in stations if roof is not None}
-    shells=join(p for _,t,p in buildings if t.get("building") not in ("roof","canopy") and p.wkb not in roof_shapes)
+    shells=join(p for _,t,p in buildings if t.get("building") not in ("roof","canopy")
+                and (mapped_forecourts is not None or p.wkb not in roof_shapes))
     if station_stores is None:
         station_stores=store_matches(stations,buildings,evidence["parcels"])
-    forbidden=join([water,shells,*[p for _,t,p in all_polys if t.get("amenity") in ("loading_dock","marketplace") or t.get("highway")=="pedestrian" or t.get("place")=="square" or t.get("landuse") in ("grass","meadow") or t.get("leisure")=="garden"]])
+    forbidden=forecourt_obstacles(all_polys,water,shells)
     sidewalks=[]
     for tag,refs in ways.values():
         if tag.get("footway")!="sidewalk" or tag.get("bridge")=="yes" or tag.get("tunnel")=="yes":continue
@@ -444,8 +534,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
     pavement=join(road_pavement)
     vehicle_clearance=STRtree([*circulation,*road_pavement])
     accessmask=join([*[Point(nodes[k]).buffer(4) for k,t in node_tags.items() if k in nodes and (t.get("highway") in ("crossing","bus_stop") or t.get("amenity") in ("loading_dock","fire_hydrant") or t.get("parking_space") in ("disabled","access_aisle"))],*[p.buffer(2.2) for p,_ in evidence["access"]],*[p.buffer(.8) for _,t,p in all_polys if t.get("parking_space") in ("disabled","access_aisle","loading") or t.get("access:aisle")=="yes"]])
-    grass=Polygon()
-    if cover.rgb is not None:grass=cover.vegetation()
+    if grass is None:grass=cover.vegetation() if cover.rgb is not None else Polygon()
     def surface(layer,geom,h,tint):
         for p in polygons(geom):flat(layer,p,h,tint,0 if layer=="Parking stall paint" else 4,False)
     def car(c,v,key,role,lot,occupancy):
@@ -473,42 +562,20 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
     sitepads=[]
     for key,t,p,roof,basis in stations:
         if not view.covers(p) or not public_roads:continue
-        profile=profile_for(key,t)
-        reviewed_site=germantown_canopy(key,t)
         match=station_stores.get(key)
         store=match[1] if match else None
-        observed_parcel=curated_parcels(profile,origin,scale,roof,store)
-        lot=observed_parcel if observed_parcel is not None else next(
-            (poly for poly,_ in evidence["parcels"] if poly.covers(p)),None)
-        bounded=lot is not None
-        if lot is None:
-            lot=next((g for _,tg,g in all_polys
-                      if tg.get("amenity")=="fuel" and not (tg.get("building") or tg.get("building:part"))
-                      and g.covers(p)),None)
-        if lot is None:
-            if roof is not None and cover.rgb is not None:
-                # Some stations tag the canopy itself as amenity=fuel. Its roof
-                # cannot also be the extent of the ground forecourt.
-                lot=roof.buffer(13).intersection(p.buffer(39))
-            else:
-                lot=p.buffer(28) if roof is None else roof.buffer(4)
-        lot=lot.intersection(view).intersection(p.buffer(96))
-        if roof is None and (store is None or not bounded):
+        if roof is not None and mapped_forecourts is not None:
+            placement=mapped_forecourts.get(key)
+        else:
+            placement=forecourt_placement((key,t,p,roof,basis),match,all_polys,view,origin,scale,cover,
+                                          evidence,public_roads,pavement,shells,forbidden,grass)
+        if placement is None:
             stations_out.append(dict(id=key,point=coord(p),layout="fuel location only",source="OSM",name=""));continue
-        road=min(public_roads,key=lambda a:a[2].distance(p));near=road[2];v=axes(roof)[0] if roof is not None else line_dir(near,near.project(p))
-        c=coord(roof.centroid if roof is not None else p);length=axes(roof)[1] if roof is not None else 12;depth=axes(roof)[2] if roof is not None else 7.5
+        roof,basis,lot,observed_parcel,bounded,yard,c,v,length,depth=placement
+        profile=profile_for(key,t)
+        reviewed_site=germantown_canopy(key,t)
         truck=t.get("hgv")=="designated" or t.get("fuel:hgv_diesel")=="yes"
-        variant="truck diesel" if truck else "compact" if length<19 else "convenience" if store is not None else "independent"
-        if roof is None:
-            roof=rect(c,v,depth,length)
-            basis="inferred inside parcel"
-        if (not view.covers(roof) or roof.intersection(shells).area>roof.area*.05
-                or (basis=="inferred inside parcel" and not lot.covers(roof))):
-            stations_out.append(dict(id=key,point=coord(p),layout="fuel location only",source="OSM",name=""));continue
-        yard=lot.difference(forbidden.union(pavement))
-        if not grass.is_empty:yard=yard.difference(grass.difference(roof).buffer(.15))
-        yard_parts=polygons(yard);yard=max(yard_parts,key=lambda q:q.intersection(roof).area,default=Polygon())
-        if yard.is_empty:continue
+        variant="truck diesel" if truck else "compact" if length<19 else "convenience" if match is not None else "independent"
         # Filter before ranking or de-duplicating the candidate curb cuts.
         context=yard.buffer(84)
         yard_barriers=local_shapes(barrier_index, context)
@@ -573,6 +640,14 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                     catalog.include_object(donor[0])
                     canopy_profile="reviewed three-island canopy"
                     surveyed_islands=layout
+                    if nav is not None:
+                        x,z=mapped_center
+                        a,b=v
+                        for left,near,right,far in canopy_supports(donor):
+                            nav.append(Polygon([
+                                (x+a*u*length-b*w*depth,z+b*u*length+a*w*depth)
+                                for u,w in ((left,near),(right,near),(right,far),(left,far))
+                            ]))
         if not surveyed_islands:
             if profile or (basis and roof.area < .94*roof.minimum_rotated_rectangle.area):
                 from shapely.geometry.polygon import orient as ccw
@@ -613,15 +688,15 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                           for pos in entry_positions)]
         reserved_stops=[]
         for i,pp,_ in installable:
-            part("dispenser",pp,pumpdir,.20,(1,1,1),ground,group,face)
+            part("dispenser",pp,pumpdir,.20,(1,1,1),ground,group,face,nav=nav)
             installations.append(pp)
             if not surveyed_islands:
                 part("island",pp,pumpdir,0,(1,1,1),ground,group,face)
                 # Match the column to the canopy datum at the local terrain height.
                 support=add(pp,pumpdir,1.43)
                 rise=ground.height(*c)+height-ground.height(*support)-.20
-                if rise>1:part("column",support,pumpdir,.2,(1,1,rise),ground,group,face)
-                for sign in (-1,1):part("bollard",add(pp,pumpdir,sign*2.08),pumpdir,.20,(1,1,1),ground,group,face)
+                if rise>1:part("column",support,pumpdir,.2,(1,1,rise),ground,group,face,nav=nav)
+                for sign in (-1,1):part("bollard",add(pp,pumpdir,sign*2.08),pumpdir,.20,(1,1,1),ground,group,face,nav=nav)
                 lamp=add(pp,v,1.75)
                 if roof.covers(rect(lamp,v,.47,.70)):
                     lamp_height=ground.height(*c)+height-ground.height(*lamp)-.02
@@ -672,7 +747,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                 vec=unit(coord(nearest_points(Point(base),frontage)[1]),base)
                 # The panel's long axis is parallel to the road, facing traffic.
                 vec=(vec[1],-vec[0])
-                part("pylon",base,vec,0,(1,1,1),ground,group,face);signpos=base
+                part("pylon",base,vec,0,(1,1,1),ground,group,face,nav=nav);signpos=base
         if store is not None:
             ring=list(store.exterior.coords)
             existing=(store_doors or {}).get(store.wkb)
@@ -731,6 +806,10 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                            islandCount=len(surveyed_islands),supportCount=9)
         if observed_parcel is not None:
             station.update(parcelReference=PARCEL_SOURCE,parcelIds=profile.parcel_ids)
+        if ownership is not None:
+            ownership.commit(key)
+            if key in ownership.emitted:
+                station["roofFeature"]=ownership.emitted[key][0]
         stations_out.append(station)
         sitepads.append(yard)
     lot_taken=Polygon()

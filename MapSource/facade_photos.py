@@ -12,7 +12,9 @@ import ipaddress
 import socket
 import numpy as np
 from PIL import Image
+from shapely import get_coordinates
 from shapely.geometry import Point,LineString
+from opening_clearance import ROOF_MARGIN
 from shapely.strtree import STRtree
 
 PAN="https://api.panoramax.xyz/api/search"
@@ -21,6 +23,25 @@ LICENSES={"ETALAB-2.0":"https://www.etalab.gouv.fr/licence-ouverte-open-licence/
           "CC0-1.0":"https://creativecommons.org/publicdomain/zero/1.0/",
           "CC-BY-4.0":"https://creativecommons.org/licenses/by/4.0/",
           "CC-BY-SA-4.0":"https://creativecommons.org/licenses/by-sa/4.0/"}
+
+def minimum_ray_target(solids, ray, eye_y, roof_top):
+    """Lowest target height whose sightline clears all known roof bounds."""
+    minimum = -math.inf
+    for i in solids.query(ray, predicate="intersects"):
+        footprint = solids.geometries[i]
+        roof = roof_top(footprint)
+        if roof is None:
+            return math.inf
+        delta = roof + ROOF_MARGIN - eye_y
+        for pt in get_coordinates(ray.intersection(footprint)):
+            distance = ray.project(Point(pt))
+            if distance < .01:
+                if delta >= 0:
+                    return math.inf
+                continue
+            minimum = max(minimum, eye_y + delta * ray.length / distance)
+    return minimum
+
 
 def public_image_url(url):
     dest=urlparse(url)
@@ -359,7 +380,7 @@ class FacadePhotos:
                     clipped=on_edge(survey,edge,axis)
                     if clipped:self.rows.append(({},building,clipped))
 
-    def wall(self,building,edges,top,base,partial=False,low=.24,whole_wall=None,blockers=None,excluded_eyes=()):
+    def wall(self,building,edges,top,base,partial=False,low=.24,whole_wall=None,blockers=None,excluded_eyes=(),*,roof_top=None):
         limit=96 if self.quick else 2400
         if not self.photos or len(self.rows)>=(24 if self.quick else 550) or self.attempts>=limit:return
         candidates=[]
@@ -375,23 +396,31 @@ class FacadePhotos:
                     if offset<1.65 or offset/distance<.28 or distance/length>2.7:continue
                 elif distance<4 or offset/distance<(.40 if partial else .64) or distance/length>(6.5 if partial else 4.):continue
                 solids=self.solids if blockers is None else blockers
-                if any(len(solids.query(LineString([(camera.x,camera.y),tuple(a+(b-a)*t+np.array((nx,nz))*.35)]),predicate="intersects")) for t in (.12,.5,.88)):continue
+                rays=[LineString([(camera.x,camera.y),tuple(a+(b-a)*t+np.array((nx,nz))*.35)]) for t in (.12,.5,.88)]
                 cam=self.photos[idx]
+                crop_low=low
+                if roof_top is None:
+                    if any(len(solids.query(ray,predicate="intersects")) for ray in rays):continue
+                else:
+                    eye_y=self.ground.measured_height(camera.x,camera.y)+cam.get("eyeHeight",1.9)
+                    crop_low=max(low,max(minimum_ray_target(solids,ray,eye_y,roof_top) for ray in rays)-base)
+                    edge_top=top(a,b) if callable(top) else top
+                    if edge_top-crop_low<2.15:continue
                 if cam["fov"]!=360:
                     angles=[(math.degrees(math.atan2(pt[0]-camera.x,pt[1]-camera.y))-cam["heading"]+180)%360-180 for pt in (a,b)]
                     if max(map(abs,angles))>cam["fov"]*.46:continue
-                candidates.append((distance/length+distance*.016,int(idx),a,b,nx,nz))
+                candidates.append((distance/length+distance*.016,int(idx),a,b,nx,nz,crop_low))
         from survey_camera import WallView
         from facade_stereo import recover,W,H
         ranked=sorted(candidates,key=lambda item:(0 if "local" in self.photos[item[1]] else 1,item[0]))
         import cv2
         from photo_filter import obstacles,clear_rectangle
         primary=[item for item in ranked if all(self.points.geometries[item[1]].distance(previous)>2.8 for previous in excluded_eyes)]
-        for _,idx,a,b,nx,nz in primary[:12]:
+        for _,idx,a,b,nx,nz,lo in primary[:12]:
             if self.attempts>=limit:return
             pix=self.pixels(idx)
             if pix is None:continue
-            camera=self.points.geometries[idx];cam=self.photos[idx];lo=low;length=math.dist(a,b)
+            camera=self.points.geometries[idx];cam=self.photos[idx];length=math.dist(a,b)
             edge_top=top(a,b) if callable(top) else top
             h=edge_top-lo
             if h<2.15:continue
@@ -409,7 +438,7 @@ class FacadePhotos:
             if occlusion.mean()>.28 or crop.std(axis=(0,1)).mean()<14:continue
             mid=(a+b)/2
             def supporting_views():
-                other=[j for _,j,aa,bb,_,_ in ranked if j!=idx and 1.<=self.points.geometries[j].distance(camera)<=min(18.,length*1.7) and np.array_equal(a,aa) and np.array_equal(b,bb)]
+                other=[j for _,j,aa,bb,_,_,peer_low in ranked if j!=idx and peer_low<=lo+.001 and 1.<=self.points.geometries[j].distance(camera)<=min(18.,length*1.7) and np.array_equal(a,aa) and np.array_equal(b,bb)]
                 if self.quick and cam.get("sequence"):
                     other=[j for j in other if self.photos[j].get("sequence")==cam["sequence"]]
                 other.sort(key=lambda j:(self.photos[j].get("sequence")!=cam.get("sequence"),abs(self.points.geometries[j].distance(camera)-4.5)))
@@ -440,7 +469,8 @@ class FacadePhotos:
                 paint=parts.get("paint",[])
                 full_field=bool(model["planeFit"] and parts.get("fieldSurface") and len(paint)>=4
                                 and paint[-1][0]-paint[0][0]>=parts["width"]*.70)
-                if len(measured)<(2 if model["planeFit"] else 3) and not full_field and not parts.get("shopField"):continue
+                minimum_parts=(1 if roof_top else 2) if model["planeFit"] else 3
+                if len(measured)<minimum_parts and not full_field and not parts.get("shopField"):continue
                 info=dict(credit(cam),supportingViews=[credit(c) for c in model["sources"]],
                     registeredViews=1+len(model["sources"]),openingCandidates=len(measured),
                     palette=palette,candidateRects=model["openings"],openingProfiles=model["shaped"],
@@ -475,7 +505,7 @@ class FacadePhotos:
             mask_view=None
             if cam["fov"]!=360:
                 mask_view=WallView(self.blocked(idx),cam,view.eye,view.a,view.a+view.span,view.base,h)
-            info["parts"]=survey(view,model["peer"],full_edge,base+.16,base+full_height,mask_view)
+            info["parts"]=survey(view,model["peer"],full_edge,base+(lo if roof_top else .16),base+full_height,mask_view)
             self.rows.append((sign,building,info))
             return (tuple(a),tuple(b)),cam["page"]
 
