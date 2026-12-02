@@ -13,6 +13,9 @@ def address_key(number, street):
     return " ".join([str(number).lower().lstrip("0")] + [abbreviations.get(w,w) for w in words])
 
 
+PUNCHED_MASONRY_SURFACES = frozenset(("brick", "stone", "limestone", "sandstone", "brownstone"))
+
+
 def surface(label):
     term = label.lower()
     if "brick" in term: return "brick"
@@ -55,7 +58,7 @@ class FacadeSurvey:
                 if len(near)==1:self.entrances[main[near[0]][0]].add(addr)
         self.matched = {}
 
-    def read(self, key, tags, poly):
+    def read(self, key, tags, poly, tenant_addresses=()):
         row = self.by_bin.get(tags.get("nycdoitt:bin"))
         if row:
             finishes = [row.get(k,"") for k in ("mat_prim","mat_sec","mat_third")]
@@ -72,13 +75,23 @@ class FacadeSurvey:
             if not candidates:
                 candidates=list(self.points.query(poly,predicate="contains"))
                 match="parcel point inside footprint"
-            if not candidates: return {}
+            if not candidates and not tenant_addresses:return {}
             rows=[self.rows[i] for i in candidates]
-            walls={r["wall"] for r in rows if surface(r.get("wall",""))}
+            wall_labels={label for r in rows if (label := (r.get("wall") or "").strip())}
+            walls={label for label in wall_labels if surface(label)}
             uses={r.get("use","") for r in rows}
             styles={r["style"] for r in rows if r.get("style")}
-            info=dict(wall=next(iter(walls)) if len(walls)==1 else "",use=next(iter(uses)) if len(uses)==1 else "",style=next(iter(styles)) if len(styles)==1 else "",source=self.source,match=match)
-        if info.get("wall") or info.get("use"):
+            info=dict(wall=next(iter(walls)) if len(wall_labels)==1 and walls else "",use=next(iter(uses)) if len(uses)==1 else "",style=next(iter(styles)) if len(styles)==1 else "",source=self.source)
+            if candidates:info["match"]=match
+            if len(walls)>1 and all(surface(label) in PUNCHED_MASONRY_SURFACES for label in wall_labels):
+                info["masonryOpeningAgreement"]=sorted(walls)
+            if not wall_labels and len(tenant_addresses)==1:
+                tenant_rows=[self.rows[i] for i in self.by_address.get(next(iter(tenant_addresses)),())
+                             if self.points.geometries[i].distance(poly)<=6]
+                tenant_walls={r["wall"] for r in tenant_rows if surface(r.get("wall",""))}
+                if len(tenant_walls)==1:
+                    info.update(tenantWall=tenant_walls.pop(),tenantWallMatch="verified mapped tenant address")
+        if info.get("wall") or info.get("use") or info.get("tenantWall") or info.get("masonryOpeningAgreement"):
             self.matched[key]=info
         return info
 

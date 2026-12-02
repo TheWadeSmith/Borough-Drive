@@ -697,12 +697,12 @@ stone=["dfc6a3","d3bfaa","c6bbad","dbc8b3","cab599","d4c6b4"]
 brick=["c08468","b77a60","c6967e","c99d82","b58d76"]
 glass=["a2b4b9","abbfc2","a2b6bf","b0bdc4"]
 from roof_forms import build as build_roof,roof_color,roof_finish,FINISH_TONES,CONCRETE,SHAPES,bearing
-from upper_facades import build as upper_bays
+from upper_facades import build as upper_bays, punched_masonry_sash
 from street_carpentry import byerly_upper
 from building_evidence import matched as match_evidence, LOWER_REGENT, QUADRANT, LISTINGS
 from roof_heights import Heights
 from street_fronts import Frontages, delmonico_porch
-from facade_records import FacadeSurvey, landmark_for, surface as survey_surface
+from facade_records import FacadeSurvey, address_key, landmark_for, surface as survey_surface
 from shapely.strtree import STRtree
 display_footprints=STRtree([p for _,tag,p in all_polys if tag.get("advertising")=="screen" and tag.get("support")=="wall_mounted"])
 from area_surveys import region as survey_region
@@ -736,6 +736,19 @@ wall_estimates = {site["osm"]:site["wallToneEstimate"] for site in
 tenants=collections.defaultdict(list)
 for sign in shop_signs:
     if sign.get("building"):tenants[sign["building"]].append(sign)
+
+def tenant_wall_addresses(signs, outline):
+    addresses=set()
+    for sign in signs:
+        origin=sign.get("sourceOsm","")
+        if not origin.startswith("node/"):continue
+        uid=origin[5:]
+        tags=node_tags.get(uid,{})
+        if (uid in nodes and tags.get("addr:housenumber") and tags.get("addr:street")
+                and tags.get("level","0") in ("0","") and tags.get("location")!="underground"
+                and outline.covers(Point(nodes[uid]))):
+            addresses.add(address_key(tags["addr:housenumber"],tags["addr:street"]))
+    return addresses
 parcel_records={}
 part_records={}
 foundation_fronts=[]
@@ -1016,7 +1029,7 @@ for building_index,(key,t,p) in enumerate(buildings):
         structure_ground=None;continue
     kind=2 if tall>66 and rng.random()<.48 else (3 if tall<30 and rng.random()<.65 else 1)
     color=rgb(rng.choice({1:stone,2:glass,3:brick}[kind]))
-    facade_record=survey.read(key,t,p)
+    facade_record=survey.read(key,t,p,tenant_wall_addresses(tenants.get(key,()),p) if custom else ())
     identity=t.get("_osm","way/"+key)
     landmark,documented,pigment_ref=landmark_for(identity,t)
     listing=t.get("ref:GB:nhle") or facts.get("listing") or LISTINGS.get(identity)
@@ -2112,8 +2125,24 @@ for building_index,(key,t,p) in enumerate(buildings):
                 if not front or party or (a,b) in documented_upper or len(display_footprints.query(LineString([a,b]),predicate="dwithin",distance=.75)):continue
                 edge_top=frontage_heights.get((a,b),wall_top)
                 if plan.get("construction") in ("factory","powerhouse") and (a,b)==plan["primary"] and not landmark and not reference_models.get(key) and not observed_faces and not contained and PLAY.covers(p.representative_point()) and wall_top>=6:continue
-                count=upper_bays(a,b,start,edge_top,floors,bay_width,surface_kind,color,period,group,face,profile,base-wall_top,storey_pitch,wall_plans.get((a,b)) if not landmark else None)
+                edge=(a,b)
+                # Coarse parcel agreement and tenant records inform sash proportions only.
+                tenant_wall=facade_record.get("tenantWall","")
+                masonry_agreement=facade_record.get("masonryOpeningAgreement")
+                evidence=facade_record.get("wall") or t.get("building:material","") or tenant_wall
+                sash_material=surface or survey_surface(tenant_wall)
+                punched=(custom and not (landmark or profile or schedule or reference_models.get(key)
+                                         or edge in observed_faces or edge in face_finishes)
+                         and punched_masonry_sash(sash_material,plan.get("construction"),floors,math.dist(a,b),
+                                                 any(party for _,party in original_edges.values()),evidence,
+                                                 bool(historic.get("build_type")),masonry_agreement=bool(masonry_agreement)))
+                count=upper_bays(a,b,start,edge_top,floors,bay_width,surface_kind,color,period,group,face,profile,base-wall_top,storey_pitch,wall_plans.get(edge) if not landmark else None,punched=punched)
                 if count:
+                    if punched:
+                        record.setdefault("inferredUpperSash",[]).append(dict(edge=edge,count=count,
+                            source=historic.get("source") or (facade_record.get("source")
+                                if facade_record.get("wall") or tenant_wall or masonry_agreement else "mapped building material"),
+                            basis="compact recessed sash proportions inferred for ordinary masonry"))
                     tile=(math.floor((a[0]+b[0])/192),math.floor((a[1]+b[1])/192))
                     window_tiles[tile][key]+=count
     if (plan and not landmark and not small_house and not reference_models.get(key) and not contained
