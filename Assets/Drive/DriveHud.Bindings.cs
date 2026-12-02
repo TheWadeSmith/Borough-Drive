@@ -33,7 +33,7 @@ public partial class DriveHud
                 break;
             case 1:
                 Binding("Walk / look","WASD / mouse","Left stick / right stick");
-                Binding("Sprint","Shift","L3");
+                Binding("Sprint / jump","Shift / Space","L3 / R3");
                 Binding("Driver door / passenger door","F / G",west+" / D-pad up");
                 Binding("Leave passenger seat / request stop","G","D-pad up");
                 Binding("Passenger camera","C",east);

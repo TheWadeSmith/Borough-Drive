@@ -1,5 +1,6 @@
 """Grade-separated pedestrian decks shared by rendering, collision and navigation."""
 import math
+from collections import defaultdict
 from shapely.geometry import LineString
 from shapely.strtree import STRtree
 from mapped_ground import measured_width
@@ -12,11 +13,23 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
         if len(pts)>1:walks.append(LineString(pts))
     tree=STRtree(walks);road_tree=STRtree([ls for _,t,ls,_,_ in roads if t.get("layer","0")=="0"])
     decks=[]
+    spans=[]
+    ends=defaultdict(list)
     for key,(tags,refs) in ways.items():
         if tags.get("bridge") in (None,"no") or tags.get("highway") not in ("footway","cycleway","path","steps","pedestrian"):continue
         if tags.get("access") in ("private","no") or tags.get("foot") in ("no","private") or any(n not in nodes for n in refs) or len(refs)<2:continue
         line=LineString([nodes[n] for n in refs])
-        if not view.intersects(line) or not 1.5<line.length<300:continue
+        if not view.intersects(line) or not .30<line.length<300:continue
+        width=measured_width(tags.get("width")) or (2.4 if tags.get("highway")=="cycleway" else 1.8)
+        spans.append((tags,refs,line,width))
+        for ref,at,out in ((refs[0],0,min(.4,line.length)),
+                           (refs[-1],line.length,max(0,line.length-.4))):
+            p=line.interpolate(at);q=line.interpolate(out)
+            mag=p.distance(q)
+            if mag>.001:
+                ends[ref].append(((q.x-p.x)/mag,(q.y-p.y)/mag,width,tags.get("layer","0")))
+
+    for tags,refs,line,width in spans:
         start,end=ground.height(*line.coords[0]),ground.height(*line.coords[-1])
         clear=[]
         for index,height in ((road_tree,4.65),(tree,2.55)):
@@ -46,7 +59,6 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
             for (a,lo),(b,hi) in zip(knots,knots[1:]):
                 if d<=b:return lo+(hi-lo)*((d-a)/max(.001,b-a))+.12
             return end+.12
-        width=measured_width(tags.get("width")) or (2.4 if tags.get("highway")=="cycleway" else 1.8)
         samples=sorted(set([line.project(line.interpolate(i*line.length/math.ceil(line.length/1.5))) for i in range(math.ceil(line.length/1.5)+1)]+[a for a,_ in knots]))
         prev=None
         for d in samples:
@@ -54,6 +66,18 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
             length=a.distance(b)
             if length<.001:continue
             nx,nz=(b.y-a.y)/length,-(b.x-a.x)/length
+            if d < 1e-6 or line.length-d < 1e-6:
+                # Two aligned spans sharing an OSM endpoint use the same edge
+                # section. Leave genuine junctions and sharp turns independent.
+                ref=refs[0] if d < 1e-6 else refs[-1]
+                incident=ends[ref]
+                if len(incident)==2:
+                    (ax,az,wa,la),(bx,bz,wb,lb)=incident
+                    if la==lb and abs(wa-wb)<.02 and ax*bx+az*bz<-.75:
+                        dx,dz=ax-bx,az-bz
+                        mag=math.hypot(dx,dz)
+                        if nx*dz-nz*dx<0:mag=-mag
+                        nx,nz=dz/mag,-dx/mag
             h=elevation(d)
             pair=[(p.x+side*nx*width*.5,h,p.y+side*nz*width*.5) for side in (-1,1)]
             if prev is not None:

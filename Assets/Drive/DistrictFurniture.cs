@@ -96,12 +96,16 @@ public sealed class DistrictFurniture : MonoBehaviour
         items[id]=new Item{prop=prop,basePoint=prop.transform.position,limit=Strength(kind)};
         var tile=prop.AddComponent<FurnitureTile>();tile.district=this;tile.standalone=id;
     }
-    internal void AddSignal(GameObject mast,Action extinguish)=>Append(mast,5,extinguish);
-    internal void AddSignPost(GameObject post)=>Append(post,3,null);
-    // IDs follow call order, which matches on both peers because placement is deterministic.
-    void Append(GameObject prop,int limit,Action extinguish){
-        var tile=prop.AddComponent<FurnitureTile>();tile.district=this;tile.standalone=items.Count;
-        items.Add(new Item{prop=prop,basePoint=prop.transform.position,limit=limit,extinguish=extinguish});
+    internal int ReserveRoadFixtures(int count){
+        int first=items.Count;
+        for(int i=0;i<count;i++)items.Add(new Item());
+        return first;
+    }
+    internal void AddSignal(GameObject mast,int id,Action extinguish)=>SetRoadFixture(mast,id,5,extinguish);
+    internal void AddSignPost(GameObject post,int id)=>SetRoadFixture(post,id,3,null);
+    void SetRoadFixture(GameObject prop,int id,int limit,Action extinguish){
+        var tile=prop.AddComponent<FurnitureTile>();tile.district=this;tile.standalone=id;
+        items[id]=new Item{prop=prop,basePoint=prop.transform.position,limit=limit,extinguish=extinguish};
     }
     internal List<int> Nearby(Bounds bounds,string tile,bool signs){
         bounds.Expand(new Vector3(32,100,32));var list=new List<int>();

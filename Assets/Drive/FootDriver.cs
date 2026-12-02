@@ -64,6 +64,8 @@ public sealed partial class FootDriver : MonoBehaviour
     LineRenderer localTrace,remoteTrace;
     float hideLocal,hideRemote;
     Material trail;
+    const float JumpSpeed=5.6f;
+    float jumpPose;
     const int Solid=(1<<0)|(1<<2)|(1<<11)|(1<<12);
     public void Initialize(DistrictSession owner){
         session=owner;
@@ -160,6 +162,7 @@ public sealed partial class FootDriver : MonoBehaviour
         if(spark&&Time.unscaledTime>=sparkEnd)spark.enabled=false;
         if(Time.unscaledTime>=hideLocal)localTrace.enabled=false;if(Time.unscaledTime>=hideRemote)remoteTrace.enabled=false;
         var car=session.Car;var k=Keyboard.current;var pad=Gamepad.current;
+        if(Mode!=DriverMode.Walking)jumpPose=0;
         if(session.Ready&&!car.Stored&&(car.Wear.State!=0||car.Condition<100)&&
            (Mode==DriverMode.Walking||Mode==DriverMode.Passenger)&&request==0&&
            !(session.Link.Together&&session.Link.Friend.ride==1)&&session.Crowd.SceneVacant(car.transform.position))
@@ -168,7 +171,7 @@ public sealed partial class FootDriver : MonoBehaviour
         if(Mode==DriverMode.Walking){
             if(Health==0){
                 controller.enabled=false;Holster();rig.DriverFall(fallImpulse,!session.Link.IsGuest);
-                Speed=0;planarVelocity=Vector3.zero;
+                Speed=0;vertical=0;jumpPose=0;planarVelocity=Vector3.zero;
                 if(!car.Paused&&!car.MapOpen&&(k?.rKey.wasPressedThisFrame==true||pad?.buttonNorth.wasPressedThisFrame==true))Revive();
                 return;
             }
@@ -215,9 +218,18 @@ public sealed partial class FootDriver : MonoBehaviour
         }
         bool braking=Vector3.Dot(planarVelocity,wish)<=0||wish.sqrMagnitude<planarVelocity.sqrMagnitude;
         planarVelocity=Vector3.MoveTowards(planarVelocity,wish,dt*(braking?26:sprint?21:14));
-        if(controller.isGrounded)vertical=-2;
+        if(controller.isGrounded&&vertical<=0){
+            var jumpKeys=Application.isFocused?k:DriveSmoke.CheckKeyboard;
+            bool jump=dt>0&&!choosing&&!car.AreaFormOpen&&
+                (jumpKeys?.spaceKey.wasPressedThisFrame==true||BoroughPad.Device?.rightStickButton.wasPressedThisFrame==true);
+            vertical=jump?JumpSpeed:-2;
+            jumpPose=jump?1:0;
+        }
         vertical=Mathf.Max(-24,vertical-18*dt);Vector3 before=actor.position;
-        controller.Move((planarVelocity+Vector3.up*vertical)*dt);
+        var contact=controller.Move((planarVelocity+Vector3.up*vertical)*dt);
+        if(vertical>0&&(contact&CollisionFlags.Above)!=0)vertical=0;
+        if(jumpPose>0)jumpPose=controller.isGrounded&&vertical<=0?0:
+            Mathf.Lerp(.15f,1,1-Mathf.Clamp01(Mathf.Abs(vertical)/JumpSpeed));
         Vector3 stride=Vector3.ProjectOnPlane(actor.position-before,Vector3.up);Speed=dt>.0001f?stride.magnitude/dt:0;
         if(controller.isGrounded){
             stepDistance+=stride.magnitude;
@@ -232,7 +244,11 @@ public sealed partial class FootDriver : MonoBehaviour
                 footsteps.PlayOneShot(pathStep?pathStep:ordinary,sprint?.31f:.22f);
             }
         }
-        phase=Mathf.Repeat(phase+stride.magnitude*(Mathf.PI*2/WalkerRig.Stride(Speed)),Mathf.PI*2);rig.Walk(phase,Speed,-.035f,true,0,actor.InverseTransformDirection(stride.normalized));
+        if(jumpPose>0)rig.Airborne(jumpPose);
+        else{
+            phase=Mathf.Repeat(phase+stride.magnitude*(Mathf.PI*2/WalkerRig.Stride(Speed)),Mathf.PI*2);
+            rig.Walk(phase,Speed,-.035f,true,0,actor.InverseTransformDirection(stride.normalized));
+        }
         bool attack=!choosing && (mouse?.leftButton.wasPressedThisFrame==true||pad?.rightTrigger.wasPressedThisFrame==true);
         if(Equipped==Weapon.Unarmed && session.Link.Together){
             if(attack)BeginSwing();
@@ -277,7 +293,7 @@ public sealed partial class FootDriver : MonoBehaviour
                 guess.y=map.ground.Height(guess.x,guess.z);
                 if(!NavMesh.SamplePosition(guess,out var hit,2,PedestrianCrowd.WalkOnly)||!Floor(hit.position,out var floor)||!Free(floor))continue;
                 if((floor-origin).sqrMagnitude<.65f)continue;
-                actor.position=floor;controller.enabled=true;vertical=-2;planarVelocity=Vector3.zero;Show("Moved to clear pavement");return true;
+                actor.position=floor;controller.enabled=true;vertical=-2;jumpPose=0;planarVelocity=Vector3.zero;Show("Moved to clear pavement");return true;
             }
             controller.enabled=true;Show("No clear pavement nearby");return false;
         }
@@ -313,7 +329,7 @@ public sealed partial class FootDriver : MonoBehaviour
                 message="Choose a clear walking surface.";return false;
             }
             controller.enabled=false;actor.position=floor;controller.enabled=true;
-            vertical=-2;Speed=0;planarVelocity=Vector3.zero;
+            vertical=-2;jumpPose=0;Speed=0;planarVelocity=Vector3.zero;
         }else if(Mode==DriverMode.Driving){
             if(!FindRoad(target,session.Car.ModelType,35,out var at,out var facing)){message="Choose a clear road.";return false;}
             session.Car.Unstuck(at,facing);
@@ -344,7 +360,7 @@ public sealed partial class FootDriver : MonoBehaviour
         }
         return found;
     }
-    public DriverPresence Snapshot()=>new DriverPresence{mode=Mode,carStored=session.Car.Stored,ride=Ride,request=request,ticket=ticket,vehicleRevision=requestedRevision,requestStop=StopRequested,position=Position,yaw=Heading,speed=Speed,seated=Seated,door=Door,shotEnd=lastShotEnd,aim=Time.time-swingAt<SwingDuration?swingAim:Time.time<flashUntil?lastDirection:Aim,parries=parries,aiming=Guarding||Focusing||Time.time<flashUntil,charging=Recharging,holstered=!Drawn,guestCarBlasts=GuestCarBlasts,collision=session.Car.collision,impact=session.Car.lastImpact,damageEpoch=session.Car.damageEpoch,hitEpoch=hitEpoch,hitTotal=hitTotal,katana=bladeDrawn,weapon=Equipped,swings=swingSequence,shots=Shots,revives=Revives,model=(byte)session.Car.ModelType,horn=session.Car.Honking,hp=(byte)Health,peerHp=(byte)PeerHealth,shield=Shield,peerShield=PeerShield};
+    public DriverPresence Snapshot()=>new DriverPresence{mode=Mode,carStored=session.Car.Stored,ride=Ride,request=request,ticket=ticket,vehicleRevision=requestedRevision,requestStop=StopRequested,position=Position,yaw=Heading,speed=Speed,seated=Seated,jumpPose=jumpPose,door=Door,shotEnd=lastShotEnd,aim=Time.time-swingAt<SwingDuration?swingAim:Time.time<flashUntil?lastDirection:Aim,parries=parries,aiming=Guarding||Focusing||Time.time<flashUntil,charging=Recharging,holstered=!Drawn,guestCarBlasts=GuestCarBlasts,collision=session.Car.collision,impact=session.Car.lastImpact,damageEpoch=session.Car.damageEpoch,hitEpoch=hitEpoch,hitTotal=hitTotal,katana=bladeDrawn,weapon=Equipped,swings=swingSequence,shots=Shots,revives=Revives,model=(byte)session.Car.ModelType,horn=session.Car.Honking,hp=(byte)Health,peerHp=(byte)PeerHealth,shield=Shield,peerShield=PeerShield};
     public void NewPeer(){peerSwingAt=peerGuardAt=-10;PeerHealth=100;peerShieldEnd=0;nextPeerFire=0;peerCharge=CellCapacity;peerLastShot=-10;}
     public void Revive(){
         if(Mode!=DriverMode.Walking||Health!=0)return;

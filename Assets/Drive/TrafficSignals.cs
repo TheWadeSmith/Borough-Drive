@@ -77,29 +77,43 @@ public sealed class TrafficSignals
         go.transform.localPosition=position;go.transform.localScale=size;go.GetComponent<Renderer>().sharedMaterial=mat;
         if(!solid){var col=go.GetComponent<Collider>();col.enabled=false;Object.Destroy(col);}return go;
     }
-    public TrafficSignals(Transform parent,RoadControl[] data,DistrictGround ground,DistrictFurniture furniture){
+    public TrafficSignals(Transform parent,RoadControl[] data,DistrictGround ground,DistrictFurniture furniture,SpeedLimitSign[] speedSigns){
         controls=data;lenses=new Renderer[data.Length][];current=new int[data.Length];masts=new GameObject[data.Length];
         var pole=Finish(new Color(.29f,.32f,.31f));var caseMat=Finish(new Color(.18f,.19f,.18f));var white=Finish(new Color(.85f,.84f,.76f));
         Color[] hues={new(.99f,.07f,.035f),new(1,.63f,.06f),new(.10f,.9f,.42f)};
         for(int j=0;j<3;j++){lit[j]=Finish(hues[j],.82f);unlit[j]=Finish(hues[j]*.17f);}
         var regulatory=new Material(Resources.Load<Shader>("RoadSignFace")){mainTexture=Resources.Load<Texture2D>("RegulatorySigns")};materials.Add(regulatory);
         var yieldFace=new Material(regulatory);materials.Add(yieldFace);regulatory.mainTextureScale=yieldFace.mainTextureScale=new Vector2(.5f,1);yieldFace.mainTextureOffset=new Vector2(.5f,0);
+        int first=furniture.ReserveRoadFixtures(data.Length+(speedSigns?.Length??0));
         for(int i=0;i<data.Length;i++){
             var c=data[i];var mast=new GameObject(c.kind==0?"Traffic light":c.kind==1?"Stop sign":"Yield sign").transform;
-            mast.SetParent(parent,false);mast.SetPositionAndRotation(new Vector3(c.poleX,ground.Height(c.poleX,c.poleZ)+.12f,c.poleZ),Quaternion.Euler(0,c.yaw,0));
-            float height=c.kind==0?3.95f:2.45f;
-            Part(mast,"Galvanized mast",PrimitiveType.Cylinder,Vector3.up*(height/2),new Vector3(.125f,height/2,.125f),pole,c.kind!=0);
+            var atPole=c.VisualPole;
+            mast.SetParent(parent,false);mast.SetPositionAndRotation(new Vector3(atPole.x,ground.Height(atPole.x,atPole.y)+.12f,atPole.y),Quaternion.Euler(0,c.yaw,0));
+            bool overhead=c.Overhead;
+            float headY=overhead?c.mastHeight:3.8f;
+            float height=overhead?headY+.86f:c.kind==0?3.95f:2.45f;
+            float diameter=overhead?.28f:.125f;
+            Part(mast,"Galvanized mast",PrimitiveType.Cylinder,Vector3.up*(height/2),new Vector3(diameter,height/2,diameter),pole,c.kind!=0);
             if(c.kind==0){
-                Part(mast,"Signal housing",PrimitiveType.Cube,new Vector3(0,3.8f,-.11f),new Vector3(.42f,1.12f,.28f),caseMat);
+                float headX=overhead?-c.mastSpan:0;
+                if(overhead){
+                    Part(mast,"Signal mast arm",PrimitiveType.Cylinder,new Vector3(headX*.5f,headY+.75f,0),
+                        new Vector3(.16f,c.mastSpan*.5f+.10f,.16f),pole).transform.localRotation=Quaternion.Euler(0,0,90);
+                    Part(mast,"Signal hanger",PrimitiveType.Cube,new Vector3(headX,headY+.64f,0),new Vector3(.12f,.26f,.12f),pole);
+                    Part(mast,"Signal backplate",PrimitiveType.Cube,new Vector3(headX,headY,.014f),new Vector3(.58f,1.28f,.055f),caseMat);
+                }
+                var head=new Vector3(headX,headY,-.11f);
+                Part(mast,"Signal housing",PrimitiveType.Cube,head,new Vector3(.42f,1.12f,.28f),caseMat);
                 lenses[i]=new Renderer[3];current[i]=-1;
-                for(int j=0;j<3;j++)lenses[i][j]=Part(mast,"Signal lens",PrimitiveType.Sphere,new Vector3(0,4.14f-j*.34f,-.26f),new Vector3(.255f,.255f,.08f),unlit[j]).GetComponent<Renderer>();
+                for(int j=0;j<3;j++)lenses[i][j]=Part(mast,"Signal lens",PrimitiveType.Sphere,new Vector3(headX,headY+(.34f-j*.34f),-.26f),new Vector3(.255f,.255f,.08f),unlit[j]).GetComponent<Renderer>();
                 var shaft=mast.gameObject.AddComponent<CapsuleCollider>();
-                shaft.center=Vector3.up*(height*.5f);shaft.height=height;shaft.radius=.075f;
+                shaft.center=Vector3.up*(height*.5f);shaft.height=height;shaft.radius=overhead?.14f:.075f;
                 var housing=mast.gameObject.AddComponent<BoxCollider>();
-                housing.center=new Vector3(0,3.8f,-.11f);housing.size=new Vector3(.42f,1.12f,.28f);
+                housing.center=head;housing.size=new Vector3(.42f,1.12f,.28f);
+                if(overhead)SignMount.CarvePost(mast.gameObject,.30f);
                 masts[i]=mast.gameObject;
                 int control=i;
-                furniture.AddSignal(mast.gameObject,()=>SetAspect(control,-1));
+                furniture.AddSignal(mast.gameObject,first+i,()=>SetAspect(control,-1));
             }else Part(mast,"Regulatory face",PrimitiveType.Quad,new Vector3(0,2.38f,-.08f),new Vector3(.83f,.83f,1),c.kind==1?regulatory:yieldFace);
             var dir=Quaternion.Euler(0,c.yaw,0);
             var right=dir*Vector3.right;
@@ -124,7 +138,38 @@ public sealed class TrafficSignals
                 var bar=Part(parent,"Stop line",PrimitiveType.Cube,at,new Vector3(lane-.18f,.008f,.29f),white);
                 bar.transform.rotation=dir;bar.GetComponent<Renderer>().shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-        }Update(0);
+        }
+        PlaceSpeedSigns(parent,speedSigns,ground,furniture,pole,first+data.Length);
+        Update(0);
+    }
+    internal static bool ValidSpeedSign(SpeedLimitSign sign,DistrictData map)=>
+        sign!=null&&sign.mph>=5&&sign.mph<=85&&!float.IsNaN(sign.yaw)&&!float.IsInfinity(sign.yaw)
+        &&Mathf.Abs(sign.x)<=map.halfX&&Mathf.Abs(sign.z)<=map.halfZ;
+    void PlaceSpeedSigns(Transform parent,SpeedLimitSign[] sites,DistrictGround ground,DistrictFurniture furniture,Material galvanized,int first){
+        if(sites==null||sites.Length==0)return;
+        var shader=Resources.Load<Shader>("RoadSignFace");
+        var atlas=Resources.Load<Texture2D>("SpeedLimitFaces");
+        if(!shader||!atlas)return;
+        var faces=new Dictionary<int,Material>();
+        for(int i=0;i<sites.Length;i++){
+            var sign=sites[i];
+            if(!ValidSpeedSign(sign,furniture.Map))continue;
+            if(!faces.TryGetValue(sign.mph,out var material)){
+                int tile=sign.mph-5;
+                material=new Material(shader){mainTexture=atlas,mainTextureScale=Vector2.one/9,
+                    mainTextureOffset=new Vector2(tile%9,8-tile/9)/9};
+                faces.Add(sign.mph,material);materials.Add(material);
+            }
+            var root=new GameObject("Speed limit "+sign.mph+" mph").transform;
+            root.SetParent(parent,false);
+            root.SetPositionAndRotation(new Vector3(sign.x,ground.Height(sign.x,sign.z)+.12f,sign.z),Quaternion.Euler(0,sign.yaw,0));
+            Part(root,"Galvanized sign post",PrimitiveType.Cube,Vector3.up*1.17f,new Vector3(.06f,2.34f,.06f),galvanized,true);
+            var centre=new Vector3(0,2.40f,-.045f);
+            Part(root,"Speed limit face",PrimitiveType.Quad,centre,new Vector3(.61f,.762f,1),material);
+            var plate=root.gameObject.AddComponent<BoxCollider>();plate.center=centre;plate.size=new Vector3(.61f,.762f,.055f);
+            SignMount.CarvePost(root.gameObject);
+            furniture.AddSignPost(root.gameObject,first+i);
+        }
     }
     static Mesh MakeYieldMark(){
         var vertices=new Vector3[15];var indices=new int[15];

@@ -3,7 +3,7 @@ import opening_clearance as clearance
 import math
 from shapely.geometry import LineString, Point, Polygon
 
-def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None):
+def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None,home_plan=None,porch=None):
     fronts=[edge for edge,(front,party) in edges.items() if front and not party and edge!=painted and math.dist(*edge)>2.]
     exposed=[edge for edge,(_,party) in edges.items() if not party and edge!=painted and math.dist(*edge)>.10]
     if not exposed:return
@@ -47,6 +47,7 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
         if survey_roof:roof_height=survey_roof.wall_height(*edge)
         inferred=max(1,min(3,round((roof_height-.35)/2.9)))
         levels=min(floors,inferred) if floors>0 else inferred
+        if home_plan and home_plan.family=="manufactured home":levels=1
         pitch=(roof_height-.35)/levels
         a,b=edge;span=math.dist(a,b)
         dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span;nx,nz=dz,-dx
@@ -65,7 +66,10 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
         panel(0,span,.10,.34,.025,(148,147,136))
         if not survey_roof:panel(0,span,max(.6,roof_height-.14),roof_height,.09,trim)
         for side in (.06,span-.12):panel(side,side+.075,.35,roof_height,.045,trim)
-        bays=max(1,round(span/(3.15 if edge in fronts else 4.5)));width=span/bays
+        bay_pitch=home_plan.bay_pitch if home_plan else 3.15
+        bays=max(1,round(span/(bay_pitch if edge in fronts else 4.5)));width=span/bays
+        porch_wall=LineString(porch) if porch else None
+        covered=porch_wall is not None and all(porch_wall.distance(Point(pt))<.03 for pt in edge)
         center=openings.get(edge)
         line=LineString(edge)
         vehicle_bays=[(line.project(pt),half) for wall,pt,half in garage_entries if wall.intersection(line).length>.05 and line.distance(pt)<half+.8]
@@ -78,7 +82,8 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
                 u=(i+.5)*width
                 hw=min(.59,width*.24)
                 bottom=.35+level*pitch+max(.52,pitch*.25);top=min(roof_height-.26,bottom+1.26)
-                shutters=edge in fronts and width>2.75 and span>5 and (level or all(abs(u-d)>1.8 for d in doors))
+                shutters=(not home_plan and edge in fronts and width>2.75 and span>5
+                          and (level or all(abs(u-d)>1.8 for d in doors)))
                 outer=hw+(.38 if shutters else .095)
                 if not clearance.window(edge,u-outer,u+outer,bottom-.095,top+.075):
                     if not shutters or not clearance.window(edge,u-hw-.095,u+hw+.095,bottom-.095,top+.075):continue
@@ -99,12 +104,14 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
         for door in doors:
             # A shallow weather hood and a projecting sill give the entrance
             # visible depth while leaving its footprint and collider intact.
-            panel(door-.77,door+.77,2.42,2.52,.38,trim)
-            shelf(door-.77,door+.77,2.52,.015,.38,(114,120,115))
+            if not covered:
+                panel(door-.77,door+.77,2.42,2.52,.38,trim)
+                shelf(door-.77,door+.77,2.52,.015,.38,(114,120,115))
             panel(door-.56,door+.56,.23,2.42,.08,trim)
             panel(door-.46,door+.46,.27,2.32,.093,(64,84,81))
             panel(door-.31,door+.31,1.37,2.08,.106,glass,23)
             panel(door+.31,door+.36,1.10,1.16,.12,(157,145,113))
+            if covered:continue
             panel(door-.77,door+.77,.10,.26,.68,(157,156,145))
             shelf(door-.77,door+.77,.26,.02,.68,(178,174,158))
             if entry_footprints is not None:

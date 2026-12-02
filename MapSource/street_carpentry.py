@@ -485,21 +485,23 @@ def turret_fronts(edges,roads,street,height,group,face):
     return [e for d,e in active]
 
 
-def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=None,shed=False,entry_footprints=None,nav_solids=None):
+def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=None,shed=False,entry_footprints=None,nav_solids=None,wide=None,walk_deck=None):
     kit=Elevation(edge,group,face);w=kit.span
     clear=min(1.72,offset_to_curb-2.0)
-    if w<3.45 or clear<.77 or height<4.8:return None
+    if w<3.45 or clear<.77 or height<(2.72 if wide else 4.8):return None
     door=max(.79,min(w-.79,door))
-    l=max(.06,door-1.36);r=min(w-.06,door+1.36)
+    l,r=wide or (max(.06,door-1.36),min(w-.06,door+1.36))
     if entry_footprints is not None:
         kit.entry_vertices=[]
     if shed:
-        eave=min(2.70,height*.48)
+        eave=min(2.73,height-.26) if wide else min(2.70,height*.48)
         peak=eave+.20
-        if eave<2.35:return None
-        clearance.reserve(edge,"shed porch",l-.16,r+.16,.10,peak+.09)
+        if eave<(2.42 if wide else 2.35):return None
+        # The walking space below the front canopy still has doors and sash.
+        clearance.reserve(edge,"shed porch",l-.16,r+.16,eave-.09 if wide else .10,peak+.09)
         kit.collision=True
-        kit.block(l,r,.10,.26,.025,clear,"cutstone")
+        deck_near,deck_top=.025,.26
+        kit.block(l,r,-.24 if wide else .10,deck_top,deck_near,clear,"cutstone")
         for x in (l+.16,r-.16):
             kit.block(x-.06,x+.06,.26,eave,clear-.26,clear-.14,"weathertrim")
             if nav_solids is not None:
@@ -509,12 +511,17 @@ def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=No
                     for u,d in ((x-.06,clear-.26),(x+.06,clear-.26),
                                 (x+.06,clear-.14),(x-.06,clear-.14))
                 ]))
+        if walk_deck is not None:
+            x,z=kit.a
+            walk_deck(Polygon([(x+kit.dx*u+kit.dz*d,z+kit.dz*u-kit.dx*d)
+                               for u,d in ((l,deck_near),(r,deck_near),(r,clear),(l,clear))]),deck_top)
         kit.collision=False
         kit.block(l-.12,r+.12,eave-.09,eave+.035,clear-.14,clear+.10,"weathertrim")
         kit.surface([(l-.13,eave+.035,clear+.12),(l-.13,peak,.018),
                      (r+.13,peak,.018),(r+.13,eave+.035,clear+.12)],"seamroof")
         kit.publish_entry(entry_footprints)
-        return dict(type="clapboard shed porch",front=edge,porchDepthM=round(clear,2),projectingBay=False,
+        return dict(type="southern cottage front porch" if wide else "clapboard shed porch",
+                    front=edge,porchDepthM=round(clear,2),projectingBay=False,
                     source="regional shed porch on a verified approach; dimensions inferred")
     eave=min(2.89,height*.48); peak=eave+min(.76,(r-l)*.27)
     clearance.reserve(edge,"porch",l-.18,r+.18,.10,peak+.08)

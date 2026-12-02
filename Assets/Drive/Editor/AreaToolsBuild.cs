@@ -62,7 +62,7 @@ public static class AreaToolsBuild
         string scripts=Path.Combine(target,"MapSource");
         Directory.CreateDirectory(scripts);
         foreach(var file in Directory.GetFiles("MapSource","*.py"))File.Copy(file,Path.Combine(scripts,Path.GetFileName(file)),true);
-        foreach(var data in new[]{"country-areas.json.gz","building-tile-index.csv.gz","forecourt-parts.json","entrance-observations.json","face-finish-observations.json","world-hardware.json","Building footprint license.txt"})
+        foreach(var data in new[]{"country-areas.json.gz","building-tile-index.csv.gz","forecourt-parts.json","entrance-observations.json","face-finish-observations.json","world-hardware.json","regional-assets.v1.json","regional-assets.v1.sha256","Building footprint license.txt"})
             File.Copy(Path.Combine("MapSource",data),Path.Combine(scripts,data),true);
         // These authored meshes and finishes are consumed directly by the packaged area worker.
         File.Copy("MapSource/StreetSections.json",Path.Combine(scripts,"StreetSections.json"),true);

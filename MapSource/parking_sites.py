@@ -3,7 +3,7 @@ import hashlib,math,json
 from pathlib import Path
 from functools import lru_cache
 from shapely.geometry import Point,LineString,Polygon,MultiPolygon
-from shapely.ops import unary_union,nearest_points
+from shapely.ops import unary_union,nearest_points,substring
 from shapely import affinity
 from shapely.strtree import STRtree
 from parking_sources import collect
@@ -102,26 +102,103 @@ def inferred_lanes(poly,stripe=None):
     if W<8.2:return []
     count=max(1,int((W+1)/16.2))
     return [line for i in range(count) for line in lane_for(poly,v,add(c,right,(i+.5-count/2)*16.2)) if line.length>=9]
-def choose_entry(poly,roadlist,links,blocked,can_infer=True):
-    candidates=[]
-    for key,t,line,w,_ in roadlist:
-        if t.get("highway") in ("motorway","trunk") or t.get("access") in ("no","private") or t.get("service") in ("parking_aisle","driveway"):continue
-        if line.distance(poly)>32:continue
-        for access in links:
-            if access.distance(poly)>4 or access.distance(line)>w/2+2:continue
-            at=nearest_points(line,access)[0]
-            crossings=access.intersection(poly.boundary)
-            if crossings.is_empty:continue
-            entr=nearest_points(at,crossings)[1]
-            if at.distance(entr)>38:continue
-            candidates.append((0,at.distance(entr),str(key),coord(at),coord(entr),"mapped service connection"))
-        if can_infer:
-            a,b=nearest_points(line,poly);bridge=LineString([a,b])
-            if bridge.length>.8 and not blocked.intersects(bridge.buffer(1.7,cap_style='flat')):
-                candidates.append((1,bridge.length,str(key),coord(a),coord(b),"inferred clear connection"))
-    return min(candidates,key=lambda a:a[:3]) if candidates else None
+def entry_line(entry):
+    return LineString(entry.get("route") or [entry["road"], entry["inside"]])
 
-def service_entries(yard, roads, services):
+
+def local_shapes(index, region):
+    return join(index.geometries[index.query(region, predicate="intersects")])
+
+
+def barrier_clear(route, barriers):
+    # Check a passenger-car envelope. Curb paint may extend into the shoulder,
+    # but a clear surveyed gate must stay usable even if it is narrower than the paint.
+    return barriers is None or not barriers.intersects(route.buffer(1.25, cap_style="flat"))
+
+
+def clear_aisles(lines, barriers, entry):
+    if not any(not barrier_clear(line, barriers) for line in lines):
+        return lines
+    if entry is None:
+        return [line for line in lines if barrier_clear(line, barriers)]
+    separation = barriers.buffer(1.28)
+    pieces = [part for line in lines for part in paths(line.difference(separation)) if part.length >= 6]
+    reachable = [entry_line(entry)]
+    pending = pieces
+    while pending:
+        found = [line for line in pending if any(
+            line.distance(access) <= 3 and barrier_clear(
+                LineString(nearest_points(line, access)), barriers) for access in reachable)]
+        if not found:
+            break
+        reachable.extend(found)
+        pending = [line for line in pending if line not in found]
+    return reachable[1:]
+
+
+def aerial_cut(cover, line, road_width):
+    """Require a visible paved break on both sides of the entrance centreline."""
+    if cover is None or cover.rgb is None or max(cover.dx, cover.dz) > 1.25:
+        return False
+    start = road_width / 2 + .4
+    if line.length <= start + 1:
+        return False
+    tangent = unit(*line.coords)
+    side = tangent[1], -tangent[0]
+    distances = range(math.ceil(start), math.floor(line.length))
+    for distance in distances:
+        point = coord(line.interpolate(distance))
+        for step in (-1.2, 0, 1.2):
+            x, z = add(point, side, step)
+            row, col = math.floor((cover.z - z) / cover.dz), math.floor((x - cover.x) / cover.dx)
+            if not (0 <= row < cover.rgb.shape[0] and 0 <= col < cover.rgb.shape[1]):
+                return False
+            pixel = cover.rgb[row,col]
+            if cover.green[row,col] or max(pixel) - min(pixel) > 38 or max(pixel) < 45:
+                return False
+    return len(distances) >= 2
+
+
+def choose_entry(poly, roadlist, links, blocked, can_infer=True, *, cover=None, inferred_blocked=None, barriers=None):
+    candidates = []
+    nearby = [link for link in links if link.intersects(poly)]
+    for key, tags, line, width, _ in roadlist:
+        if (tags.get("highway") in ("motorway","trunk") or tags.get("access") in ("no","private")
+                or tags.get("motor_vehicle") in ("no", "private") or line.distance(poly) > 32):
+            continue
+        for access in nearby:
+            at, on_access = nearest_points(line, access)
+            if at.distance(on_access) > .85:
+                continue
+            # Clip the mapped way first, then follow it from the street to the first
+            # point inside the lot. Joining the ends directly can cut through a wall.
+            for throat in paths(access.intersection(poly)):
+                for candidate in (Point(throat.coords[0]), Point(throat.coords[-1])):
+                    d = access.project(candidate)
+                    start = access.project(on_access)
+                    if not .8 < abs(d - start) <= 55:
+                        continue
+                    inner = substring(access, start, d)
+                    points = [coord(at), *inner.coords]
+                    route = LineString(points)
+                    ribbon = route.buffer(2.8, cap_style="flat")
+                    if blocked.intersects(ribbon) or not barrier_clear(route, barriers):
+                        continue
+                    entry = dict(road=coord(at), inside=coord(candidate), route=points,
+                                 source="mapped service connection", roadId=str(key))
+                    candidates.append((0, route.length, str(key), entry))
+        if can_infer and not any(row[0] == 0 for row in candidates):
+            a, b = nearest_points(line, poly)
+            bridge = LineString([a,b])
+            if bridge.length <= 32 and aerial_cut(cover, bridge, width):
+                exclusion = inferred_blocked if inferred_blocked is not None else blocked
+                if barrier_clear(bridge, barriers) and not exclusion.intersects(bridge.buffer(2.8, cap_style="flat")):
+                    candidates.append((1, bridge.length, str(key),
+                                       dict(road=coord(a), inside=coord(b), route=list(bridge.coords),
+                                            roadId=str(key), source="continuous aerial pavement across verge")))
+    return min(candidates, key=lambda candidate: candidate[:3])[3] if candidates else None
+
+def service_entries(yard, roads, services, route_clear=lambda route: True):
     """Trace shared access streets from their public junction to the property's pavement."""
     import heapq
     graph={}
@@ -138,32 +215,52 @@ def service_entries(yard, roads, services):
         if line.distance(yard)>55 or t.get("highway") in ("trunk","motorway"):continue
         for start in graph:
             if line.distance(Point(start))>1.0 or yard.distance(Point(start))>55:continue
-            todo=[(0.,start,[start])];seen=set()
+            todo=[(0.,start,[start])]
+            seen=set()
+            best=None
+            def consider(route, inside, connection):
+                nonlocal best
+                line=LineString(route)
+                if (line.length <= 83 and (best is None or line.length < best[0])
+                        and route_clear(line)):
+                    best=(line.length, dict(road=start,inside=inside,siteConnection=connection,
+                                             route=route,roadId=str(key),source="connected mapped service road"))
             while todo:
                 length,a,path=heapq.heappop(todo)
-                if a in seen or length>78:continue
+                if length>78 or (best is not None and length>=best[0]):break
+                if a in seen:continue
+                # Only clear prefixes enter the queue, so a blocked shortcut
+                # cannot mark a rejoining junction as seen.
                 seen.add(a)
                 if len(path)>1 and yard.distance(Point(a))<5 and length>=12:
                     edge=coord(nearest_points(Point(a),core)[1])
-                    results.append(dict(road=start,inside=a,siteConnection=edge,route=path+[edge],roadId=str(key),source="connected mapped service road"))
-                    break
-                if len(path)>1:
-                    seg=LineString(path[-2:]);inside=paths(seg.intersection(core))
-                    if inside:
-                        segment=min(inside,key=lambda g:g.distance(Point(path[-2])))
-                        end=coord(segment.interpolate(min(3,segment.length)))
-                        if math.dist(start,end)>5:
-                            route=path[:-1]+[end]
-                            results.append(dict(road=start,inside=end,route=route,roadId=str(key),source="connected mapped service road"))
-                            break
+                    consider(path+[edge],a,edge)
                 for b in graph[a]:
-                    if b not in seen:heapq.heappush(todo,(length+math.dist(a,b),b,path+[b]))
+                    if b in seen:continue
+                    segment=LineString([a,b])
+                    if segment.length<.01:continue
+                    # A driveway can meet the lot before the same mapped edge
+                    # reaches an obstruction. Test that truncated route first.
+                    inside=paths(segment.intersection(core))
+                    if inside:
+                        part=min(inside,key=lambda g:g.distance(Point(a)))
+                        if Point(part.coords[-1]).distance(Point(a)) < Point(part.coords[0]).distance(Point(a)):
+                            part=part.reverse()
+                        end=coord(part.interpolate(min(3,part.length)))
+                        if math.dist(start,end)>5:
+                            consider(path+[end],end,end)
+                    step=length+segment.length
+                    candidate=path+[b]
+                    if step<=78 and (best is None or step<best[0]) and route_clear(LineString(candidate)):
+                        heapq.heappush(todo,(step,b,candidate))
+            if best is not None:
+                results.append(best[1])
     entries=[]
     for e in sorted(results,key=lambda e:LineString(e["route"]).length):
         if all(math.dist(e["road"],a["road"])>12 for a in entries):entries.append(e)
     return entries
 
-def aerial_entrances(yard, roof, roads, services, shells, water, cover):
+def aerial_entrances(yard, roof, roads, services, cover, route_clear):
     """Find breaks in the verge, including shared driveways just outside the parcel."""
     records=[]
     for key,t,line,width,_ in roads:
@@ -175,8 +272,8 @@ def aerial_entrances(yard, roof, roads, services, shells, water, cover):
             inner=add(at,n,width/2+15)
             edge=coord(nearest_points(Point(inner),yard)[1])
             usable=math.dist(inner,edge)<16
-            road_cut=LineString([at,inner]);mapped=any(q.distance(Point(at))<2.3 and q.distance(Point(inner))<3.2 for q in services)
-            path=LineString([at,inner,edge]);usable=usable and not shells.union(water).intersects(path.buffer(2.2,cap_style="flat"))
+            mapped=any(q.distance(Point(at))<2.3 and q.distance(Point(inner))<3.2 for q in services)
+            path=LineString([at,inner,edge]);usable=usable and route_clear(path)
             if usable and not mapped:
                 if cover.rgb is None:usable=False
                 else:
@@ -208,6 +305,24 @@ def aerial_entrances(yard, roof, roads, services, shells, water, cover):
         entries.append(dict(road=a,inside=b,siteConnection=edge,source=src,roadId=key))
     return entries
 
+def store_walk(door, outward, yard, paths, keepout):
+    """Use a short, protected link to an existing walking surface."""
+    near_paths = paths.intersection(Point(door).buffer(13)).buffer(-.43)
+    landing = Point(add(door, outward, 1.05))
+    if near_paths.is_empty or not yard.buffer(.35).covers(landing):
+        return None
+    end = nearest_points(landing, near_paths)[1]
+    if landing.distance(end) > 11:
+        return None
+    if landing.distance(end) < .15:
+        return None
+    route = LineString([landing, end])
+    area = route.buffer(.84)
+    if keepout.intersects(area) or not yard.union(paths).buffer(.18).covers(area):
+        return None
+    return route, area
+
+
 def stripe_direction(poly,cover):
     """Require several short, parallel light marks separated by a stall width."""
     if cover.rgb is None or max(cover.dx,cover.dz)>.8:return None
@@ -237,7 +352,7 @@ def stripe_direction(poly,cover):
         if any(all(n+k in intervals for k in range(4)) for n in intervals):return v
     return None
 
-def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None):
+def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=()):
     evidence=evidence if evidence is not None else collect(origin,scale,view)
     lots=[];cars=[];stations_out=[];garages=[];used=OccupiedShapes();stalls=[];keep=OccupiedShapes()
     shells=join(p for _,t,p in buildings if t.get("building") not in ("roof","canopy"))
@@ -249,15 +364,34 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         if len(pts_here)>1:sidewalks.append(LineString(pts_here).buffer(.95,cap_style="flat"))
     walks=join([walks,*sidewalks])
     services=[];aisles=[];drive=[]
+    circulation=[]
+    nearby_service_area=view.buffer(65)
+    from carriageways import measured_width
     for k,(tag,refs) in ways.items():
-        if tag.get("highway")!="service":continue
+        if (tag.get("highway")!="service" or tag.get("layer","0") not in ("","0")
+                or tag.get("bridge","no")!="no" or tag.get("tunnel","no")!="no"
+                or tag.get("indoor")=="yes"):continue
         points=[nodes[i] for i in refs if i in nodes]
         if len(points)<2:continue
-        line=LineString(points);services.append(line)
-        if tag.get("service")=="parking_aisle":aisles.append(line)
-        if tag.get("service")=="driveway":drive.append((str(k),line,tag))
+        line=LineString(points)
+        if not nearby_service_area.intersects(line):
+            continue
+        kind=tag.get("service")
+        if tag.get("access") not in ("no","private") and tag.get("motor_vehicle") not in ("no","private"):
+            services.append(line)
+        if kind=="parking_aisle":aisles.append(line)
+        if kind=="driveway":drive.append((str(k),line,tag))
+        width=measured_width(tag.get("width"))
+        half=max(2.65 if kind=="parking_aisle" else 1.7, (width or 0)/2)
+        circulation.append(line.buffer(half,cap_style="flat"))
+    service_clearance=STRtree(circulation)
+    barrier_index=STRtree([line.buffer(row.width/2, cap_style="flat")
+                           for row in barrier_rows for line in row.lines])
+    access_solids=join([shells,water])
     public_roads=[a for a in roads if a[1].get("highway") not in ("service","pedestrian","footway","cycleway","steps","path","track")]
-    pavement=join(line.buffer(w/2) for _,_,line,w,_ in public_roads)
+    road_pavement=[line.buffer(w/2) for _,_,line,w,_ in public_roads]
+    pavement=join(road_pavement)
+    vehicle_clearance=STRtree([*circulation,*road_pavement])
     accessmask=join([*[Point(nodes[k]).buffer(4) for k,t in node_tags.items() if k in nodes and (t.get("highway") in ("crossing","bus_stop") or t.get("amenity") in ("loading_dock","fire_hydrant") or t.get("parking_space") in ("disabled","access_aisle"))],*[p.buffer(2.2) for p,_ in evidence["access"]],*[p.buffer(.8) for _,t,p in all_polys if t.get("parking_space") in ("disabled","access_aisle","loading") or t.get("access:aisle")=="yes"]])
     grass=Polygon()
     if cover.rgb is not None:grass=cover.vegetation()
@@ -290,9 +424,17 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         if not view.covers(p) or not public_roads:continue
         lot=next((poly for poly,_ in evidence["parcels"] if poly.covers(p)),None)
         bounded=lot is not None
-        if lot is None:lot=next((g for _,tg,g in all_polys if tg.get("amenity")=="fuel" and g.covers(p)),None)
         if lot is None:
-            lot=p.buffer(28 if roof is None else 39)
+            lot=next((g for _,tg,g in all_polys
+                      if tg.get("amenity")=="fuel" and not (tg.get("building") or tg.get("building:part"))
+                      and g.covers(p)),None)
+        if lot is None:
+            if roof is not None and cover.rgb is not None:
+                # Some stations tag the canopy itself as amenity=fuel. Its roof
+                # cannot also be the extent of the ground forecourt.
+                lot=roof.buffer(13).intersection(p.buffer(39))
+            else:
+                lot=p.buffer(28) if roof is None else roof.buffer(4)
         lot=lot.intersection(view).intersection(p.buffer(96))
         store=min((q for _,tg,q in buildings if q.distance(p)<66 and tg.get("building") not in ("roof","canopy") and (not bounded or lot.intersection(q).area>q.area*.55)),key=lambda q:q.distance(p),default=None)
         if roof is None and (store is None or not bounded):
@@ -307,14 +449,26 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         if not grass.is_empty:yard=yard.difference(grass.difference(roof).buffer(.15))
         yard_parts=polygons(yard);yard=max(yard_parts,key=lambda q:q.intersection(roof).area,default=Polygon())
         if yard.is_empty:continue
-        # A legal curb cut can cross the sidewalk only inside its approach. Prefer
-        # service geometry, then a non-vegetated corridor from the surveyed road.
-        entrances=service_entries(yard,public_roads,services) or aerial_entrances(yard,roof,public_roads,services,shells,water,cover)
+        # Filter before ranking or de-duplicating the candidate curb cuts.
+        context=yard.buffer(84)
+        yard_barriers=local_shapes(barrier_index, context)
+        approach_solids=access_solids.intersection(context)
+        def clear_approach(route):
+            return barrier_clear(route, yard_barriers) and not approach_solids.intersects(
+                route.buffer(3.15, cap_style="flat"))
+        entrances=service_entries(yard,public_roads,services,clear_approach)
         if not entrances:
-            e=choose_entry(yard,public_roads,services,forbidden,False)
-            if e:entrances=[dict(road=e[3],inside=e[4],source=e[5],roadId=e[2])]
+            entrances=aerial_entrances(yard,roof,public_roads,services,cover,clear_approach)
+        if not entrances:
+            entry=choose_entry(yard,public_roads,services,approach_solids,False,barriers=yard_barriers)
+            if entry and clear_approach(entry_line(entry)):entrances=[entry]
+        for entry in entrances:
+            if "route" not in entry:
+                entry["route"]=[entry["road"],entry["inside"],entry.get("siteConnection",entry["inside"])]
         side=(v[1],-v[0]);surface("Fuel forecourt paving",yard,.155,(100,102,101))
-        for ent in entrances:surface("Forecourt curb cuts",LineString(ent.get("route",[ent["road"],ent["inside"],ent.get("siteConnection",ent["inside"])])).buffer(3.15,cap_style="flat"),.161,(105,106,103))
+        for ent in entrances:
+            cut=entry_line(ent).buffer(3.15,cap_style="flat").difference(yard_barriers)
+            surface("Forecourt curb cuts",cut,.161,(105,106,103))
         height=5.3 if truck else 4.4
         roofshape=next((tg.get("roof:shape","") for _,tg,g in all_polys if g.equals(roof) and tg.get("roof:shape")),"")
         profile="pitched_canopy" if roofshape in ("gabled","pitched") or (not roofshape and variant=="convenience" and depth<14) else "canopy"
@@ -333,17 +487,23 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         tagged=[(nid,Point(nodes[nid])) for nid,tg in node_tags.items() if nid in nodes and (tg.get("man_made")=="fuel_pump" or tg.get("amenity")=="fuel_pump") and roof.buffer(1.5).covers(Point(nodes[nid]))]
         count=max(1,min(10,round(length/(13 if truck else 9))))
         pumps=[coord(pt) for _,pt in tagged] if tagged else [add(c,v,length*((i+.5)/count-.5)) for i in range(count)]
-        pumpdir=side; positions=[]
+        pumpdir=side; positions=[]; installations=[]
+        store_route=None
+        pump_lane=[]
         for i,pp in enumerate(pumps):
-            if not tagged and not roof.covers(rect(pp,pumpdir,1.15,4.3)):continue
+            island=rect(pp,pumpdir,1.15,4.3)
+            if yard_barriers.intersects(island) or (not tagged and not roof.covers(island)):continue
             part("island",pp,pumpdir,0,(1,1,1),ground,group,face);part("dispenser",pp,pumpdir,.20,(1,1,1),ground,group,face)
+            installations.append(pp)
+            pump_lane.append(island)
             # Separate the support from the cabinet on the island.
             part("column",add(pp,pumpdir,1.43),pumpdir,.2,(1,1,height-.17),ground,group,face)
             for sign in (-1,1):part("bollard",add(pp,pumpdir,sign*2.08),pumpdir,.20,(1,1,1),ground,group,face)
             part("light",add(pp,v,1.75),v,height-.02,(1,1,1),ground,group,face,False)
             stop=add(pp,v,3.25 if truck else 2.5);pad=rect(stop,pumpdir,2.45,5.6)
-            if yard.covers(pad):
+            if entrances and yard.covers(pad) and not yard_barriers.intersects(pad):
                 positions.append(dict(pump=pp,stop=stop,heading=angle(pumpdir)))
+                pump_lane.append(pad)
                 if i and i%3==1:car(stop,pumpdir,(key,"pump",i),"fuel",key,45)
         name="";evidence_name="unverified mapped name"
         from datetime import date
@@ -386,7 +546,19 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             middle=middle or coord(LineString(edge).centroid)
             frontage=LineString(edge);tangent=unit(*edge);toward=(tangent[1],-tangent[0])
             if not store.covers(Point(add(middle,toward,-.5))):toward=tuple(-n for n in toward)
-            restricted=join([roof.buffer(6),accessmask,walks,*[q.buffer(2.9) for q in services],*[LineString(e.get("route",[e["road"],e["inside"]])).buffer(3.4) for e in entrances]])
+            apron=yard.buffer(15)
+            vehicle_paths=join([local_shapes(vehicle_clearance, apron),*pump_lane,
+                                *[entry_line(e).buffer(3.4) for e in entrances]])
+            walkway_keepout=join([approach_solids.intersection(apron),yard_barriers.intersection(apron),vehicle_paths])
+            sidewalk=store_walk(middle,toward,yard,walks,walkway_keepout)
+            if sidewalk is not None:
+                route, walkway=sidewalk
+                store_route=pts(route)
+                surface("Forecourt store walks",walkway.difference(walks),.159,(165,160,146))
+            else:
+                walkway=Polygon()
+            restricted=join([roof.buffer(6),accessmask.intersection(apron),walks.intersection(apron),
+                             vehicle_paths,walkway,yard_barriers.intersection(apron)])
             for i in range(2,int(frontage.length)-2,3):
                 wall=coord(frontage.interpolate(i));spot=add(wall,toward,4.3)
                 if math.dist(wall,middle)<4:continue
@@ -398,7 +570,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                     surface("Parking stall paint",LineString([add(end,toward,-2.5),add(end,toward,2.5)]).buffer(.048,cap_style="flat"),.171,(205,201,178))
                 if i%4:car(spot,toward,(key,"store",i),"store",key,51)
         else:middle=None
-        stations_out.append(dict(id=key,point=c,name=name,identitySource=evidence_name,roof=pts(roof.exterior),roofBasis=basis or "inferred inside parcel",pumpBasis="mapped dispensers" if tagged else "inferred from covered length; count unverified",pumps=positions,entries=entrances,storeEntry=middle,pylon=signpos,pylonYaw=angle(vec) if signpos is not None else 0,boundary=pts(yard.exterior),parcelSource="county parcel" if bounded else "mapped site or local estimate",layout="forecourt",variant=variant,canopyProfile=profile,profileSource="mapped roof shape" if roofshape else "inferred modular profile",paving="aerial non-vegetated pavement within site" if cover.rgb is not None else "inferred within site"))
+        stations_out.append(dict(id=key,point=c,name=name,identitySource=evidence_name,roof=pts(roof.exterior),roofBasis=basis or "inferred inside parcel",pumpBasis="mapped dispensers" if tagged else "inferred from covered length; count unverified",pumps=positions,pumpInstallations=installations,entries=entrances,storeEntry=middle,storeWalk=store_route,pylon=signpos,pylonYaw=angle(vec) if signpos is not None else 0,boundary=pts(yard.exterior),parcelSource="county parcel" if bounded else "mapped site or local estimate",layout="forecourt",variant=variant,canopyProfile=profile,profileSource="mapped roof shape" if roofshape else "inferred modular profile",paving="aerial non-vegetated pavement within site" if cover.rgb is not None else "inferred within site"))
         sitepads.append(yard)
     lot_taken=Polygon()
     marked= [(str(k),tg,poly) for k,tg,poly in all_polys if tg.get("amenity")=="parking_space"]
@@ -431,12 +603,15 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         if not parts_here:continue
         clean=max(parts_here,key=lambda g:g.area)
         if clean.area<37:continue
-        access=choose_entry(clean,public_roads,services,forbidden)
+        lot_barriers=local_shapes(barrier_index, clean.buffer(57))
+        access=choose_entry(clean,public_roads,services,access_solids,cover=cover,
+                            inferred_blocked=forbidden,barriers=lot_barriers)
         local=[q for q in aisles if q.intersection(clean).length>6]
         local=[part for q in local for part in paths(q.intersection(clean))]
         inferred=not local
         stripe=stripe_direction(clean,cover)
         if inferred:local=inferred_lanes(clean,stripe)
+        local=clear_aisles(local,lot_barriers,access)
         nearest=min(((q.distance(poly),tg) for _,tg,q in buildings if q.distance(poly)<25),default=(0,{}),key=lambda a:a[0])[1]
         if kind in ("surface","private","customer"):
             nearby=[tg for _,tg,pp in all_polys if tg.get("shop")=="supermarket" and pp.distance(poly)<25]
@@ -449,10 +624,11 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         name=next((props.get("SiteName","") for pt,props in evidence["public"] if pt.distance(poly)<5),t.get("name",""))
         surface("Paved lots",clean,.155,(111,111,106))
         if access:
-            surface("Parking curb cuts",LineString([access[3],access[4]]).buffer(2.8,cap_style="flat"),.162,(109,110,105))
+            cut=entry_line(access).buffer(2.8,cap_style="flat").difference(lot_barriers)
+            surface("Parking curb cuts",cut,.162,(109,110,105))
         line_mask=join(q.buffer(2.65,cap_style="flat") for q in local)
-        emergency=LineString([access[3],access[4]]).buffer(2.75) if access else Polygon()
-        region=clean.difference(line_mask.union(emergency))
+        emergency=entry_line(access).buffer(2.8) if access else Polygon()
+        region=clean.difference(join([line_mask,emergency,local_shapes(service_clearance,clean),lot_barriers.intersection(clean)]))
         start=len(stalls)
         for mid,mt,mp in marked:
             if not poly.covers(mp.representative_point()) or mt.get("parking_space") in ("disabled","loading","access_aisle","parent"):continue
@@ -485,13 +661,13 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         row=max(row_groups.values(),key=len,default=[])
         if row:
             pair=row[:2]
-            if access and math.dist((row[-1]["x"],row[-1]["z"]),access[4])>math.dist((row[0]["x"],row[0]["z"]),access[4]):
+            if access and math.dist((row[-1]["x"],row[-1]["z"]),access["inside"])>math.dist((row[0]["x"],row[0]["z"]),access["inside"]):
                 pair=row[-2:]
             reserved={(round(g["x"],1),round(g["z"],1)) for g in pair}
             cars[:]=[c for c in cars if c["site"]!=key or (round(c["x"],1),round(c["z"],1)) not in reserved]
-        lots.append(dict(id=key,name=name,kind=kind,source="municipal pavement inventory" if key.startswith("city-") else "OSM parking polygon",layout="mapped aisles" if not inferred else "inferred aisles",boundary=pts(clean.exterior),aisles=[pts(q) for q in local],entry=dict(road=access[3],inside=access[4],source=access[5],roadId=access[2]) if access else None,stalls=len(stalls)-start))
+        lots.append(dict(id=key,name=name,kind=kind,source="municipal pavement inventory" if key.startswith("city-") else "OSM parking polygon",layout="mapped aisles" if not inferred else "inferred aisles",boundary=pts(clean.exterior),aisles=[pts(q) for q in local],entry=access,stalls=len(stalls)-start))
     # Keep driveways, fire access, crosswalks, junctions and regulatory exclusions clear.
-    blocked=join([obstructions,*[q.buffer(2.8) for q in services],*[LineString([lot["entry"]["road"],lot["entry"]["inside"]]).buffer(3) for lot in lots if lot["entry"]],*[q.buffer(2.9) for _,q,_ in drive],*[Point(nodes[k]).buffer(4) for k,t in node_tags.items() if k in nodes and t.get("entrance")],*[LineString([e["road"],e["inside"]]).buffer(3.7) for st in stations_out for e in st.get("entries",[])]])
+    blocked=join([obstructions,*[q.buffer(2.8) for q in services],*[entry_line(lot["entry"]).buffer(3) for lot in lots if lot["entry"]],*[q.buffer(2.9) for _,q,_ in drive],*[Point(nodes[k]).buffer(4) for k,t in node_tags.items() if k in nodes and t.get("entrance")],*[entry_line(e).buffer(3.7) for st in stations_out for e in st.get("entries",[])]])
     for k,t,line,w,_ in public_roads:
         if w<6.1 or line.length<19 or t.get("highway") in ("motorway","trunk","primary") or t.get("junction")=="roundabout":continue
         for side_name,sgn in (("left",-1),("right",1)):

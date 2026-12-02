@@ -1,6 +1,21 @@
 {
   "entries": [
     {
+      "version": "1.23.12",
+      "title": "On-foot jumping and neighborhood details",
+      "notes": [
+        "Press Space or click the right stick (R3) to jump while on foot. Find both bindings in Settings under On foot & seats.",
+        "New areas use a sharper common-bond brick finish at its original scale, including window reveals and adjoining walls that share the same finish.",
+        "Parking entrances follow mapped service-lane bends. Create Area checks curb cuts against buildings and keeps stalls out of circulation lanes. Fuel stations can recover curb access and pump stops where the mapped layout supports them.",
+        "Generated US streets can show overhead traffic signals, posted speed limits, and road-edge detail. Mapped shoulder widths guide shoulder markings where available. Both multiplayer players need this update.",
+        "Creek water stays below bridge decks, and short mapped cycleway bridge approaches now connect to the deck.",
+        "Create Area can use documented Cape and Federal house forms in New England, southern porch cottages where the local evidence fits, and mobile homes where they are mapped.",
+        "Mapped water towers, power lines and flagpoles add local landmarks. The generator checks their supports against roads and walking paths.",
+        "Mapped park sites can gain open gazebos, picnic pavilions and benches. Where supported, marked fields and running tracks follow the mapped footprint. Cemetery paths stay clear of inferred, unlettered grave markers.",
+        "Create Area shares regional materials and site fixtures through a versioned catalog. Newly generated areas record the catalog used, and an approved catalog change can trigger a fresh build."
+      ]
+    },
+    {
       "version": "1.23.11",
       "title": "Parks, street trees and fences",
       "notes": [

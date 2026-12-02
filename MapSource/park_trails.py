@@ -26,12 +26,17 @@ def seating_bays(objects, paths, forbidden, view):
     return bays
 
 
+def requires_verified_arrival(facility):
+    return (facility["sport"] in ("basketball","tennis","soccer","american_football","running")
+            or facility["kind"] in ("playground","cemetery"))
+
+
 def facility_arrivals(facilities, polygons, paths, play, traffic, water, buildings, barriers, obstacles):
     """Connect a recreation footprint to a nearby mapped walking surface."""
     from shapely import get_parts
 
     active = {str(f["osm"]): f for f in facilities
-              if f["sport"] == "basketball" or f["kind"] in ("playground", "cemetery")}
+              if requires_verified_arrival(f)}
     if not active or paths.is_empty:
         return []
     sites = {str(key): p for key, _, p in polygons if str(key) in active}

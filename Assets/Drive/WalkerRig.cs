@@ -260,8 +260,25 @@ public sealed class WalkerRig
     }
     public static float Stride(float speed)=>Mathf.Lerp(1.46f,2.95f,Mathf.InverseLerp(1.65f,5.35f,speed))+Mathf.Max(0,speed-5.35f)*.43f;
     float gaitSpeed, gaitPhase;
+    bool jumping;
+    public void Airborne(float tuck){
+        jumping=true;
+        gaitSpeed=gaitPhase=terrainLift=0;
+        planted=-1;plantOffset=Vector3.zero;
+        ResetPose();
+        model.localRotation=Quaternion.Euler(4*tuck,0,0);
+        model.localPosition=Vector3.down*(neutralBottom+.035f+.07f*tuck);
+        Aim(7,new Vector3(-.06f,-1,.24f+.70f*tuck));
+        Aim(8,new Vector3(0,-1,-.14f-.95f*tuck));
+        Aim(9,new Vector3(.08f,-1,.06f+.33f*tuck));
+        Aim(10,new Vector3(0,-1,-.12f-.94f*tuck));
+        Aim(3,new Vector3(-.24f,-1,.32f+.27f*tuck));
+        Aim(4,new Vector3(-.03f,-.60f,.68f));
+        Aim(5,new Vector3(.23f,-1,-.22f-.20f*tuck));
+        Aim(6,new Vector3(.06f,-.75f,.55f));
+    }
     public void Walk(float phase,float speed,float groundOffset,bool detailed=true,float crouch=0,Vector3 localTravel=default){
-        gaitSpeed=speed;gaitPhase=phase;
+        jumping=false;gaitSpeed=speed;gaitPhase=phase;
         var gait=walkingMotion;
         if(!gait||!gait.Ready)return;
         float moving=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.03f,.85f,speed));
@@ -343,7 +360,7 @@ public sealed class WalkerRig
                 Mathf.Lerp(clip.contactPhase,1,(phase-contact)/(1-contact));
             var cut=new StreetGait.Sample(clip,Mathf.Min(at,31f/32));
             float attack=Mathf.SmoothStep(0,1,phase/.13f)*Mathf.SmoothStep(0,1,(1-phase)/.21f);
-            float legWeight=1-Mathf.InverseLerp(.15f,1.85f,gaitSpeed);
+            float legWeight=jumping?0:1-Mathf.InverseLerp(.15f,1.85f,gaitSpeed);
             for(int j=0;j<gaitJoints.Length;j++){
                 var bone=gaitJoints[j];
                 if(!bone)continue;
