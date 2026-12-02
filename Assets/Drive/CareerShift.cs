@@ -64,6 +64,8 @@ public enum CareerHeat { Clear,Investigate,Signal,Roadside,Pursuit,Backup,Search
     // What the officer on foot is doing, shared with the guest so both players read the same intent.
     public byte officerTask;public bool officerArmed;
     [NonSerialized] public float nextShot,returnFireUntil;
+    // Damage the officer on foot has taken. Host only: the guest sees the fall through the crowd.
+    [NonSerialized] public int officerWounds;
     [NonSerialized] public float pressure,lastIncidentAt=-1000;
     [NonSerialized] public Vector3 lastIncidentPoint;
     [NonSerialized] public int lastIncidentKind;

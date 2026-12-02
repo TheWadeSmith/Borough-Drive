@@ -180,10 +180,19 @@ public sealed partial class StreetTraffic
     }
     void Abandon(int id,Vehicle c){
         var tr=c.body.transform;
-        var parked=new ParkedCar{valid=true,abandoned=true,position=tr.position,yaw=tr.eulerAngles.y,model=(byte)ModelAt(id),
-            paint=(byte)PaintAt(id),condition=c.wear.Condition,wear=c.wear.State};
         BeginEjection(id,tr.position,tr.rotation,true,true);
-        Park(id,parked,1);
+        Park(id,AbandonedHere(id,c),1);
+    }
+    // A cruiser whose officer went down on foot stays where it stopped, empty. Revision 2 means
+    // nobody climbs out, so the guest skips the driver-exit animation.
+    internal void LeaveCruiser(int id){
+        if(Watching||!PatrolAvailable(id))return;
+        Park(id,AbandonedHere(id,cars[id]),2);
+    }
+    ParkedCar AbandonedHere(int id,Vehicle c){
+        var tr=c.body.transform;
+        return new ParkedCar{valid=true,abandoned=true,position=tr.position,yaw=tr.eulerAngles.y,model=(byte)ModelAt(id),
+            paint=(byte)PaintAt(id),condition=c.wear.Condition,wear=c.wear.State};
     }
     void BeginEjection(int id,Vector3 pos,Quaternion rotation,bool authority,bool fleeing=false){
         Ejections++;

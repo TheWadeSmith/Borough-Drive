@@ -9,7 +9,7 @@ public sealed partial class DriverCareer
     internal const byte OfficerChase=1,OfficerArrest=2,OfficerCover=3,OfficerWindow=4,OfficerReturn=5,OfficerSearch=6,OfficerStand=7;
     const float OfficerRun=4.9f,OfficerBrisk=3.2f,OfficerWalk=2.1f,FootChaseRange=80;
     sealed class Officer {
-        public Transform body;public WalkerRig rig;public float gait,speed;public Vector3 shown;
+        public Transform body;public WalkerRig rig;public int outfit;public float gait,speed;public Vector3 shown;
         public readonly List<Vector3> path=new();public int next;public float repath,approach;public Vector3 pathGoal;
     }
     readonly Dictionary<string,Officer> officers=new();
@@ -17,7 +17,8 @@ public sealed partial class DriverCareer
     Officer OfficerFor(string key){if(!officers.TryGetValue(key,out var o))officers[key]=o=new Officer();return o;}
     void DropOfficer(string key){
         if(!officers.TryGetValue(key,out var o))return;
-        if(o.body)Destroy(o.body.gameObject);officers.Remove(key);
+        // Leave physics now, not at the end of the frame, so later rays in the same shot pass through.
+        if(o.body){o.body.gameObject.SetActive(false);Destroy(o.body.gameObject);}officers.Remove(key);
     }
     void ReleaseOfficers(){foreach(var key in new List<string>(officers.Keys))DropOfficer(key);}
     internal bool OnFoot(string key)=>key==owner?session.Foot.Mode==DriverMode.Walking:session.Link.Friend.mode==DriverMode.Walking;
@@ -26,7 +27,7 @@ public sealed partial class DriverCareer
     void OfficerOut(CareerCase c,Patrol u,Vector3 toward,string caption){
         if(c.officerOut||u==null)return;
         float side=Vector3.Dot(u.root.right,toward-u.root.position)>0?1.5f:-1.5f;
-        c.officerOut=true;c.cruiserWreck=false;c.officerAt=OnGround(u.root.TransformPoint(new Vector3(side,0,.2f)));c.stationary=0;OfficerFor(c.target).approach=0;
+        c.officerOut=true;c.cruiserWreck=false;c.officerWounds=0;c.officerAt=OnGround(u.root.TransformPoint(new Vector3(side,0,.2f)));c.stationary=0;OfficerFor(c.target).approach=0;
         if(caption!=null)c.Announce(caption,"final");
     }
     Vector3 CruiserDoor(Patrol u)=>OnGround(u.root.TransformPoint(new Vector3(-1.5f,0,.2f)));
@@ -82,8 +83,7 @@ public sealed partial class DriverCareer
         if(c.state==CareerHeat.Search){
             c.officerTask=OfficerSearch;OfficerStep(key,c,c.lastSeen,OfficerWalk,dt);c.stationary=0;return;
         }
-        bool armed=c.reason=="Person shot"||Time.time<c.returnFireUntil;
-        if(armed&&range>12&&u!=null&&Vector3.Distance(u.root.position,c.officerAt)<20){
+        if(Armed(c)&&range>12&&u!=null&&Vector3.Distance(u.root.position,c.officerAt)<20){
             // Use the cruiser as cover while an armed suspect is at range.
             c.officerTask=OfficerCover;
             var away=CareerStreets.Flat(u.root.position-pos).normalized;
@@ -116,14 +116,66 @@ public sealed partial class DriverCareer
             c.officerOut=false;c.officerTask=0;DropUnit(key);c.patrolSlot=-1;
         }
     }
+    internal const string PersonShotReason="Person shot",OfficerDownReason="Officer down";
+    static bool Armed(CareerCase c)=>c.reason==PersonShotReason||c.reason==OfficerDownReason||Time.time<c.returnFireUntil;
+    // Host only. Bullets wound the officer on foot; a lethal wound, a vehicle strike or a blast brings them down.
+    internal bool OfficerShot(string key,Vector3 direction,int damage,bool peer){
+        if(!OfficerExposed(key,out var c))return false;
+        c.officerWounds+=Mathf.Max(0,damage);
+        if(c.officerWounds>=CityWalker.MaxHealth)OfficerDown(key,c,peer,body=>body.FirearmImpact(direction,CityWalker.MaxHealth));
+        return true;
+    }
+    // Faster than a pedestrian's 1.2 m/s, so an officer brushing a car that creeps away from a stop stays up.
+    const float OfficerStrike=3;
+    internal void OfficerStruck(string key,Vector3 velocity,Transform vehicle,bool peer){
+        if(velocity.sqrMagnitude>OfficerStrike*OfficerStrike&&OfficerExposed(key,out var c))OfficerDown(key,c,peer,body=>body.Impact(velocity,vehicle));
+    }
+    internal void BlastOfficers(Vector3 center,float radius,bool peer){
+        for(int i=0;i<shift.cases.Count;i++){
+            string key=shift.cases[i].target;
+            if(!OfficerExposed(key,out var c))continue;
+            var offset=officers[key].body.position+Vector3.up*.95f-center;
+            if(offset.sqrMagnitude>=radius*radius||Physics.Linecast(center,center+offset,(1<<0)|(1<<2),QueryTriggerInteraction.Ignore))continue;
+            float strength=1-Mathf.Clamp01(offset.magnitude/radius);
+            OfficerDown(key,c,peer,body=>body.BlastImpact(offset,strength));
+        }
+    }
+    bool OfficerExposed(string key,out CareerCase c){
+        c=null;if(!Active||Guest||shift.closed||!officers.TryGetValue(key,out var o)||!o.body)return false;
+        c=shift.cases.Find(x=>x.target==key);return c!=null&&c.officerOut;
+    }
+    // The officer's body becomes an ordinary pedestrian body, so the crowd's ragdoll, death, guest snapshots
+    // and clean-up apply. The cruiser stays parked and empty; the case escalates instead of ending in an arrest.
+    void OfficerDown(string key,CareerCase c,bool peer,System.Action<CityWalker> fall){
+        var o=officers[key];var at=o.body.position;
+        var body=session.Crowd.ReleaseDriver(at,o.body.eulerAngles.y,o.outfit,at);
+        if(body){body.CarryWounds(c.officerWounds);fall(body);}
+        // A replacement unit already driving to an officer whose cruiser was wrecked carries on.
+        if(!c.cruiserWreck&&c.patrolSlot>=0){session.Traffic.LeaveCruiser(c.patrolSlot);DropUnit(key);c.patrolSlot=-1;}
+        c.officerOut=c.officerArmed=c.cruiserWreck=false;c.officerTask=0;c.officerWounds=0;c.stationary=0;
+        DropOfficer(key);
+        OfficerAttacked(peer?guest:owner,at);
+    }
+    void OfficerAttacked(string key,Vector3 at){
+        if(string.IsNullOrEmpty(key))return;
+        var c=shift.Case(key);
+        if(c.state==CareerHeat.Clear){c.id=++shift.serial;c.shotSerial=0;c.incident=at;}
+        c.lastSeen=Position(key);c.lost=0;c.severity=3;c.identified=true;c.reason=OfficerDownReason;
+        // Chase calls backup on the next tick once a pursuit has run this long.
+        if(c.state!=CareerHeat.Backup){c.state=CareerHeat.Pursuit;c.phase=Mathf.Max(c.phase,18);}
+        c.stationary=0;c.nextShot=Time.time;c.settled=c.cooperating=c.final=false;
+        c.Announce("Officer down · Armed pursuit · Stop to surrender","flight");
+        shift.Account(key).offers.Clear();RequestEarlyExit(key);Save();
+    }
     void PresentOfficer(CareerCase c){
         string key=c.target;
         if(!c.officerOut||shift.closed){DropOfficer(key);return;}
         var o=OfficerFor(key);
         if(!o.body){
             o.body=new GameObject("Arresting officer").transform;o.body.SetParent(transform,false);
-            int outfit=c.patrolSlot>=0?session.Traffic.DriverOutfit(c.patrolSlot):0;
-            o.rig=new WalkerRig(o.body,session.Crowd.Outfits[outfit%session.Crowd.Outfits.Length]);o.shown=c.officerAt;
+            o.outfit=(c.patrolSlot>=0?session.Traffic.DriverOutfit(c.patrolSlot):0)%session.Crowd.Outfits.Length;
+            o.rig=new WalkerRig(o.body,session.Crowd.Outfits[o.outfit]);o.shown=c.officerAt;o.body.position=o.shown;
+            OfficerTarget.Attach(o.body.gameObject,this,key);
         }
         float dt=Time.deltaTime;var before=o.shown;float gap=Vector3.Distance(o.shown,c.officerAt);
         // The guest receives positions a few times a second; ease toward them.

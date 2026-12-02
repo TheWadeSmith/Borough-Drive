@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.9",
+      "title": "Officers can go down",
+      "notes": [
+        "Police officers on foot can be shot, run over or caught in a blast. An officer takes a few body shots before falling; a car, a blast or a head shot brings them down at once.",
+        "A downed officer falls like anyone else on the street, and the empty cruiser stays where it stopped.",
+        "Downing an officer turns the case into an armed \"Officer down\" pursuit. Backup joins the chase, and the officer who fell can no longer arrest you.",
+        "In multiplayer the host decides when an officer is hit, and both players see the same body."
+      ]
+    },
+    {
       "version": "1.23.7",
       "title": "Parked cars you can drive",
       "notes": [

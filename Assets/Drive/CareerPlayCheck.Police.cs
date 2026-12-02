@@ -84,6 +84,8 @@ public sealed partial class CareerPlayCheck
         if(scenario=="police-search"){yield return SearchTrial();yield break;}
         if(scenario=="police-gridstop"){yield return GridlockStop();yield break;}
         if(scenario=="police-wreck"){yield return WreckedCruiser();yield break;}
+        if(scenario=="police-officer-down"){yield return OfficerDownTrials();yield break;}
+        if(scenario=="police-pair-down"){yield return role=="guest"?PairDownGuest():PairDownHost();yield break;}
         if(scenario=="police-pair"){yield return role=="guest"?PairPursuedGuest():PairPursuedHost();yield break;}
         End(false,"unknown police scenario "+scenario);
     }
@@ -248,6 +250,99 @@ public sealed partial class CareerPlayCheck
         yield return Until(()=>!h.officerOut,45);
         Note($"wrecked cruiser: officer stayed on foot {stillOut} · rendered {visible} · captured {captured} {arrest:0.0} s after the wreck · replacement unit {(replacement>=0&&replacement!=wrecked)} · officer {(h.officerOut?"still waiting on foot":"collected "+(Time.time-after).ToString("0.0")+" s after the arrest")} · {h.caption}");
         End(stillOut&&visible&&captured&&h.state==CareerHeat.Clear,"wrecked cruiser leaves the officer on foot");
+    }
+    // An officer on foot is shot down, then another is run over. Each time the body falls as a crowd pedestrian,
+    // the empty cruiser stays parked, and the case escalates to an armed pursuit instead of an arrest.
+    IEnumerator OfficerDownTrials(){
+        var sites=PoliceSites();bool shot=false,struck=false;
+        yield return OfficerDownTrial(sites[0],sites[sites.Count-1],true,ok=>shot=ok);
+        yield return OfficerDownTrial(sites[1],sites[sites.Count-1],false,ok=>struck=ok);
+        End(shot&&struck,"officers shot and run over fall as pedestrians; cruiser left empty; case escalates");
+    }
+    GameObject Officer()=>GameObject.Find("Arresting officer");
+    IEnumerator OfficerDownTrial((string kind,Vector3 at,Quaternion q) site,(string kind,Vector3 at,Quaternion q) spare,bool gunfire,System.Action<bool> done){
+        string label=gunfire?"officer shot":"officer run over";
+        ClearHeat(c.owner);yield return Place(site.at,site.q);
+        if(gunfire){
+            // On foot, with the player's own car moved away so it cannot shield the officer.
+            yield return GetOut();s.Car.Unstuck(spare.at,spare.q);Physics.SyncTransforms();
+        }
+        var h=HeatOf(c.owner);BeginPursuit(c.owner,s.PlayerPosition);
+        int arrests=c.Mine.entries.FindAll(e=>e.reason!=null&&e.reason.StartsWith("Captured")).Count;
+        yield return Until(()=>h.officerOut&&Officer(),TrialLimit);
+        if(!h.officerOut||!Officer()){Note($"{label}: no officer left the cruiser · {h.caption}");done(false);yield break;}
+        int slot=h.patrolSlot;var last=Officer().transform.position;
+        int wounded=-1;bool stillOut=false;float began=Time.time;int fired=0;
+        if(gunfire){
+            s.Foot.SetDrawn(true);yield return Until(()=>s.Foot.WeaponReady,4);
+            while(h.officerOut&&Time.time-began<25){
+                var body=Officer();
+                if(body){last=body.transform.position;if(s.Foot.Fire(last+Vector3.up*1.1f-(s.Foot.Position+Vector3.up*1.44f)))fired++;}
+                if(wounded<0&&h.officerWounds>0){wounded=h.officerWounds;stillOut=h.officerOut;}
+                yield return null;
+            }
+        }else{
+            yield return Until(()=>Officer()&&Vector3.Distance(Officer().transform.position,s.PlayerPosition)<16,20);
+            var aim=Vector3.ProjectOnPlane(Officer().transform.position-s.Car.transform.position,Vector3.up);
+            s.Car.Unstuck(s.Car.transform.position,Quaternion.LookRotation(aim));
+            while(h.officerOut&&Time.time-began<30){
+                var body=Officer();if(!body)break;last=body.transform.position;
+                var toward=Vector3.ProjectOnPlane(last-s.Car.transform.position,Vector3.up).normalized;
+                s.Car.Body.rotation=Quaternion.LookRotation(toward);s.Car.Body.linearVelocity=toward*12+Vector3.up*s.Car.Body.linearVelocity.y;
+                yield return new WaitForFixedUpdate();
+            }
+            s.Car.Body.linearVelocity=Vector3.zero;
+        }
+        float downAt=Time.time-began;yield return null;
+        bool down=!h.officerOut&&h.reason==DriverCareer.OfficerDownReason&&h.state>=CareerHeat.Pursuit;
+        CityWalker fallen=null;float nearest=4;
+        foreach(var w in s.Crowd.people)if(w&&w.isActiveAndEnabled&&w.Down&&Vector3.Distance(w.SnapshotPosition,last)<nearest){nearest=Vector3.Distance(w.SnapshotPosition,last);fallen=w;}
+        bool left=slot>=0&&s.Traffic.Parked(slot)&&!s.Traffic.PatrolAvailable(slot),gone=!Officer();
+        string caption=h.caption;
+        yield return Wait(6);
+        bool captured=c.Mine.entries.FindAll(e=>e.reason!=null&&e.reason.StartsWith("Captured")).Count>arrests;
+        bool replaced=h.patrolSlot>=0&&h.patrolSlot!=slot;
+        Note($"{label}: down {down} after {downAt:0.0} s{(gunfire?$" · shots fired {fired} · first wound {wounded} with officer still on foot {stillOut}":"")} · body {(fallen?fallen.State+" health "+fallen.Health:"none")} · puppet removed {gone} · cruiser left parked {left} · replacement unit after 6 s {replaced} · state {h.state} · captured {captured} · '{caption}'");
+        bool ok=down&&fallen&&gone&&left&&!captured&&caption.StartsWith("Officer down")&&(!gunfire||(stillOut&&fallen.State==CityWalker.Motion.Dead));
+        ClearHeat(c.owner);if(s.Foot.Mode!=DriverMode.Driving){s.Foot.ResetToCar();yield return null;}
+        done(ok);
+    }
+    // Host: the guest shoots the officer chasing them; the host applies the damage and downs the officer.
+    IEnumerator PairDownHost(){
+        yield return Until(()=>c.guest!=null&&File.Exists(Flag("guest-placed")),40);
+        if(c.guest==null){End(false,"guest registered");yield break;}
+        var h=HeatOf(c.guest);BeginPursuit(c.guest,c.Position(c.guest));File.WriteAllText(Flag("pursuit"),"go");
+        int slot=-1;bool foot=false;float began=Time.time;
+        while(Time.time-began<90&&!File.Exists(Flag("guest-done"))){if(h.officerOut){foot=true;slot=h.patrolSlot;}yield return null;}
+        bool down=h.reason==DriverCareer.OfficerDownReason&&!h.officerOut,left=slot>=0&&s.Traffic.Parked(slot),hostClear=HeatOf(c.owner).state==CareerHeat.Clear;
+        Note($"pair host: officer on foot {foot} · officer down on the guest's case {down} · cruiser left parked {left} · host case untouched {hostClear} · {h.state} '{h.caption}'");
+        File.WriteAllText(Flag("host-done"),"done");
+        End(foot&&down&&left&&hostClear,"host downs the officer the guest shot");
+    }
+    CityWalker DeadNear(Vector3 at){
+        foreach(var w in s.Crowd.people)if(w&&w.isActiveAndEnabled&&w.State==CityWalker.Motion.Dead&&Vector3.Distance(w.SnapshotPosition,at)<4)return w;
+        return null;
+    }
+    IEnumerator PairDownGuest(){
+        var sites=PoliceSites();yield return Place(sites[0].at,sites[0].q);File.WriteAllText(Flag("guest-placed"),"ok");
+        yield return Until(()=>File.Exists(Flag("pursuit")),40);
+        CareerCase H()=>HeatOf(c.LocalKey);yield return Until(()=>H().state>=CareerHeat.Pursuit,10);
+        yield return GetOut();s.Car.Unstuck(sites[sites.Count-1].at,sites[sites.Count-1].q);Physics.SyncTransforms();
+        yield return Until(()=>H().officerOut&&Officer(),60);
+        bool sawOfficer=H().officerOut&&Officer();var last=sawOfficer?Officer().transform.position:default;
+        s.Foot.SetDrawn(true);yield return Until(()=>s.Foot.WeaponReady,4);
+        float began=Time.time;int fired=0;
+        while(sawOfficer&&H().officerOut&&Time.time-began<25){
+            var body=Officer();
+            if(body){last=body.transform.position;if(s.Foot.Fire(last+Vector3.up*1.1f-(s.Foot.Position+Vector3.up*1.44f)))fired++;}
+            yield return null;
+        }
+        float downAt=Time.time-began;CityWalker fallen=null;
+        yield return Until(()=>(fallen=DeadNear(last))!=null,8);
+        var h=H();bool gone=!Officer();
+        Note($"pair guest: officer on foot {sawOfficer} · shots fired {fired} · officer down after {downAt:0.0} s · body on the guest {(fallen?fallen.State.ToString():"none")} · puppet removed {gone} · {h.state} '{h.caption}'");
+        File.WriteAllText(Flag("guest-done"),"done");yield return Until(()=>File.Exists(Flag("host-done")),20);
+        End(sawOfficer&&fallen&&gone&&h.reason==DriverCareer.OfficerDownReason,"guest's shots down the host-owned officer and the guest sees the body");
     }
     // Host: the guest is pursued; the host stays elsewhere and owns all police state.
     IEnumerator PairPursuedHost(){
