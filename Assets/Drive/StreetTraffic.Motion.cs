@@ -123,7 +123,7 @@ public sealed partial class StreetTraffic
         float dt=Time.fixedDeltaTime;
         var at=body.position;
         var velocity=body.linearVelocity;
-        float height=session.Map.ground.Height(at.x,at.z)-.025f;
+        float height=session.Map.ground.Height(at.x,at.z)+Lift(c);
         if(c.bypassSide!=0&&RoadSurface(at,out var surface))height=surface.point.y-.025f;
         velocity.y=Mathf.Clamp((height-at.y)*9,-5,5);
         body.linearVelocity=velocity;
@@ -197,7 +197,7 @@ public sealed partial class StreetTraffic
         return true;
     }
     void ParkedMotion(Vehicle c){
-        if(Watching){MoveTraffic(c,c.parked.position,Quaternion.Euler(0,c.parked.yaw,0),true);return;}
+        if(Watching){MoveTraffic(c,c.parked.position,ParkedRotation(c.wear.Slot,c.parked),true);return;}
         MoveTraffic(c,c.body.position,c.body.rotation,true);
         c.parked.position=c.body.position;c.parked.yaw=c.body.rotation.eulerAngles.y;
     }

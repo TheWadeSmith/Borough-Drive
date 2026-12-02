@@ -133,6 +133,7 @@ public sealed partial class StreetTraffic
             model=(byte)TrafficBody.Model(id,session.Location.key),paint=(byte)(TrafficBody.Paint(id,session.Location.key))}:CurrentParked(c);
         if(npc)BeginEjection(id,tr.position,tr.rotation,true);
         byte next=(byte)(c.revision==255?1:c.revision+1);
+        if(id>=Capacity)LotTaken(id,old.valid);
         if(old.valid)Park(id,old,next);else Retire(id);
         return code;
     }
@@ -143,9 +144,11 @@ public sealed partial class StreetTraffic
     }
     void Retire(int id){
         var c=cars[id];c.responding=false;
+        ReleaseLot(id);
         if(c.parked.valid)Unpark(id);
         c.revision=0;c.wear.SetState(0);c.netPose=false;
-        Enable(c,false);populatePending=true;nextPopulate=Time.unscaledTime+.5f;
+        Enable(c,false);
+        if(id<Capacity){populatePending=true;nextPopulate=Time.unscaledTime+.5f;}
     }
     void Unpark(int id){
         var c=cars[id];c.responding=false;c.parkedVisual?.Dispose();c.parkedVisual=null;c.parked=default;c.render.enabled=true;
@@ -165,7 +168,7 @@ public sealed partial class StreetTraffic
         c.wear.Bind(car.model,c.parkedVisual);c.wear.SetState(car.wear,sawDriverExit&&car.abandoned);
         for(int wheel=0;wheel<4;wheel++)c.parkedVisual.wheels[wheel].localPosition=
             CityFleet.Road(car.model).wheelCenters[wheel];
-        Place(c,car.position,Quaternion.Euler(0,car.yaw,0));
+        Place(c,car.position,ParkedRotation(id,car));
     }
     public void FrightenDriver(int id){
         if(Watching||id<0||id>=Count||Parked(id)||ModelAt(id)==8)return;

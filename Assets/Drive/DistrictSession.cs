@@ -196,7 +196,7 @@ public class DistrictSession : MonoBehaviour
         geometry.transform.SetParent(districtRoot.transform,false);
         ParkedFleetSites.Rebind(geometry,Map);
         ParkedFleet=geometry.GetComponentInChildren<ParkedFleetResources>(true);
-        if(ParkedFleet)ParkedFleet.IndexCars();
+        if(ParkedFleet)ParkedFleet.IndexCars(Map);
         if(activeArea!=null&&Map.streetscape==null)Map.streetscape=StreetscapeSetting.FromExistingArea(streetsJson,Map,geometry);
         GraphicsOptions.SetLandmarkBounds(geometry.transform);
         ModernCityPlacement.Build(Map.modernCity,geometry.transform,Rect.MinMaxRect(-Map.halfX,-Map.halfZ,Map.halfX,Map.halfZ));
