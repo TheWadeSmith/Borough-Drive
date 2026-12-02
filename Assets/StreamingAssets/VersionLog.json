@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "1.23.6",
+      "title": "Smoother junctions",
+      "notes": [
+        "Traffic completes tight corners instead of stopping short of signal poles, sign posts and building corners beside the turn.",
+        "A car that catches a curb or another car backs up and tries again.",
+        "Stop lines sit just before the crosswalk, and traffic waits behind them on red or amber when it can stop safely. Cars already in a junction when the light changes finish crossing.",
+        "Cars wait at the line until there is room on the far side, so they no longer block a junction.",
+        "Previously saved areas use the new stop lines too, wherever they record crosswalks."
+      ]
+    },
+    {
       "version": "1.23.5",
       "title": "One-way streets",
       "notes": [

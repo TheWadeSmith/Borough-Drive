@@ -40,9 +40,10 @@ public sealed partial class StreetTraffic : MonoBehaviour
         public Transform occupant;public int outfit=-1;
         public int route;
         public float distance,speed,target,freeSpeed,nextSense,received,stoppedAt=-1;
-        public int cleared=-1,lampState=-1;public bool fresh;
+        public int cleared=-1,served=-1,lampState=-1;public bool fresh;
         public float nextLamps,lastLampSpeed,brakeUntil;
         public float blockedSince=-1,nextBypass,recoverUntil,netYaw,bypassStart,bypassSide,bypassTravel;
+        public float stuckSince=-1,heldSince=-1,reverseUntil;public int attempts,ahead=-1;public bool signalHold,gliding;
         public Collider blocker;
         public float panicUntil,panicOffset,yieldDistance,yieldUntil;
         public float bypassLength=BypassLength;
@@ -59,6 +60,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
     readonly RaycastHit[] hits=new RaycastHit[20];
     TrafficCircuit[] routes;
     RoadControl[] controls;
+    float[] clearance;
     TrafficSignals signals;
     float signalTime;
     public float Clock=>signalTime;
@@ -94,6 +96,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
             var weights=new System.Collections.Generic.List<float>(probability.Values);weights.Sort();
             if(weights.Count>0)laneCapacity=Mathf.Clamp(Mathf.FloorToInt(.48f/weights[(int)((weights.Count-1)*.98f)]),3,Capacity);
         }
+        clearance=TrafficSignals.PlaceStopLines(controls,routes,owner.Map);
         signals=new TrafficSignals(transform,controls,owner.Map.ground,owner.Furniture);
 
 
@@ -164,7 +167,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
             }
             if(!found){populatePending=true;nextPopulate=Time.unscaledTime+.65f;return;}
             Count=Mathf.Max(Count,i+1);
-            car.speed=0;car.target=0;car.cleared=-1;car.stoppedAt=-1;car.nextSense=Time.fixedTime+i*.012f;
+            car.speed=0;car.target=0;car.cleared=car.served=-1;car.stoppedAt=-1;car.nextSense=Time.fixedTime+i*.012f;
             if(!car.parked.valid)car.wear.SetState(0);
             if(!car.parked.valid)SetOccupant(car,session.Crowd.EjectedOutfit(i,Position(car,0)));
             Enable(car,true);
@@ -195,6 +198,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
         // inactive Rigidbody's previous pose would sweep across several city blocks.
         if(!c.body.isKinematic){c.body.linearVelocity=Vector3.zero;c.body.angularVelocity=Vector3.zero;c.body.isKinematic=true;}
         c.rejoining=false;c.blocker=null;c.blockedSince=-1;c.recoverUntil=0;c.bypassSide=0;
+        c.stuckSince=c.heldSince=-1;c.reverseUntil=0;c.attempts=0;c.ahead=-1;c.signalHold=c.gliding=false;
         c.panicUntil=c.panicOffset=c.yieldDistance=c.yieldUntil=0;c.wantsOut=false;c.forwardPass=false;
         var obj=c.body.gameObject;obj.SetActive(false);
         obj.transform.SetPositionAndRotation(p,q);obj.SetActive(true);
@@ -227,11 +231,17 @@ public sealed partial class StreetTraffic : MonoBehaviour
         var nose=pos+car.body.rotation*(car.hull.center+Vector3.forward*(half.z-.25f));
         int count=Physics.BoxCastNonAlloc(nose,new Vector3(half.x+.08f,half.y*.72f,.18f),forward,hits,car.body.rotation,watch,Physics.AllLayers,QueryTriggerInteraction.Collide);
         Collider obstructing=null;float nearest=float.PositiveInfinity;
+        bool inLane=(Position(car,0)-pos).sqrMagnitude<1.5f*1.5f;
         for(int h=0;h<count;h++){
             var hit=hits[h];
             if(hit.rigidbody==car.body||hit.normal.y>.65f||!TrafficContact(hit.collider))continue;
+            if(inLane&&hit.distance>0&&!OnPath(car,hit.point,hit.distance))continue;
+            // Two cars meeting at a merge can each see the other ahead. The lower slot goes first.
+            int other=TrafficSlot(hit.collider);
+            if(other>id&&cars[other].ahead==id&&cars[other].speed<.5f)continue;
             if(hit.distance<nearest){nearest=hit.distance;obstructing=hit.collider;}
         }
+        car.ahead=obstructing?TrafficSlot(obstructing):-1;
         bool canPass=obstructing&&IsBypassObstacle(obstructing);
         float standOff=canPass?7f:1.3f;
         if(count==hits.Length)target=0;
@@ -253,26 +263,66 @@ public sealed partial class StreetTraffic : MonoBehaviour
             float d=Mathf.Repeat(stop.at-car.distance,routes[car.route].Length);
             if(d<gap){gap=d;upcoming=stop;}
         }
-        if(upcoming==null){car.cleared=-1;car.stoppedAt=-1;return target;}
-        var control=controls[upcoming.control];
+        car.signalHold=false;
+        if(upcoming==null){car.cleared=car.served=-1;car.stoppedAt=-1;return target;}
+        // Past the line: finish clearing the junction whatever the light does.
         if(car.cleared==upcoming.control)return target;
+        var control=controls[upcoming.control];
+        float room=gap-StopOffset;
+        bool canStop=room>.2f+car.speed*car.speed/10;
         bool stopSign=control.kind==1 || signals.Dark(upcoming.control);
-        bool hold=stopSign;
-        if(control.kind==0 && !stopSign){
-            int light=TrafficSignals.Aspect(control,signalTime);
-            hold=light==0 || (light==1 && gap>2.5f+car.speed*car.speed/10);
-            if(light==1&&!hold)car.cleared=upcoming.control;
+        bool hold=false;
+        if(stopSign)hold=car.served!=upcoming.control;
+        else if(control.kind==0)hold=TrafficSignals.Aspect(control,signalTime)!=2&&(canStop||car.speed<1.5f);
+        car.signalHold=hold;
+        // Don't block the box: wait at the line until the far side has room for this car.
+        if(!hold&&canStop&&ExitBlocked(car,upcoming))hold=true;
+        if(!hold){
+            if(room<.6f)car.cleared=upcoming.control;
+            car.stoppedAt=-1;return target;
         }
-        if(hold){
-            if(gap<25){car.blockedSince=-1;car.blocker=null;}
-            float remaining=Mathf.Max(0,gap-2.3f);
-            target=Mathf.Min(target,Mathf.Sqrt(2*3.4f*remaining));
-            if(remaining<.32f&&car.speed<.55f){
-                if(car.stoppedAt<0){car.stoppedAt=Time.time;StopsObserved++;}
-                if(stopSign&&Time.time-car.stoppedAt>1.05f){car.cleared=upcoming.control;car.stoppedAt=-1;}
-            }
-        }else car.stoppedAt=-1;
+        if(gap<25){car.blockedSince=-1;car.blocker=null;}
+        target=Mathf.Min(target,Mathf.Sqrt(2*3.4f*Mathf.Max(0,room)));
+        if(room<.32f&&car.speed<.55f){
+            if(car.stoppedAt<0){car.stoppedAt=Time.time;StopsObserved++;}
+            if(stopSign&&car.served!=upcoming.control&&Time.time-car.stoppedAt>1.05f)car.served=upcoming.control;
+        }
         return target;
+    }
+    // The forward sweep is straight, so in a corner it reaches across the curb to signal masts, sign
+    // posts and building corners. Only what lies on the lane ahead is in the car's way.
+    bool OnPath(Vehicle car,Vector3 point,float reach){
+        var route=routes[car.route];var p=new Vector2(point.x,point.z);float lane=car.hull.size.x*.5f+.4f;
+        var a=route.At(car.distance);
+        for(float d=1.5f;d<=reach+car.hull.size.z+3;d+=1.5f){
+            var b=route.At(car.distance+d);
+            if(TrafficSignals.SegmentDistance(p,a,b)<lane)return true;
+            a=b;
+        }
+        return false;
+    }
+    int TrafficSlot(Collider part){
+        var body=part.attachedRigidbody;
+        return body&&body.TryGetComponent<VehicleWear>(out var wear)&&wear.Traffic==this?wear.Slot:-1;
+    }
+    // Lane distance from a car's centre to the stop line when its nose is at the line.
+    const float StopOffset=2.3f;
+    // A stationary or crawling vehicle where this car would come to rest after crossing the junction.
+    bool ExitBlocked(Vehicle car,LaneStop stop){
+        var route=routes[car.route];
+        float from=stop.at+clearance[stop.control]-1,to=from+car.hull.size.z+2.5f;
+        var player=session.Car.Body;var peer=session.Link.Peer;
+        for(float d=from;d<=to;d+=1.5f){
+            var p=route.At(d);
+            for(int j=0;j<Count;j++){
+                var other=cars[j];if(other==car||!other.body.gameObject.activeSelf||SpeedAt(j)>2.5f)continue;
+                var q=other.body.position;if((new Vector2(q.x,q.z)-p).sqrMagnitude<1.7f*1.7f)return true;
+            }
+            if(player&&player.gameObject.activeInHierarchy&&player.linearVelocity.sqrMagnitude<6.25f&&
+               (new Vector2(player.position.x,player.position.z)-p).sqrMagnitude<1.9f*1.9f)return true;
+            if(peer&&peer.Velocity.sqrMagnitude<6.25f&&(new Vector2(peer.transform.position.x,peer.transform.position.z)-p).sqrMagnitude<1.9f*1.9f)return true;
+        }
+        return false;
     }
     internal int DriverOutfit(int slot)=>cars[slot].outfit>=0?cars[slot].outfit:session.Crowd.EjectedOutfit(slot,cars[slot].body.position);
     static void SetOccupant(Vehicle car,int outfit){
@@ -331,10 +381,11 @@ public sealed partial class StreetTraffic : MonoBehaviour
             if(!Watching&&!c.responding&&(c.wear.State!=0||c.parked.valid&&(c.parked.condition<100||c.parked.abandoned))&&!IsRidden(i)&&session.Crowd.SceneVacant(c.body.position)){
                 Retire(i);continue;
             }
-            if(!Watching&&!c.responding&&c.blockedSince>=0&&Time.time-c.blockedSince>24&&!IsRidden(i)&&session.Crowd.SceneVacant(c.body.position)){
-                Retire(i);continue;
+            if(!Watching&&!c.responding&&Stranded(c)&&!IsRidden(i)&&session.Crowd.SceneVacant(c.body.position)){
+                Respawns++;Retire(i);continue;
             }
             UpdateBodyMode(c);
+            if(!Watching&&Recovering(c)){UpdateLamps(c);continue;}
             if(!Watching&&c.rejoining&&!c.parked.valid){
                 var lane=Position(c,0);var gap=lane-c.body.position;
                 if(gap.sqrMagnitude>1){
@@ -392,7 +443,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
             if(c.revision!=0)CurrentParked(c).Write(w);
             else{
                 w.Write(c.wear.State);
-                bool pose=c.rejoining||c.responding||!c.body.isKinematic||c.panicOffset!=0||c.bypassSide!=0||c.wear.Condition<=0;w.Write(pose);
+                bool pose=c.rejoining||c.gliding||c.responding||!c.body.isKinematic||c.panicOffset!=0||c.bypassSide!=0||c.wear.Condition<=0;w.Write(pose);
                 if(pose){var p=c.body.position;w.Write(p.x);w.Write(p.y);w.Write(p.z);w.Write(c.body.rotation.eulerAngles.y);}
             }
         }
