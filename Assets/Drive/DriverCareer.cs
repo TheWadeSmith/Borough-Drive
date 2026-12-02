@@ -77,7 +77,7 @@ public sealed partial class DriverCareer : MonoBehaviour
     void OnDestroy(){MenuVisible=false;ReleasePeople();ReleaseUnits();if(heldAtClose){Time.timeScale=1;AudioListener.pause=false;}}
     void EnsureMap(){
         if(loaded==session.Map)return;
-        loaded=session.Map;streets=new CareerStreets(loaded);ResetPoliceMap();ReleasePeople();
+        loaded=session.Map;streets=new CareerStreets(loaded,session.Location.area!=null);ResetPoliceMap();ReleasePeople();
         previousPositions.Clear();routeJob=-1;manualPoint=null;guidance=null;
         if(restoreParking&&!Guest){restoreParking=false;var a=shift.Account(owner);
             if(a.parkedDistrict==session.Location.id&&a.parkedAt!=default)session.Car.Unstuck(a.parkedAt,Quaternion.Euler(0,a.parkedHeading,0));}

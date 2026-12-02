@@ -25,24 +25,43 @@ public sealed class StreetGraph
     readonly List<Segment> segments=new();
     readonly List<List<int>> links=new();
     readonly Dictionary<Vector2Int,int> keys=new();
+    readonly Dictionary<Vector2,int> exactKeys;
+    readonly DistrictBoundary.RoadClipper clipper;
     readonly bool[] connected;
     public IReadOnlyList<Vector2> Nodes=>nodes;
     public IReadOnlyList<Segment> Segments=>segments;
     public IReadOnlyList<int> At(int node)=>links[node];
 
-    public StreetGraph(StreetLine[] roads){
+    public StreetGraph(StreetLine[] roads):this(roads,null){}
+    internal StreetGraph(StreetLine[] roads,DistrictBoundary.RoadClipper clipper){
+        this.clipper=clipper;
+        if(clipper!=null)exactKeys=new Dictionary<Vector2,int>();
+        var clipped=new List<(Vector2 a,Vector2 b)>();
         foreach(var road in roads){
             if(road.points==null||road.points.Length<2)continue;
-            int a=Node(road.points[0]);
             for(int j=1;j<road.points.Length;j++){
-                int b=Node(road.points[j]);
-                if(a!=b){links[a].Add(segments.Count);links[b].Add(segments.Count);segments.Add(new Segment(a,b,road));}
-                a=b;
+                var a=road.points[j-1];var b=road.points[j];
+                if(clipper==null)AddSegment(a,b,road);
+                else{
+                    clipper.Clip(a,b,clipped);
+                    foreach(var span in clipped)AddSegment(span.a,span.b,road);
+                }
             }
         }
         connected=LegalCore();
     }
+    void AddSegment(Vector2 from,Vector2 to,StreetLine road){
+        int a=Node(from),b=Node(to);
+        if(a==b)return;
+        links[a].Add(segments.Count);links[b].Add(segments.Count);segments.Add(new Segment(a,b,road));
+    }
     int Node(Vector2 p){
+        if(exactKeys!=null){
+            // Nearby points on opposite sides of a thin notch are not a junction.
+            if(exactKeys.TryGetValue(p,out int exact))return exact;
+            exactKeys.Add(p,nodes.Count);
+            nodes.Add(p);links.Add(new List<int>());return nodes.Count-1;
+        }
         var key=Vector2Int.RoundToInt(p*2);
         if(keys.TryGetValue(key,out int n))return n;
         n=nodes.Count;keys[key]=n;nodes.Add(p);links.Add(new List<int>());return n;
@@ -53,6 +72,7 @@ public sealed class StreetGraph
     // cannot, so a crossing one-way street does not capture the route inside a junction.
     public Snap Nearest(Vector2 p,Vector2 heading=default,bool connectedOnly=false){
         float best=float.PositiveInfinity;var found=new Snap(-1,0,default);
+        if(clipper!=null&&!clipper.Contains(p))return found;
         bool facing=heading.sqrMagnitude>.01f;if(facing)heading.Normalize();
         for(int i=0;i<segments.Count;i++){
             if(connectedOnly&&!Connected(i))continue;
@@ -63,6 +83,7 @@ public sealed class StreetGraph
                 dist+=HeadingReach*(1-Mathf.Clamp01(flow==0?Mathf.Abs(along):along*flow));
                 if(dist>=best)continue;
             }
+            if(clipper!=null&&!clipper.Covers(p,q))continue;
             best=dist;found=new Snap(i,t,q);
         }
         return found;
@@ -76,10 +97,8 @@ public sealed class StreetGraph
         var search=new Search(this,from,obeyDirection);
         return search.To(to,out wrongWay,out _,out int finish)?search.Points(to,finish):null;
     }
-    // Drives from one position, reusable for many destinations. With obeyDirection, wrong-way
-    // distance is minimised before length. A drive therefore runs against a one-way street only
-    // when the district holds no legal way through, such as a one-way street cut off at the
-    // district edge. wrongWay reports that distance.
+    // Drives from one position, reusable for many destinations. Generated GPS
+    // requires a legal direction. Built-in guidance retains its legacy fallback.
     public sealed class Search{
         readonly StreetGraph graph;
         readonly bool obey;
@@ -97,8 +116,13 @@ public sealed class StreetGraph
             Reach(s.a,Penalty(s,s.b,back),back,-1);Reach(s.b,Penalty(s,s.a,ahead),ahead,-1);
         }
         // Wrong-way distance of travelling part of a segment away from the 'leaving' end.
-        float Penalty(Segment s,int leaving,float length)=>!obey||length<AtNode||s.Leaves(leaving)?0:length;
+        float Penalty(Segment s,int leaving,float length){
+            if(!obey||s.Leaves(leaving))return 0;
+            if(graph.clipper!=null)return length==0?0:float.PositiveInfinity;
+            return length<AtNode?0:length;
+        }
         void Reach(int id,float wrong,float length,int previous){
+            if(float.IsPositiveInfinity(wrong))return;
             if(costs.TryGetValue(id,out var old)){
                 if((wrong,length).CompareTo(old)>=0)return;
                 queue.Remove((old.wrong,old.length,id));
@@ -137,7 +161,7 @@ public sealed class StreetGraph
                     Reach(id,next.wrong+Penalty(s,next.id,step),next.length+step,next.id);
                 }
             }
-            if(float.IsPositiveInfinity(shortest.length))return false;
+            if(float.IsPositiveInfinity(shortest.wrong)||float.IsPositiveInfinity(shortest.length))return false;
             wrongWay=shortest.wrong;length=shortest.length;finish=last;return true;
         }
         public List<Vector2> Points(Snap to,int finish){

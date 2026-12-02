@@ -164,11 +164,15 @@ def overhead(controls, query, ways, nodes, node_tags, road, blocked, walks, boun
     return positions
 
 
-def posted_mph(tags, direction):
+def posted_speed_tag(tags, direction):
     side = "forward" if direction == 1 else "backward"
     if any(tags.get(field) for field in ("maxspeed:conditional", "maxspeed:"+side+":conditional", "maxspeed:variable")):
         return None
-    posted = re.fullmatch(r"\s*(\d{1,2})\s*mph\s*", tags.get("maxspeed:"+side, tags.get("maxspeed", "")), re.I)
+    return tags.get("maxspeed:"+side, tags.get("maxspeed"))
+
+
+def posted_mph(tags, direction):
+    posted = re.fullmatch(r"\s*(\d{1,2})\s*mph\s*", posted_speed_tag(tags,direction) or "", re.I)
     if posted and 5 <= int(posted[1]) <= 85:
         return int(posted[1])
     return None

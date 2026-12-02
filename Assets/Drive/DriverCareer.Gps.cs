@@ -7,7 +7,7 @@ public sealed partial class DriverCareer
     string maneuver="",navigationDetail="",routeName="";
     float nextGps;
     Vector3? manualPoint;
-    bool lastWalking,noLegalRoute;
+    bool lastWalking,noLegalRoute,noLegalDrivingPath,walkingPathOutside;
     // Shorter wrong-way figures come from snapping a car or curb to the road centreline.
     const float NoticeableWrongWay=8;
     Vector3 goal;
@@ -50,22 +50,36 @@ public sealed partial class DriverCareer
         if(changed||moved||guidance==null&&Time.unscaledTime>=routeAt){
             routeJob=id;goal=dest;lastWalking=walk;lastRouteOrigin=start;routeAt=Time.unscaledTime+2;
             float wrongWay=0;
+            noLegalDrivingPath=false;
+            walkingPathOutside=false;
             if(walk){
                 var path=new NavMeshPath();guidance=null;
-                if(NavMesh.SamplePosition(start,out var from,6,PedestrianCrowd.ReturnMask)&&NavMesh.SamplePosition(dest,out var to,6,PedestrianCrowd.ReturnMask)&&NavMesh.CalculatePath(from.position,to.position,PedestrianCrowd.ReturnMask,path)&&path.status==NavMeshPathStatus.PathComplete)
-                    guidance=new List<Vector3>(path.corners);
-            }else guidance=streets.LegalRoute(start,dest,out wrongWay,session.Car.transform.forward);
+                if(NavMesh.SamplePosition(start,out var from,6,PedestrianCrowd.ReturnMask)&&NavMesh.SamplePosition(dest,out var to,6,PedestrianCrowd.ReturnMask)&&NavMesh.CalculatePath(from.position,to.position,PedestrianCrowd.ReturnMask,path)&&path.status==NavMeshPathStatus.PathComplete){
+                    var corners=path.corners;
+                    walkingPathOutside=!streets.WalkingRouteInside(start,dest,corners);
+                    if(!walkingPathOutside)guidance=new List<Vector3>(corners);
+                }
+            }else guidance=streets.LegalRoute(start,dest,out wrongWay,out noLegalDrivingPath,session.Car.transform.forward);
             noLegalRoute=wrongWay>NoticeableWrongWay;
             routeName=job?j.Target.street:streets.Road(CareerStreets.Flat(dest)).street;
         }
         float near=Vector3.Distance(start,dest);
         navigationDetail=job?j.Target.name:"Map waypoint";
+        bool hasRoute=guidance!=null&&guidance.Count>=2;
+        bool closeAcrossBoundary=walk&&!job&&near<4&&
+            !streets.WalkingRouteInside(start,dest,System.Array.Empty<Vector3>());
+        if(walk&&(walkingPathOutside||closeAcrossBoundary&&!hasRoute)){
+            maneuver="No reachable walking path";return;
+        }
+        if(!job&&!walk&&noLegalDrivingPath){
+            maneuver="No legal driving route to waypoint";return;
+        }
         if(job&&j.scared&&near<7){maneuver="Stop at the safe curb";navigationDetail="Y   Let passenger out when stopped";return;}
-        if(near<(walk?4:7)){
+        if(!closeAcrossBoundary&&near<(walk?4:7)){
             maneuver=job?(j.ride?"Stop at the curb":walk?"At the door":"Park here"):"Waypoint reached";
             navigationDetail=job?(j.ride?"Y   "+(j.aboard?"Drop off passenger":"Pick up passenger"):walk?"Y   "+(j.aboard?"Deliver order":"Collect order"):"F   Exit and walk to "+j.Target.name):routeName;return;
         }
-        if(guidance==null||guidance.Count<2){maneuver="Return to a mapped "+(walk?"walkway":"street");return;}
+        if(!hasRoute){maneuver="Return to a mapped "+(walk?"walkway":"street");return;}
         float total=CareerStreets.Length(guidance);if(walk){maneuver="Walk "+Units(total);return;}
         string warning=noLegalRoute?"Against one-way · ":"";
         Vector3 previous=Vector3.zero;float distance=0;

@@ -4,7 +4,8 @@ import math
 import random
 import numpy as np
 import mapbox_earcut as earcut
-from shapely.geometry import box,LineString,Point
+from shapely import constrained_delaunay_triangles
+from shapely.geometry import box,LineString,Point,Polygon
 from shapely.ops import unary_union
 from shapely.geometry.polygon import orient
 
@@ -13,6 +14,29 @@ def polys(geometry):
     if geometry.geom_type=="Polygon":yield geometry
     else:
         for part in getattr(geometry,"geoms",[]):yield from polys(part)
+
+def clipped_deck_faces(vertices,indices,bounds):
+    """Clip each face in plan while keeping its original elevation plane and winding."""
+    for offset in range(0,len(indices),3):
+        face=[vertices[indices[offset+i]] for i in range(3)]
+        (x,y,z),(bx,by,bz),(cx,cy,cz)=face
+        ux,uz=bx-x,bz-z
+        vx,vz=cx-x,cz-z
+        determinant=ux*vz-uz*vx
+        if abs(determinant)<1e-8:
+            continue
+        footprint=Polygon([(a,c) for a,_,c in face])
+        if bounds.covers(footprint):
+            yield face
+            continue
+        for part in polys(footprint.intersection(bounds)):
+            for triangle in constrained_delaunay_triangles(part).geoms:
+                clipped=[]
+                for a,c in list(orient(triangle,1 if determinant>0 else -1).exterior.coords)[:3]:
+                    u=((a-x)*vz-(c-z)*vx)/determinant
+                    v=(ux*(c-z)-uz*(a-x))/determinant
+                    clipped.append((a,y+u*(by-y)+v*(cy-y),c))
+                yield clipped
 
 def complete_sparse_anchors(anchors, walks, verts, indices, walkway_end):
     """Sample existing walk triangles when a spaced grid misses a narrow path."""
@@ -73,7 +97,11 @@ def bake(root,play,sidewalk,roads,green,solid,crossings,ways,nodes,ground,freder
     for geom,y in [(walks,.123),(cross,-.020),(recovery,-.020)]:
         if geom is recovery:
             for quad,indices in bridge_walks:
-                tri.extend(len(verts)+i for i in indices);verts.extend(quad)
+                if documented:
+                    for face in clipped_deck_faces(quad,indices,bounds):
+                        tri.extend(range(len(verts),len(verts)+3));verts.extend(face)
+                else:
+                    tri.extend(len(verts)+i for i in indices);verts.extend(quad)
             split=len(tri)
         # Overlay polygon interiors only. GEOS otherwise clips every terrain tile
         # against every dangling boundary fragment in a mixed geometry collection.

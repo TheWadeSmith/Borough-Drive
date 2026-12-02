@@ -216,7 +216,7 @@ def play_swings(center, along, free, solid, nav):
 
 
 def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid, pieces, group, face,
-          *, cover=None, lawn=None, hard=None, barriers=None, nav=None):
+          *, cover=None, lawn=None, hard=None, barriers=None, nav=None, activity_surfaces=None):
     facilities=[]
     occupied=None
     nav = [] if nav is None else nav
@@ -266,7 +266,10 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
             fallback = (135, 120, 104) if surface == "clay" else (130, 132, 127)
             sampled = cover.surface_color(available) if cover is not None else None
             tone = tuple(round(.65 * base + .35 * pixel) for base, pixel in zip(fallback, sampled)) if sampled else fallback
-        for part in pieces(available,"Polygon"):
+        activity_parts=list(pieces(available,"Polygon"))
+        if activity_surfaces is not None:
+            activity_surfaces.extend(activity_parts)
+        for part in activity_parts:
             flat("Park activity surfaces",part,.145,tone,6 if grass_pitch else 4 if sport=="basketball" and surface!="clay" else 0,True)
         rect=list(p.minimum_rotated_rectangle.exterior.coords)
         a,b=max(zip(rect,rect[1:]),key=lambda e:math.dist(*e))

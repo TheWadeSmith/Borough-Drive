@@ -205,9 +205,16 @@ public partial class DriveHud
         Say(message);
     }
     void ToggleWaypoint(Vector2 point,Rect frame){
+        Vector3? destination=null;
         if(waypoint.HasValue&&(AtlasPoint(frame,AtlasUV,waypoint.Value)-AtlasPoint(frame,AtlasUV,point)).sqrMagnitude<14*14)waypoint=null;
-        else waypoint=point;
-        var gps=GetComponent<DriverCareer>();if(gps){Vector3? dest=null;if(waypoint.HasValue){var uv=waypoint.Value;float x=(uv.x-.5f)*2*session.Map.WorldX,z=(uv.y-.5f)*2*session.Map.WorldZ;dest=new Vector3(x,session.Map.ground.Height(x,z),z);}gps.SetManualGps(dest);}
+        else{
+            var map=session.Map;
+            var at=new Vector2((point.x-.5f)*2*map.WorldX,(point.y-.5f)*2*map.WorldZ);
+            if(session.Location.area!=null&&map.Boundary&&!map.Boundary.Contains(at,.05f))return;
+            waypoint=point;
+            destination=new Vector3(at.x,map.ground.Height(at.x,at.y),at.y);
+        }
+        var gps=GetComponent<DriverCareer>();if(gps)gps.SetManualGps(destination);
         session.Feel.Play(CityFeel.Cue.Confirm);
     }
     // Intersect a projected segment with one axis of the visible map.

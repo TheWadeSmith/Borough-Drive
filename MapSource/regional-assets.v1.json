@@ -181,7 +181,8 @@
       ],
       "engineId": "backstop",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -206,7 +207,8 @@
       ],
       "engineId": "bike_rack",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -230,7 +232,8 @@
       ],
       "engineId": "bleachers",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -255,7 +258,8 @@
       ],
       "engineId": "boarding_shelter",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -281,7 +285,8 @@
       ],
       "engineId": "carriage_doors",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -308,7 +313,8 @@
       ],
       "engineId": "cellar_hatch",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -334,7 +340,8 @@
       ],
       "engineId": "dock",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -360,7 +367,8 @@
       ],
       "engineId": "dugout",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -387,7 +395,8 @@
       ],
       "engineId": "garage_overhead",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -414,7 +423,8 @@
       ],
       "engineId": "handrail",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -438,7 +448,8 @@
       ],
       "engineId": "refuse_screen",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -464,7 +475,8 @@
       ],
       "engineId": "side_gate",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -488,7 +500,8 @@
       ],
       "engineId": "team_bench",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -513,7 +526,8 @@
       ],
       "engineId": "trail_kiosk",
       "files": [
-        "RegionalKits/SiteStructures/meshes.json"
+        "RegionalKits/SiteStructures/meshes.json",
+        "lot_structures.py"
       ],
       "kind": "object",
       "provenance": {
@@ -529,6 +543,37 @@
       ],
       "triangles": 60,
       "units": "m"
+    },
+    "prop.polyhaven.painted-wooden-bench": {
+      "dimensionsWdh": [
+        1.16494,
+        0.49654,
+        0.88929
+      ],
+      "engineId": "polyhaven_painted_wooden_bench",
+      "files": [
+        "RegionalKits/ReviewedProps/meshes.json",
+        "street_objects.py"
+      ],
+      "kind": "external-prop",
+      "provenance": {
+        "attribution": "Kirill Sannikov / Poly Haven",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "modifications": "Centered horizontally and grounded in metres; geometry only, project painted-wood finish substituted.",
+        "sourceType": "third-party-reviewed",
+        "sourceUrl": "https://polyhaven.com/a/painted_wooden_bench",
+        "title": "Painted Wooden Bench",
+        "upstreamSHA256": {
+          "painted_wooden_bench.bin": "5799bcb20924105cccd6424de8cdb8e67eb57fddc19c395befeac634a7b2e013",
+          "painted_wooden_bench_1k.gltf": "2289ab82f3fe3045bf18f7b9541743d2c65b9f071cb34bbe424d2bc998f3e507"
+        }
+      },
+      "renderMaterial": "Existing Street furniture painted-wood vertex-color path",
+      "slot": "covered-wood-bench",
+      "surfaceIds": [],
+      "triangles": 630,
+      "units": "m"
     }
   },
   "bindings": {
@@ -536,6 +581,7 @@
     "mid-atlantic.wood-wall": "material.bevelsiding"
   },
   "files": {
+    "RegionalKits/ReviewedProps/meshes.json": "d826d973f9826538b3c3639c00f932d730bba3be68006c4295286185af757212",
     "RegionalKits/SiteStructures/meshes.json": "99cc433be312282c9c3762fafef69c6329a1f5ea1f807e84c33d1589c1865684",
     "StreetFinishes/bevelsiding-color.png": "2826ee2fabc85c5f7105adb0256064e1f845d7b4b4f7559603e1a7629709d80b",
     "StreetFinishes/bevelsiding-normal.png": "da0d7c94d5fedbe242774eb1ddad3f5dbf36d786216131947b3d210bb7b768d1",
@@ -553,8 +599,10 @@
     "StreetFinishes/weathertrim-normal.png": "9f9c716d04b36c9670d8be318700037b2fa34fc3301cc1f319f8d8cc02ba456a",
     "StreetFinishes/weathertrim-surface.png": "4a2046c274922a0d136036837fd178df8383b641c03799d21cec65307883650a",
     "finish_tiles.py": "e9df1b25de48806da882bd7f28d7c8b253708ffe6abf1143f8bc8b11d4aafc2d",
-    "regional_commonbrick.py": "96d6c0ba7b772d79243ca870105fd41e71c8cafc0d3e9e1eb5c3182df4309e0b"
+    "lot_structures.py": "fa38052cf30aa2b95ab052ec3b85e899a2dda0db1bf2079aff14e2eef9c73282",
+    "regional_commonbrick.py": "96d6c0ba7b772d79243ca870105fd41e71c8cafc0d3e9e1eb5c3182df4309e0b",
+    "street_objects.py": "84d9a3c1b79780a7bb1648689e76859aefd3e2f09792811b12a1733e81b57afc"
   },
-  "revision": 1,
+  "revision": 2,
   "schema": 1
 }

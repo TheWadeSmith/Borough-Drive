@@ -6,7 +6,7 @@ import sys
 
 source = Path(__file__).resolve().parents[2] / "MapSource"
 sys.path.insert(0, str(source))
-from regional_catalog import MANIFEST, SEAL, MATERIALS, OBJECTS, identity
+from regional_catalog import MANIFEST, SEAL, MATERIALS, OBJECTS, PROP_ASSETS, PROP_KIT, PROP_SOURCE_FILES, digest, identity, reviewed_mesh
 
 assets = {}
 files = {}
@@ -39,10 +39,23 @@ mesh = "RegionalKits/SiteStructures/meshes.json"
 kit = json.loads((source / mesh).read_bytes())
 assert set(OBJECTS) == kit["parts"].keys() == kit["spec"].keys()
 for part in OBJECTS:
-    add(identity(part), "object", part, [mesh], units="m", dimensionsWdh=kit["spec"][part]["dimensions"],
+    add(identity(part), "object", part, [mesh, "lot_structures.py"], units="m", dimensionsWdh=kit["spec"][part]["dimensions"],
         triangles=len(kit["parts"][part]), surfaceIds=sorted({surface for surface, _ in kit["parts"][part]}),
         approximation="authored representative geometry; site evidence controls occurrence and placement")
-document = dict(schema=1, revision=1, assets=assets, files=files,
+revision = 1
+if (source / PROP_KIT).is_file():
+    revision = 2
+    sha = digest((source / PROP_KIT).read_bytes())
+    for slot, asset_id in PROP_ASSETS.items():
+        engine_id = asset_id.removeprefix("prop.").replace(".", "_").replace("-", "_")
+        spec, triangles = reviewed_mesh(source, sha, engine_id)
+        for path in PROP_SOURCE_FILES:
+            files[path] = digest((source / path).read_bytes())
+        assets[asset_id] = dict(kind="external-prop", slot=slot, engineId=engine_id, files=list(PROP_SOURCE_FILES),
+            provenance=spec["provenance"], units="m", dimensionsWdh=spec["dimensions"],
+            triangles=len(triangles), surfaceIds=[],
+            renderMaterial="Existing Street furniture painted-wood vertex-color path")
+document = dict(schema=1, revision=revision, assets=assets, files=files,
                 bindings={slot: allowed[0] for slot, allowed in MATERIALS.items()})
 raw = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")
 (source / MANIFEST).write_bytes(raw)
