@@ -232,6 +232,9 @@ def dressed_front(edge,top,family,plan,group,face):
         kit.section("ogee_cornice",0,kit.span,top-.23,.24)
 
 
+DISPLAY_BACK_FINISH = ((87,83,73),0)
+
+
 def window_display(kit,l,r,bottom,top,back,kind):
     if r-l<.53 or top-bottom<.75:
         return
@@ -243,7 +246,7 @@ def window_display(kit,l,r,bottom,top,back,kind):
     def panel(l,r,b,t,d,mat):
         kit.surface([(l,b,d),(l,t,d),(r,t,d),(r,b,d)],mat)
     mid=(l+r)/2
-    panel(l,r,bottom,top,back,((87,83,73),0))
+    panel(l,r,bottom,top,back,DISPLAY_BACK_FINISH)
     for pos in (l,r):
         points=[(pos,bottom,back),(pos,top,back),(pos,top,back+.27),(pos,bottom,back+.27)]
         kit.surface(points if pos==r else points[::-1],wood)

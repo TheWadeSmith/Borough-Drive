@@ -18,6 +18,8 @@ class Profile:
     facade_coat: str
     panel_palette: tuple
     display_asset: str
+    flat_roof_height_m: float
+    rejected_municipal_peak: tuple
 
 
 PROFILES = {
@@ -26,7 +28,7 @@ PROFILES = {
         "https://www.mdlottery.com/wp-content/uploads/2026/10/ADA-Compliant-Retailer-List-October-2026.pdf#page=6",
         "https://www.loopnet.com/Listing/300-S-Jefferson-St-Frederick-MD/19105471/",
         "300 South Jefferson Street", ("1102022052", "1102022036"), "8d6350", ("#e3bb45", "#25427b"),
-        "detail.corbin-fuel-glazing",
+        "detail.corbin-fuel-glazing", 4.20, ("47706", 6.37),
     ),
 }
 
@@ -95,6 +97,20 @@ def profile_for(key, tags):
     if profile and tags.get("name", "").strip().casefold() == profile.name.casefold():
         return profile
     return None
+
+
+def storefront_roof_height(profile, explicit_height, surveyed_height, lidar_height, municipal, overture):
+    """Use an independent building height when the photo only settles the roof form."""
+    rejected=None
+    if municipal and (str(municipal[1]),round(municipal[0],2))==profile.rejected_municipal_peak:
+        rejected=dict(source="Frederick County roof footprint",feature=municipal[1],
+                      heightMetres=round(municipal[0],3),
+                      reason="matched peak reproduced the sloping roof contradicted by the storefront photograph")
+    if explicit_height or (surveyed_height is not None and lidar_height is None and rejected is None):
+        return None,None,rejected
+    if isinstance(overture,(float,int)) and 2<=overture<=500:
+        return overture,"Overture building height",rejected
+    return profile.flat_roof_height_m,"estimated from storefront photograph",rejected
 
 
 def curated_parcels(profile, origin, scale, roof, store):
@@ -184,7 +200,11 @@ def fuel_display(emit, donor, kit, left, right, bottom, top, frame):
     if not 2.0 <= right-left <= 4.2 or not .85 <= head-sill <= 1.85:
         return None
     rear_depth = -.06
-    if not emit(kit, donor, left, right, sill, head, rear_depth, frame=frame):
+    from elevation_plan import DISPLAY_BACK_FINISH
+    # Keep the frame at the opening. Set the rear pane just ahead of the
+    # common display backing, behind its shelf and products.
+    if not emit(kit, donor, left, right, sill, head, rear_depth, frame=frame,
+                glass=(DISPLAY_BACK_FINISH,-.885)):
         return None
     kit.block(left,right,bottom,sill,-.19,.018,frame)
     kit.block(left,right,head,top,-.19,.018,frame)

@@ -65,7 +65,7 @@ def part(catalog, asset_id):
     return asset_id, spec["triangles"]
 
 
-def emit(kit, donor, left, right, bottom, top, rear_depth, *, frame=None):
+def emit(kit, donor, left, right, bottom, top, rear_depth, *, frame=None, glass=None):
     """Fit a storefront module into its destination aperture or cornice band."""
     if donor is None or right <= left or top <= bottom:
         return 0
@@ -73,7 +73,11 @@ def emit(kit, donor, left, right, bottom, top, rear_depth, *, frame=None):
         if frame is not None and material in ("shopframe", "cutstone"):
             material = frame
         # The wall adapter reflects +Z to the building's exterior.
-        points = [(left + x*(right-left), bottom + y*(top-bottom), rear_depth + z)
+        depth_override = None
+        if glass is not None and material == "displayglass":
+            material, depth_override = glass
+        points = [(left + x*(right-left), bottom + y*(top-bottom),
+                   rear_depth + z if depth_override is None else depth_override)
                   for x, y, z, _, _ in reversed(vertices)]
         kit.surface(points, material)
     return len(donor[1])

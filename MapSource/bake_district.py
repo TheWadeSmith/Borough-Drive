@@ -861,6 +861,7 @@ if custom:
     from fuel_station_evidence import fascia_backing as fuel_fascia_backing, fuel_display
     from fuel_station_evidence import profile_for as fuel_profile_for, shop_front as fuel_shop_front
     from fuel_station_evidence import store_matches as match_fuel_stores, store_sign as fuel_store_sign
+    from fuel_station_evidence import storefront_roof_height
     parking_evidence=parking_evidence_for(ORIGIN,SCALE,PLAY)
     station_stores=match_fuel_stores(fuel_sites,buildings,parking_evidence["parcels"])
     for station_key,station_tags,station_point,station_roof,_ in fuel_sites:
@@ -915,7 +916,8 @@ for building_index,(key,t,p) in enumerate(buildings):
             t={**t,"building:levels":lot["numfloors"]}
     tops=[number(q.get("height"),number(q.get("building:levels"),0)*3.45) for q,_ in contained]
     tall=number(t.get("height"),number(t.get("building:levels"),0)*3.45)
-    surveyed=child_heights[key] if key in child_heights else heights.get(p)
+    municipal_roof=heights.match(p) if key not in child_heights else None
+    surveyed=child_heights[key] if key in child_heights else municipal_roof[0] if municipal_roof else None
     samples=roof_samples.samples(p,measured_base+ground.datum,surveyed or number(t.get("height"),0) or None,ortho=ground_photo) if roof_samples else None
     lidar=None
     if surveyed is None and samples is not None:
@@ -1080,15 +1082,23 @@ for building_index,(key,t,p) in enumerate(buildings):
         elif p.area<850:tall=rng.choice((4.4,5.5,6.4)) if t.get("amenity")!="place_of_worship" else 8.2
     fuel_shop=key in fuel_shops
     fuel_profile=fuel_shops[key][1] if fuel_shop else None
+    photo_fuel_roof=(fuel_profile and not dutch and not t.get("_plateau") and not contained and
+                     original_roof in (None,"","flat") and number(t.get("building:levels"),1)<=1)
+    fuel_height_source=None
+    rejected_fuel_height=None
+    if photo_fuel_roof:
+        fuel_height,fuel_height_source,rejected_fuel_height=storefront_roof_height(
+            fuel_profile,number(t.get("height"),0)>0,surveyed,lidar,municipal_roof,ov_height)
+        if fuel_height is not None:
+            tall=fuel_height
+        t={**t,"building:levels":"1","roof:shape":"flat"}
     if fuel_profile:
         use="retail"
         if not surface:
             surface="brick"
         if not t.get("building:colour"):
             t={**t,"building:colour":fuel_profile.facade_coat}
-        if not t.get("roof:shape"):
-            t={**t,"roof:shape":"flat"}
-    if fuel_shop and surveyed is None and not (recorded_height or ov_height or contained or t.get("building:levels")):
+    if fuel_shop and not photo_fuel_roof and surveyed is None and not (recorded_height or ov_height or contained or t.get("building:levels")):
         tall=4.6
         t={**t,"building:levels":"1"}
     retail=fuel_shop or active_shop(t) or use in ("hotel","retail","supermarket") or bool(tenants[key]) or bool(len(shops.query(p.buffer(.65),predicate="intersects")))
@@ -1216,7 +1226,7 @@ for building_index,(key,t,p) in enumerate(buildings):
         candidate=SurveyRoof(p,samples,base)
         if candidate.valid:
             sampled=candidate;wall_top=sampled.eave
-    if not (conservative_house_roof or partial_house_roof or sampled or house_roof) and roof_samples and roof_image and surveyed and surveyed<=24 and not contained and not original_roof and not landmark:
+    if not (photo_fuel_roof or conservative_house_roof or partial_house_roof or sampled or house_roof) and roof_samples and roof_image and surveyed and surveyed<=24 and not contained and not original_roof and not landmark:
         # Municipal heights generally describe the peak. Recover sloping fronts and
         # lower rear wings with the aerially clear returns below the peak-height band.
         broad=roof_samples.samples(p,measured_base+ground.datum,surveyed,house=True)
@@ -1289,7 +1299,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                 print_context[0].append(dict(name=fuel_profile.name,reference=fuel_profile.photo,osm=sign["sourceOsm"],address=fuel_profile.address))
                 tenants[key].append(sign)
     architecture[key]=dict(feature=identity,landmark=landmark,material=surface,roof=t.get("roof:shape",""),
-        heightMetres=round(tall,2),heightSource="Microsoft imagery height estimate" if t.get("_mlHeight") else "USA Structures" if t.get("_structureHeight") else "mapped" if recorded_height else "Wikidata" if facts.get("height") else "LiDAR roof estimate" if lidar is not None else "municipal roof" if surveyed is not None else "storey estimate" if t.get("building:levels") else "estimated",
+        heightMetres=round(tall,2),heightSource=fuel_height_source or ("Microsoft imagery height estimate" if t.get("_mlHeight") else "USA Structures" if t.get("_structureHeight") else "mapped" if recorded_height else "Wikidata" if facts.get("height") else "LiDAR roof estimate" if lidar is not None else "municipal roof" if surveyed is not None else "storey estimate" if t.get("building:levels") else "estimated"),
         mappedEntrances=sum(map(len,entrances.values())) if not fuel_shop else len(confirmed_doors))
     record=architecture[key]
     if fuel_profile:
@@ -1297,6 +1307,8 @@ for building_index,(key,t,p) in enumerate(buildings):
                                 frontage="photograph and mapped canopy orientation",
                                 doorBasis="mapped" if fuel_entry and any(LineString(fuel_entry[0]).interpolate(fuel_entry[1]).equals(q) for q in confirmed_doors)
                                 else "inferred on fuel frontage" if fuel_entry else "unresolved")
+        if rejected_fuel_height:
+            record["fuelShop"]["rejectedHeight"]=rejected_fuel_height
     record["openingClearance"]=clearance.begin(key)
     if street_kit:record["regionalKit"]=street_kit.record
     if t.get("_ovId"):
@@ -1341,6 +1353,9 @@ for building_index,(key,t,p) in enumerate(buildings):
     if listing and str(listing).isdigit():record["reference"]="https://historicengland.org.uk/listing/the-list/list-entry/"+listing
     if facts.get("style"):record["architecturalStyle"]=facts["style"]
     record["roofSource"]="OSM" if original_roof else "LiDAR surface" if sampled else "listed description" if profile or landmark=="criterion" else "architectural estimate"
+    if photo_fuel_roof:
+        record.update(roofSource="OSM" if original_roof else "storefront photograph",
+                      roofBasis="one-storey flat roof corroborated by the storefront photograph")
     if partial_house_roof:
         record.update(roofSource="OSM roof dimensions or orientation",roofBasis="gable inferred inside height envelope")
     if inventory_roof:
@@ -2208,7 +2223,8 @@ if custom:
 data["drivingSide"]="left" if left_hand else "right"
 if custom:
     from parking_sites import build as build_parking
-    parking=build_parking(all_polys,ways,nodes,node_tags,road_query,traffic_area,mapped_walks.union(transit_cut.buffer(.5)),water,buildings,ORIGIN,SCALE,ground,ground_photo,fuel_sites,left_hand,flat,group,face,parking_evidence,fuel_doors,barrier_rows=mapped_barriers,station_stores=station_stores,catalog=regional_catalog)
+    parking=build_parking(all_polys,ways,nodes,node_tags,road_query,traffic_area,mapped_walks.union(transit_cut.buffer(.5)),water,buildings,ORIGIN,SCALE,ground,ground_photo,fuel_sites,left_hand,flat,group,face,parking_evidence,fuel_doors,barrier_rows=mapped_barriers,station_stores=station_stores,catalog=regional_catalog,
+                          existing_forecourt_paving=(already,pavement,surface_roads))
     data["parkingLayout"]=json.dumps(parking,separators=(",",":"))
     print("Parking sites:",len(parking["lots"]),"parked vehicles:",len(parking["cars"]),"fuel sites:",len(parking["stations"]),flush=True)
 

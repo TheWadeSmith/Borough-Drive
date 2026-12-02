@@ -400,7 +400,7 @@ def stripe_direction(poly,cover):
         if any(all(n+k in intervals for k in range(4)) for n in intervals):return v
     return None
 
-def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None):
+def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=()):
     evidence=evidence if evidence is not None else collect(origin,scale,view)
     lots=[];cars=[];stations_out=[];garages=[];used=OccupiedShapes();stalls=[];keep=OccupiedShapes()
     roof_shapes={roof.wkb for _,_,_,roof,_ in stations if roof is not None}
@@ -532,9 +532,20 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             if "route" not in entry:
                 entry["route"]=[entry["road"],entry["inside"],entry.get("siteConnection",entry["inside"])]
         side=(v[1],-v[0])
-        surface("Fuel forecourt paving",yard,FORECOURT_PAVING_OFFSET,(100,102,101))
         cuts=[entry_line(ent).buffer(3.15,cap_style="flat").difference(yard_barriers) for ent in entrances]
-        for cut in cuts:
+        if profile:
+            # The drawn surfaces own their pavement. Join the driveway
+            # ribbons and fill only uncovered ground without changing routes.
+            cut_union=join(cuts)
+            extent=yard.union(cut_union)
+            existing=join(p.intersection(extent) for p in existing_forecourt_paving)
+            yard_surface=yard.difference(existing.union(cut_union))
+            cut_surfaces=[cut_union.difference(existing)]
+        else:
+            yard_surface=yard
+            cut_surfaces=cuts
+        surface("Fuel forecourt paving",yard_surface,FORECOURT_PAVING_OFFSET,(100,102,101))
+        for cut in cut_surfaces:
             surface("Forecourt curb cuts",cut,FORECOURT_CUT_OFFSET,(105,106,103))
         height=5.3 if truck else 4.4
         roofshape=next((tg.get("roof:shape","") for _,tg,g in all_polys if g.equals(roof) and tg.get("roof:shape")),"")
