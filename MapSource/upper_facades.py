@@ -1,9 +1,19 @@
 """Street-level mesh detail on upper floors. The original shell remains the physical envelope."""
 import opening_clearance as clearance
+from facade_records import PUNCHED_MASONRY_SURFACES
 import math
 
 
-def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof_rise=0,storey_pitch=None,layout=None):
+def punched_masonry_sash(material, construction, floors, span, shared, surveyed_wall="", historic=False, *, masonry_agreement=False):
+    """Select compact wall openings for ordinary, evidence-backed masonry."""
+    masonry = material in PUNCHED_MASONRY_SURFACES if material else masonry_agreement
+    return (masonry and
+            construction in ("shop","shop house","shops below flats","apartments","house","row house") and
+            1<=floors<=4 and 3.2<=span<=13.5 and
+            (historic or (shared and bool(surveyed_wall or masonry_agreement))))
+
+
+def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof_rise=0,storey_pitch=None,layout=None,punched=False):
     span=math.dist(a,b)
     if span<2.1 or top<=bottom or (storey_pitch is None and top-bottom<2.1):return 0
     dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span
@@ -14,7 +24,7 @@ def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof
     masonry=mode in (1,3,14,15)
     # An office curtain wall has deep mullions and shallow slab bands.
     # Masonry openings sit behind the face of the piers and projecting sills.
-    depth=.12 if glass else .20 if home else .31 if masonry else .22
+    depth=.12 if glass else .22 if punched else .20 if home else .31 if masonry else .22
     pitch=(top/max(1,floors)) if floors else (3.05 if home else 3.65)
     rows=max(1,round((top-bottom)/max(2.45,pitch)))
     step=(top-bottom)/rows
@@ -45,7 +55,10 @@ def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof
         clear=w*(1-piers) if lights==1 else w*.81
         for j in range(lights):
             u=mid-clear*.5+(j+.5)*clear/lights
-            openings.append((u,max(.13,clear/lights*.5-(.06 if lights>1 else 0))))
+            half_width=max(.13,clear/lights*.5-(.06 if lights>1 else 0))
+            if punched:
+                half_width=min(half_width,.56 if lights==1 else .43)
+            openings.append((u,half_width))
     surface=64+mode
     trim=tuple(min(255,round(c*(1.035 if masonry else .80))) for c in color)
     reveals=tuple(round(c*(.73 if masonry else .67)) for c in color)
@@ -75,14 +88,25 @@ def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof
         sill=lo+step*(.11 if glass else .23 if home else .19)
         head=hi-step*(.09 if glass else .18)
         hi=min(hi,top)
+        if punched:
+            height=min(1.88,step*.59)
+            sill=lo+step*.52-height*.5
+            head=min(hi-.16,sill+height)
+            if head-sill<.90:
+                wall(0,span,lo,hi,depth,color,surface)
+                continue
         wall(0,span,lo,sill,depth,color,surface)
         wall(0,span,head,hi,depth,color,surface)
         start=0
         for j,(u,half) in enumerate(openings):
             l=u-half;r=u+half
-            trim_pad=.065 if masonry and not glass else 0.
-            if not clearance.window((a,b),l-trim_pad,r+trim_pad,sill-.095,head):
-                fitted=clearance.free_span((a,b),l-trim_pad,r+trim_pad,sill-.095,head)
+            trim_pad=.065 if punched or (masonry and not glass) else 0.
+            if punched and r-l<.54:continue
+            clearance_top=head+.075 if punched else head
+            minimum_width=.54+2*trim_pad if punched else .42
+            if not clearance.window((a,b),l-trim_pad,r+trim_pad,sill-.095,clearance_top):
+                fitted=clearance.free_span((a,b),l-trim_pad,r+trim_pad,sill-.095,clearance_top,
+                                            minimum_width=minimum_width)
                 if not fitted:continue
                 l,r=fitted[0]+trim_pad,fitted[1]-trim_pad
                 u=(l+r)*.5
@@ -101,13 +125,23 @@ def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof
             wall(l,r,sill,head,back,tint,28 if seed<20 else 23)
             if layout and home and seed%3==0:
                 wall(l+.04,r-.04,head-(head-sill)*(.20+.22*(seed%5)/4),head-.025,back+.016,(169,156,132),0)
-            if home or width>2.8:
-                wall(u-.027,u+.027,sill,head,back+.036,frame,0)
-            if home or not glass and width>2.6:
-                rail=sill+(head-sill)*(.51 if home else .73)
-                wall(l,r,rail,rail+.056,back+.041,frame,0)
-            if masonry and not glass:
-                if row<4 or period:course(l-.065,r+.065,sill-.095,.095,depth+.11,trim)
+            if punched:
+                light_trim=(194,190,174)
+                for left,right,low,high in ((l,l+.054,sill,head),(r-.054,r,sill,head),
+                                             (l,r,sill,sill+.048),(l,r,head-.048,head)):
+                    wall(left,right,low,high,back+.048,light_trim,0)
+                rail=sill+(head-sill)*.48
+                wall(l+.051,r-.051,rail,rail+.046,back+.061,light_trim,0)
+                course(l-.055,r+.055,sill-.085,.085,depth+.065,light_trim)
+                course(l-.045,r+.045,head+.010,.060,depth+.018,trim)
+            else:
+                if home or width>2.8:
+                    wall(u-.027,u+.027,sill,head,back+.036,frame,0)
+                if home or not glass and width>2.6:
+                    rail=sill+(head-sill)*(.51 if home else .73)
+                    wall(l,r,rail,rail+.056,back+.041,frame,0)
+                if masonry and not glass:
+                    if row<4 or period:course(l-.065,r+.065,sill-.095,.095,depth+.11,trim)
             if listed and row==0:
                 for band in range(1,6):
                     y=lo+band*step/6

@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "version": "1.23.16",
+      "title": "Upper windows on ordinary masonry buildings",
+      "notes": [
+        "Create Area fits narrower, framed upper windows to suitable masonry buildings. Shop displays and entrances keep their own layouts.",
+        "Regenerate a saved area to update its building exteriors."
+      ]
+    },
+    {
       "version": "1.23.15",
       "title": "Restaurants and gas stations",
       "notes": [

@@ -72,7 +72,7 @@ def window(edge, left, right, bottom, top):
     return True
 
 
-def free_span(edge, left, right, bottom, top):
+def free_span(edge, left, right, bottom, top, *, minimum_width=.42):
     """Fit an opening into the widest uninterrupted horizontal part of its own bay."""
     key, off, sign = axis(tuple(edge[0]), tuple(edge[1]))
     intervals = [(max(0.,left), min(math.dist(*edge),right))]
@@ -89,7 +89,7 @@ def free_span(edge, left, right, bottom, top):
         intervals = pieces
     if intervals:
         l,r=max(intervals,key=lambda v:v[1]-v[0])
-        if r-l >= .42 and window(edge,l,r,bottom,top):return l,r
+        if r-l >= minimum_width and window(edge,l,r,bottom,top):return l,r
     return None
 
 
