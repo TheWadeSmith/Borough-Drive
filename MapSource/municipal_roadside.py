@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from zlib import crc32
 
+from shapely import make_valid
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
@@ -88,15 +89,30 @@ class Slab:
             output.write(struct.pack(f"<{len(self.indices)}I", *self.indices))
 
 
+def _planting_area(geometry):
+    if geometry.is_empty:
+        return Polygon()
+    if not geometry.is_valid:
+        geometry = make_valid(geometry)
+    if geometry.geom_type in ("Polygon", "MultiPolygon"):
+        return geometry
+    # Section clips can leave touching lines or points next to real area.
+    # Keep the complete polygons, including their interior rings.
+    polygons = list(geometries(geometry, "Polygon"))
+    return unary_union(polygons) if polygons else Polygon()
+
+
 def _sheltered_shapes(page, scope, hardscape, land, cover, scrub, plan):
     # Stable metres-grid phase per class. Adjacent pages never produce the same
     # tree or shrub and a crown must fit inside its owner's section.
     shapes = []
+    hardscape = _planting_area(hardscape)
     for cls, evidence, spacing, radius in (("tree", cover, 12, 2.45), ("shrub", scrub, 7, .88)):
-        sites = evidence.intersection(land).intersection(scope.difference(plan.woody_clearance))
-        sites = sites.difference(hardscape)
+        sites = _planting_area(evidence.intersection(land).intersection(scope.difference(plan.woody_clearance)))
         if sites.is_empty:
             continue
+        if not hardscape.is_empty:
+            sites = sites.difference(hardscape)
         for poly in geometries(sites, "Polygon"):
             if poly.area < radius * radius * 3:
                 continue
