@@ -1,0 +1,211 @@
+"""Resolve mapped barriers and emit independently breakable fence spans."""
+from dataclasses import dataclass
+import math
+from functools import lru_cache
+
+from shapely.geometry import LineString, Point
+from shapely.ops import unary_union
+from shapely.strtree import STRtree
+
+from mapped_ground import feature, measured_width
+from street_carpentry import Elevation
+
+DIMENSIONS = {
+    "retaining_wall": (.32, .80), "wall": (.28, 1.25), "guard_rail": (.14, .72),
+    "jersey_barrier": (.48, .85), "fence": (.14, 1.05), "hedge": (.85, 1.05),
+}
+OPEN_GATES = {"gate", "lift_gate", "swing_gate", "entrance", "chain", "kissing_gate", "cycle_barrier"}
+
+
+@dataclass(frozen=True)
+class Barrier:
+    key: str
+    kind: str
+    source: LineString
+    lines: tuple
+    gates: tuple
+    width: float
+    height: float
+    style: str
+
+
+def lines(geometry):
+    if geometry.geom_type == "LineString":
+        if geometry.length >= .12:
+            yield geometry
+    else:
+        for part in getattr(geometry, "geoms", ()):
+            yield from lines(part)
+
+
+def restricted(tags):
+    return (tags.get("locked") == "yes" or tags.get("access") in ("no","private")
+            or tags.get("foot") in ("no","private"))
+
+
+def path_crossings(source, paths, widths, locked, width):
+    for idx in paths.query(source,predicate="crosses"):
+        path = paths.geometries[idx]
+        hit = source.intersection(path)
+        points = [hit] if hit.geom_type == "Point" else getattr(hit,"geoms",())
+        for point in points:
+            if point.geom_type != "Point":
+                continue
+            directions = []
+            for line in (source,path):
+                u = line.project(point)
+                p, q = line.interpolate(max(0,u-.6)), line.interpolate(min(line.length,u+.6))
+                d = p.distance(q)
+                if d < .1:
+                    break
+                directions.append(((q.x-p.x)/d,(q.y-p.y)/d))
+            if len(directions) != 2:
+                continue
+            (ax,az),(bx,bz) = directions
+            crossing_angle = abs(ax*bz-az*bx)
+            if crossing_angle < .55:
+                continue
+            half = widths[idx]/(2*crossing_angle)
+            if all(point.distance(gate)>half+gate_half+width+.10 for gate,gate_half in locked):
+                yield point, half
+
+
+def plan(ways, nodes, node_tags, gate_widths, view, buildings, clearance, decks, ground, public_roads):
+    """Return canonical surviving centre lines for both lot access and rendering."""
+    from grade_separation import clear_bridge_lane
+
+    @lru_cache(maxsize=32)
+    def masks(width):
+        padding=width/2+.08
+        return buildings.buffer(.12+width/2), clearance.buffer(padding), public_roads.buffer(padding)
+
+    routes, route_widths = [], []
+    for tags, refs in ways.values():
+        if feature(tags) not in ("Walking Path","Bike Path","Sidewalk") or restricted(tags):
+            continue
+        coords = [nodes[n] for n in refs if n in nodes]
+        if len(coords) < 2:
+            continue
+        route = LineString(coords)
+        if view.intersects(route):
+            routes.append(route)
+            route_widths.append(measured_width(tags.get("width")) or (1.3 if tags.get("highway")=="path" else 1.8))
+    paths = STRtree(routes)
+    barriers = []
+    # Node-tagged entrances include standalone accessible gates and vehicle gates.
+    for key, (tags, refs) in sorted(ways.items()):
+        kind = tags.get("barrier")
+        if (kind not in DIMENSIONS or tags.get("layer","0") not in ("","0")
+                or tags.get("indoor") == "yes" or tags.get("location") == "underground"
+                or tags.get("level","0") not in ("","0")):
+            continue
+        coords = [nodes[n] for n in refs if n in nodes]
+        if len(coords) < 2:
+            continue
+        source = LineString(coords)
+        if not view.intersects(source):
+            continue
+        wall_type = (tags.get("wall") or "").lower()
+        if kind == "wall" and wall_type in ("retaining","retaining_wall"):
+            kind = "retaining_wall"
+        width, height = DIMENSIONS[kind]
+        material = (tags.get("material") or "").lower()
+        style = (tags.get("fence_type") or material or wall_type).lower()
+        if kind == "fence":
+            if style in ("brick", "stone", "concrete", "masonry") or material in ("brick","stone","concrete","masonry"):
+                kind = "wall"
+                style = material or style
+                width, height = DIMENSIONS[kind]
+            elif style in ("wood", "wooden", "palisade", "privacy") or tags.get("height") in ("1.8", "2", "2.0"):
+                style, height = "boards", 1.65
+            elif style in ("chain_link", "wire", "mesh"):
+                style = "mesh"
+            else:
+                style = "rails"
+        height = min(4.2, max(.35, measured_width(tags.get("height")) or height))
+        if kind in ("hedge","wall","retaining_wall"):
+            width = min(2.4 if kind=="hedge" else 1.5, measured_width(tags.get("width")) or width)
+        if kind == "hedge":
+            width = max(.50,width)
+        gates, locked = [], []
+        for ref in sorted(set(refs).intersection(nodes)):
+            marker = node_tags.get(ref, {})
+            entrance = marker.get("entrance") not in (None,"","no")
+            if ref not in gate_widths and marker.get("barrier") not in OPEN_GATES and not entrance:
+                continue
+            point = Point(nodes[ref])
+            vehicle = clearance.covers(point) or marker.get("motor_vehicle") in ("yes","designated")
+            measured = measured_width(marker.get("width"))
+            half = measured/2 if measured else max(gate_widths.get(ref, .9), 1.55 if vehicle else .9)
+            if restricted(marker):
+                locked.append((point,half))
+            elif ref in gate_widths or marker.get("barrier") in OPEN_GATES:
+                gates.append((ref,half))
+        building_mask, access_mask, road_mask = masks(width)
+        surviving=source.intersection(view).difference(building_mask)
+        if kind not in ("guard_rail","jersey_barrier"):
+            # Preserve closed gates across driveways, including those also
+            # classified as service roads. Public through roads always win.
+            protected=unary_union([point.buffer(half+width/2+.08) for point,half in locked])
+            surviving=surviving.difference(access_mask.difference(protected)).difference(road_mask)
+        if surviving.is_empty:
+            continue
+        openings = [(Point(nodes[ref]),half) for ref,half in gates]
+        if kind in ("fence","hedge","wall","retaining_wall"):
+            openings.extend(path_crossings(source,paths,route_widths,locked,width))
+        if openings:
+            surviving = surviving.difference(unary_union([
+                point.buffer(half+width/2+.05) for point,half in openings]))
+        if decks:
+            surviving = clear_bridge_lane(surviving, decks, ground, width, height)
+        segments = tuple(sorted(lines(surviving), key=lambda line:(source.project(line.interpolate(.5, normalized=True)), line.bounds)))
+        if segments or gates:
+            barriers.append(Barrier(key,kind,source,segments,tuple(gates),width,height,style))
+    return barriers
+
+
+def fence(row, group, face, nav_solids):
+    """Emit a tile-owned panel at each stable subdivision of a mapped segment."""
+    items = []
+    for section, line in enumerate(row.lines):
+        panel = 0
+        points = list(line.simplify(.025, preserve_topology=False).coords)
+        for a,b in zip(points, points[1:]):
+            length = math.dist(a,b)
+            if length < .12:
+                continue
+            count = math.ceil(length/2.5)
+            for i in range(count):
+                p,q = [tuple(x+(y-x)*f/count for x,y in zip(a,b)) for f in (i,i+1)]
+                kit = Elevation((p,q),group,face)
+                kit.detail_layer = "Street furniture bodies"
+                kit.collision = True
+                kit.closed_blocks = True
+                batch = group(kit.detail_layer,kit.center,True)
+                offset = len(batch[1])
+                span, h = kit.span, row.height
+                wood = ((125,105,80),0)
+                metal = ((78,92,86),0)
+                finish = wood if row.style=="boards" else metal
+                for end in (.055,span-.055):
+                    kit.block(end-.052,end+.052,.11,h+.045,-.067,.067,finish)
+                if row.style == "boards":
+                    boards=max(1,round(span/.16))
+                    for j in range(boards):
+                        l,r=span*j/boards,span*(j+1)/boards
+                        kit.block(l+.008,r-.008,.20,h,-.040,.040,wood)
+                else:
+                    for y in (max(.22,h*.32),h-.06):
+                        kit.block(.015,span-.015,y,min(h+.04,y+.064),-.043,.043,metal)
+                    if row.style == "mesh":
+                        for j in range(1,max(1,round(span/.16))):
+                            x=span*j/max(1,round(span/.16))
+                            kit.block(x-.01,x+.01,.21,h,-.022,.022,metal)
+                nav_solids.append(LineString((p,q)).buffer(row.width/2,cap_style="flat"))
+                x,z=kit.center
+                items.append(dict(osm=f"way/{row.key}/fence/{section}/{panel}",kind="fence section",
+                                  x=round(x,3),z=round(z,3),name="",address="",
+                                  tile=f"[{math.floor(x/96)},{math.floor(z/96)}]",
+                                  body=[offset,len(batch[1])-offset],fenceStyle=row.style))
+                panel+=1
+    return items

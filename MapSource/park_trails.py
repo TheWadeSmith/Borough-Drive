@@ -4,7 +4,7 @@ import math
 from shapely import union_all
 from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
-from shapely.ops import polygonize
+from shapely.ops import nearest_points, polygonize
 
 
 def seating_bays(objects, paths, forbidden, view):
@@ -24,6 +24,77 @@ def seating_bays(objects, paths, forbidden, view):
         bay=land.difference(paths)
         if bay.area>.1:bays.append(bay)
     return bays
+
+
+def facility_arrivals(facilities, polygons, paths, play, traffic, water, buildings, barriers, obstacles):
+    """Connect a recreation footprint to a nearby mapped walking surface."""
+    from shapely import get_parts
+
+    active = {str(f["osm"]): f for f in facilities
+              if f["sport"] == "basketball" or f["kind"] in ("playground", "cemetery")}
+    if not active or paths.is_empty:
+        return []
+    sites = {str(key): p for key, _, p in polygons if str(key) in active}
+    boundary = play.buffer(-1.4)
+    blocked = union_all([traffic, water, buildings])
+    safe_paths = paths.intersection(boundary).difference(blocked).buffer(-.43)
+    path_index = STRtree([p for p in get_parts(safe_paths) if p.geom_type == "Polygon"])
+    obstacle_index = STRtree(obstacles)
+    connectors = []
+    for key, facility in active.items():
+        site = sites[key]
+        inner = site.intersection(boundary).buffer(-.80).difference(blocked)
+        if inner.is_empty:
+            continue
+        cemetery = facility["kind"] == "cemetery"
+        reach = 0 if cemetery else 8
+        if cemetery:
+            # A destination needs a walk from beyond the site boundary.
+            # Use surviving barriers after applying the gate openings.
+            limit = site.buffer(8)
+            fences = union_all([barriers.geometries[i] for i in
+                                barriers.query(limit, predicate="intersects")]).buffer(.24)
+            solids = union_all([obstacle_index.geometries[i] for i in
+                                obstacle_index.query(limit, predicate="intersects")]).buffer(.43)
+            keepout = fences.union(solids)
+            exterior = site.buffer(1.2)
+        candidates = []
+        for index in path_index.query(inner, predicate="dwithin", distance=reach):
+            path = path_index.geometries[index]
+            if cemetery:
+                components = get_parts(path.intersection(limit).difference(keepout))
+                for component in components:
+                    if component.geom_type != "Polygon" or component.difference(exterior).area < 1:
+                        continue
+                    overlap = component.intersection(inner).buffer(-.04)
+                    if not overlap.is_empty:
+                        end = overlap.representative_point()
+                        candidates.append((0, end.x, end.y, end, end))
+                continue
+            if path.intersects(inner):
+                # A true point inside the common walking surface survives nav erosion.
+                overlap = path.intersection(inner).buffer(-.04)
+                if overlap.is_empty:
+                    continue
+                end = start = overlap.representative_point()
+            else:
+                end, start = nearest_points(inner, path)
+            candidates.append((start.distance(end), end.x, end.y, start, end))
+        for distance, _, _, start, end in sorted(candidates, key=lambda c:c[:3]):
+            approach = LineString([start, end]).buffer(.78) if distance > .05 else start.buffer(.34)
+            if (not boundary.covers(approach) or blocked.intersects(approach) or
+                len(barriers.query(approach, predicate="dwithin", distance=.20)) or
+                len(obstacle_index.query(approach, predicate="intersects"))):
+                continue
+            # Keep short inferred links adjacent to the facility, off roads and buildings.
+            if distance > .05:
+                if not site.buffer(7).covers(approach):
+                    continue
+                connectors.append(approach)
+            facility["arrival"] = [round(end.x,2),round(end.y,2)]
+            facility["accessSource"] = "mapped path" if distance <= .05 else "short inferred link from mapped path"
+            break
+    return connectors
 
 
 def park_circuits(ways, nodes, polygons, view):

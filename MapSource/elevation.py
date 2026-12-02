@@ -4,7 +4,7 @@ import math
 import numpy as np
 import shapely
 from PIL import Image
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point, Polygon, box
 from shapely.strtree import STRtree
 
 
@@ -113,7 +113,26 @@ class Ground:
 
     def patches(self, poly):
         tiles=self.tiles[self.tree.query(poly,predicate="intersects")]
-        return shapely.intersection(tiles,poly)
+        if (len(tiles)<256 or shapely.get_num_coordinates(poly)<256 or shapely.get_coordinate_dimension(poly)!=2 or
+                shapely.get_precision(poly) or not poly.is_valid):
+            return shapely.intersection(tiles,poly)
+
+        # A complex surface can contain thousands of whole terrain triangles.
+        # Leave every boundary contact on the original overlay, including holes.
+        shapely.prepare(poly)
+        interior=shapely.contains_properly(poly,tiles)
+        if not interior.any():
+            return shapely.intersection(tiles,poly)
+        edge=~interior
+        left,bottom,right,top=poly.bounds
+        step=self.step
+        envelope=box(left-step,bottom-step,right+step,top+step)
+        result=np.empty(len(tiles),dtype=object)
+        result[edge]=shapely.intersection(tiles[edge],poly)
+        # Overlay against a simple enclosing box to retain the intersection's
+        # ring order for triangulation, without processing the full surface.
+        result[interior]=shapely.intersection(tiles[interior],envelope)
+        return result
 
     def check_control(self,path,origin,scale,extent):
         if not path.is_file():return

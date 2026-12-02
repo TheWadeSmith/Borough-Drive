@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 from shapely.geometry import Point, LineString, Polygon
 from shapely.geometry.base import BaseGeometry
-from shapely.ops import unary_union
+from shapely.ops import nearest_points, unary_union
 from shapely.prepared import prep
 
 SERVICE = "https://cicgis.org/arcgis/rest/services/LULC/chesapeakebay_landcover_20172018_v2_tif/ImageServer"
@@ -25,6 +25,7 @@ class LandCover:
     grass: BaseGeometry = field(default_factory=Polygon)
     woodland: BaseGeometry = field(default_factory=Polygon)
     scrub: BaseGeometry = field(default_factory=Polygon)
+    overhanging: BaseGeometry = field(default_factory=Polygon)
 
 
 def local_random(key, x, z):
@@ -60,19 +61,20 @@ def survey(source, city, origin, scale, view, *, include_woody=True):
             tif.write_bytes(raw);meta.write_text(json.dumps(dict(url=url,credit=CREDIT)))
         rows,cols=labels.shape
         from aerial_cover import Cover
-        def trace(code):
-            return Cover.contour(labels==code,x0,z1,(x1-x0)/cols,(z1-z0)/rows)
-        grass=trace(5)
+        def trace(mask):
+            return Cover.contour(mask,x0,z1,(x1-x0)/cols,(z1-z0)/rows)
+        grass=trace(labels==5)
         if not include_woody:
             return LandCover(grass=grass)
-        # Canopy over pavement (10–12) does not establish vegetated ground.
-        return LandCover(grass=grass,woodland=trace(3),scrub=trace(4))
+        # Canopy over roads and other pavement is evidence of foliage, not ground cover.
+        return LandCover(grass=grass,woodland=trace(labels==3),scrub=trace(labels==4),
+                         overhanging=trace((labels==11)|(labels==12)))
     except (OSError,ValueError) as exc:
         print("Regional canopy data unavailable, using OSM planting:",exc,flush=True)
         return LandCover()
 
 
-def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=()):
+def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None):
     rng=random.Random(12963)
     records=Counter()
     from surveyed_foliage import Heights
@@ -94,7 +96,8 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         if len(coords)>1:paths.append(LineString(coords).buffer(1.25))
     hard=[p for _,t,p in polygons if t.get("amenity")=="parking" or t.get("surface") in ("asphalt","paved","concrete","paving_stones","gravel")]
     blocked=unary_union([roads.buffer(.5),buildings.buffer(.45),water,access,*paths,*hard])
-    safe=prep(view.difference(blocked))
+    clear_ground=view.difference(blocked)
+    safe=prep(clear_ground)
     interior=prep(view.difference(blocked.buffer(1.55)))
     beds=prep(unary_union([p for _,t,p in polygons if t.get("landuse")=="flowerbed" or t.get("garden:type")=="flower_garden"]))
     lawn=prep(green);bins=defaultdict(list)
@@ -103,7 +106,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     def regional_form(site, randomizer, reason):
         if forest_cover.covers(site):
             return randomizer.choices(("shade","small","conifer"),(72,12,16))[0]
-        if reason in ("rowEstimates","mappedTrees","surveyTrees","censusTrees"):
+        if reason in ("rowEstimates","mappedTrees","surveyTrees","censusTrees","adjustedMappedTrees","overhangEstimates"):
             return randomizer.choices(("shade","small"),(68,32))[0]
         return randomizer.choices(("shade","small","conifer"),(63,30,7))[0]
 
@@ -131,7 +134,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         q=Point(x,z);key=(math.floor(x/8),math.floor(z/8))
         identified=reason in ("mappedTrees","surveyTrees","censusTrees")
         if not (mapped_safe if identified else safe).covers(q):return
-        separation=2.6 if reason=="censusTrees" else 1.1 if identified else 5.2 if reason=="canopySurveyTrees" else 6.3
+        separation=2.6 if reason=="censusTrees" else 1.1 if identified else 5.2 if reason=="canopySurveyTrees" else 7.5 if reason=="overhangEstimates" else 6.3
         for i in range(-1,2):
             for j in range(-1,2):
                 if any(math.hypot(x-a,z-b)<separation for a,b in bins.get((key[0]+i,key[1]+j),())):return
@@ -177,9 +180,16 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         return True
 
     tagged_nodes=sorted(node_tags.items()) if regional else node_tags.items()
+    displaced=[]
     for n,t in tagged_nodes:
-        if t.get("natural")=="tree" and tree(*nodes[n],t,"mappedTrees","node/"+n) and locations is not None:
-            x,z=nodes[n];locations.append(dict(x=round(x,3),z=round(z,3),source="OpenStreetMap",id="node/"+n))
+        if t.get("natural")!="tree":continue
+        x,z=nodes[n]
+        if tree(x,z,t,"mappedTrees","node/"+n):
+            if locations is not None:locations.append(dict(x=round(x,3),z=round(z,3),source="OpenStreetMap",id="node/"+n))
+        elif regional:
+            point=Point(x,z)
+            if view.covers(point) and not mapped_safe.covers(point):
+                displaced.append((n,t,point))
     for q,row in street_trees:
         species=row.get("spc_latin") or ""
         tags={"genus":species.split()[0].lower() if species.strip() else ""}
@@ -204,6 +214,33 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         for x,z,h in photo.crown_peaks(surface,ground):
             if tree(x,z,{"height":str(h)},"estimatedCrownCenters") and locations is not None:
                 locations.append(dict(x=round(x,3),z=round(z,3),source="Inferred crown center from NAIP vegetation and elevated LiDAR returns"))
+    if regional and overhanging is not None and not overhanging.is_empty:
+        # Surveyed overhang can corroborate a curbside tree displaced by dissimilar
+        # survey alignments. A legal trunk site still needs separate ground evidence.
+        open_cover=green if woodland is None else green.union(woodland)
+        verge=clear_ground.intersection(open_cover).buffer(-.48)
+        canopy=prep(overhanging.buffer(.85))
+        ground_space=prep(view.difference(unary_union([roads,water,trunk_solids])))
+        for identifier,t,point in displaced:
+            if not ground_space.covers(point) or not canopy.covers(point):continue
+            candidates=verge.intersection(point.buffer(2.6))
+            if candidates.is_empty:continue
+            _,site=nearest_points(point,candidates)
+            if not ground_space.covers(LineString([point,site])):continue
+            identity="node/"+identifier
+            if tree(site.x,site.y,t,"adjustedMappedTrees",identity) and locations is not None:
+                locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identity,
+                                      source="OpenStreetMap and Chesapeake canopy; trunk position inferred",
+                                      mappedX=round(point.x,3),mappedZ=round(point.y,3)))
+        for patch in getattr(overhanging,"geoms",(overhanging,)):
+            if not 9<=patch.area<=170:continue
+            candidates=verge.intersection(patch.buffer(1.15))
+            if candidates.is_empty:continue
+            _,site=nearest_points(patch.representative_point(),candidates)
+            identifier=f"overhang/{site.x:.2f}/{site.y:.2f}"
+            if tree(site.x,site.y,{},"overhangEstimates",identifier) and locations is not None:
+                locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identifier,
+                                      source="Chesapeake canopy over paving; trunk inferred on adjacent vegetation"))
     tagged_ways=sorted(ways.items()) if regional else ways.items()
     for way,(t,refs) in tagged_ways:
         hedge=t.get("barrier")=="hedge"
@@ -219,14 +256,24 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                 if tree(q.x,q.y,t,"rowEstimates",identifier) and locations is not None:
                     locations.append(dict(x=round(q.x,3),z=round(q.y,3),id=identifier,source="OpenStreetMap tree row; position inferred"))
             continue
-        line=alignment.intersection(view).difference(blocked)
-        for segment in getattr(line,"geoms",[line]):
-            if segment.geom_type!="LineString" or segment.length<1:continue
+        planned_hedge=hedge and hedge_lines is not None
+        if planned_hedge:
+            segments,width,height=hedge_lines.get(way,((),0,0))
+        else:
+            cut=alignment.intersection(view).difference(blocked)
+            segments=getattr(cut,"geoms",(cut,))
+            width=number(t.get("width"),.85)
+            height=number(t.get("height"),1.05)
+        for segment in segments:
+            if segment.geom_type!="LineString" or (not planned_hedge and segment.length<1):continue
             if hedge:
-                h=max(.45,min(2.4,number(t.get("height"),1.05)));r=max(.25,min(1.2,number(t.get("width"),.85)*.5))
-                core=segment.buffer(r*.82,cap_style=2).difference(blocked)
-                for band in getattr(core,"geoms",[core]):
-                    if band.geom_type=="Polygon" and band.area>.1:solid("District finish hedge",band,.14,h,(70,94,54),0,(89,116,65))
+                h=max(.45,min(2.4,height));r=max(.25,min(1.2,width*.5))
+                core=segment.buffer(r*.82,cap_style=2)
+                if not planned_hedge:
+                    core=core.difference(blocked)
+                for band in getattr(core,"geoms",(core,)):
+                    if band.geom_type=="Polygon" and (planned_hedge or band.area>.1):
+                        solid("District finish hedge",band,.14,h,(70,94,54),0,(89,116,65))
                 for d in np.arange(.3,segment.length,max(.95,r*2.2)):
                     q=segment.interpolate(d)
                     if safe.covers(q.buffer(r)):crown(q.x,q.y,.18,h*.94,r*.86,"Shrub crowns")

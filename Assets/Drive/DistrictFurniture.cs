@@ -11,19 +11,25 @@ public sealed class DistrictFurniture : MonoBehaviour
     readonly List<Item> items=new();
     readonly List<int> history=new();
     readonly Queue<(int id,ushort speed)> requests=new();
+    // Only the host commits a fence break. A guest hides its impacted span
+    // while waiting for the existing host-validated history message.
+    readonly Dictionary<int,(float deadline,Vector3 impact)> fencePredictions=new();
+    readonly List<int> expiredFences=new();
     int sent;
     sealed class Item
     {
         public Vector3 basePoint;
         public int hits,limit;
-        public bool broken;
+        public bool broken, fence;
         public GameObject prop;
         public FurnitureTile paneTile;
         public Action extinguish;
     }
     public bool Broken(int id)=>id>=0&&id<items.Count&&items[id].broken;
+    internal bool Hidden(int id)=>Broken(id)||fencePredictions.ContainsKey(id);
     static int Strength(string kind)=>kind switch{
         "litter bin" or "recycling bin" or "news box"=>2,
+        "fence section"=>3,
         "bench" or "mailbox" or "notice column" or "planter" or "telephone kiosk" or "telephone booth"=>3,
         "bus stop" or "bicycle rack" or "street cabinet" or "newsstand" or "ticket kiosk" or "shelter" or "picnic shelter" or "gazebo" or "canopy" or "fire hydrant" or "drinking fountain" or "flagpole"=>5,
         _=>0
@@ -31,7 +37,7 @@ public sealed class DistrictFurniture : MonoBehaviour
     public void Build(DistrictSession owner,GameObject geometry){
         session=owner;
         if(Map.streetObjects!=null)foreach(var x in Map.streetObjects){
-            items.Add(new Item{basePoint=new Vector3(x.x,Map.ground.Height(x.x,x.z),x.z),limit=Strength(x.kind)});
+            items.Add(new Item{basePoint=new Vector3(x.x,Map.ground.Height(x.x,x.z),x.z),limit=Strength(x.kind),fence=x.kind=="fence section"});
         }
         foreach(var f in geometry.GetComponentsInChildren<MeshFilter>()){
             if(!f.name.StartsWith("Street furniture ")&&!f.name.StartsWith("CivicSigns "))continue;
@@ -100,6 +106,7 @@ public sealed class DistrictFurniture : MonoBehaviour
     internal List<int> Nearby(Bounds bounds,string tile,bool signs){
         bounds.Expand(new Vector3(32,100,32));var list=new List<int>();
         for(int i=0;i<(Map.streetObjects?.Length??0);i++){
+            if(signs&&items[i].fence)continue;
             var p=items[i].basePoint;
             if(!bounds.Contains(p))continue;
             if(signs||tile==$"[{Mathf.FloorToInt(p.x/96)},{Mathf.FloorToInt(p.z/96)}]")list.Add(i);
@@ -117,15 +124,66 @@ public sealed class DistrictFurniture : MonoBehaviour
     public bool Shoot(Collider collider,Vector3 at,Vector3 direction,int triangle=-1){
         var tile=collider.GetComponentInParent<FurnitureTile>();if(!tile||tile.district!=this)return false;
         int id=tile.Identify(at,triangle);
-        if(id<0||items[id].limit==0||items[id].extinguish!=null||Broken(id))return false;
+        if(id<0||items[id].limit==0||items[id].fence||items[id].extinguish!=null||Broken(id))return false;
         if(++items[id].hits>=items[id].limit)Break(id,direction*3.2f,true);
         return true;
+    }
+    internal bool IsFence(int id)=>id>=0&&id<items.Count&&items[id].fence;
+    internal const float FenceThreshold=2+3*.85f;
+    internal void HitFences(SortedSet<int> panels,Collision collision,DriveCar car,Vector3 forward,
+                           float speed,float closing,bool blocked){
+        if(!session.Ready||panels.Count==0)return;
+        bool guest=session.Link.IsGuest;
+        if(guest&&requests.Count+panels.Count>16)return;
+        var impact=forward*closing;
+        if(guest){
+            // Hide every span before rebuilding. The host checks each existing
+            // request independently and supplies the replicated break history.
+            foreach(int id in panels){
+                requests.Enqueue((id+1,(ushort)Mathf.CeilToInt(Mathf.Min(90,closing)*100)));
+                fencePredictions.Add(id,(Time.unscaledTime+2,impact));
+            }
+            ChangeTile(panels.Min,null);
+            // A bumper can overlap a fence tile boundary.
+            foreach(int id in panels)if(id!=panels.Min)ChangeTile(id,null);
+        }else foreach(int id in panels)Break(id,impact,true);
+
+        if(blocked)return;
+        var body=car.Body;
+        float residual=BreakawayPole.Residual(closing,FenceThreshold*Mathf.Sqrt(panels.Count),
+                                               body.mass,42*panels.Count);
+        // Return only the fence's arrested forward component. A simultaneous
+        // wall, vehicle collision or tangential solver work keeps its impulse.
+        float target=Mathf.Max(0,speed-(closing-residual));
+        float missing=target-Vector3.Dot(body.linearVelocity,forward);
+        float fenceDelta=Mathf.Abs(Vector3.Dot(collision.impulse,forward))/body.mass;
+        if(missing>0&&fenceDelta>0)
+            body.linearVelocity+=forward*Mathf.Min(missing,fenceDelta);
+    }
+    void Update(){
+        if(fencePredictions.Count==0)return;
+        expiredFences.Clear();
+        foreach(var pending in fencePredictions)
+            if(Time.unscaledTime>=pending.Value.deadline)expiredFences.Add(pending.Key);
+        foreach(int id in expiredFences){
+            fencePredictions.Remove(id);
+            ChangeTile(id,null);
+        }
+    }
+    void ChangeTile(int id,FractureFragments debris){
+        foreach(var tile in tiles){
+            var bounds=tile.Bounds;
+            var point=items[id].basePoint;
+            point.y=bounds.center.y;
+            if(bounds.SqrDistance(point)<20*20)tile.Remove(id,debris);
+        }
     }
     public void Crash(int id,Vector3 impact){
         if(!session.Ready||id<0||id>=items.Count||Broken(id))return;
         var item=items[id];if(item.limit==0||impact.magnitude<2+item.limit*.85f)return;
         if(session.Link.IsGuest){
-            if(requests.Count<16)requests.Enqueue((id+1,(ushort)(Mathf.Min(90,impact.magnitude)*100)));
+            if(requests.Count<16)
+                requests.Enqueue((id+1,(ushort)(Mathf.Min(90,impact.magnitude)*100)));
         }else Break(id,impact,true);
     }
     // A guest clears a sheared post at once. The host's replicated break supplies the debris.
@@ -136,6 +194,7 @@ public sealed class DistrictFurniture : MonoBehaviour
     }
     void Break(int id,Vector3 push,bool show){
         var item=items[id];if(item.broken||item.limit==0)return;
+        fencePredictions.Remove(id);
         item.broken=true;history.Add(id);
         if(show)session.Feel.Play(CityFeel.Cue.Break,Mathf.Clamp(push.magnitude*.12f,.35f,1),item.basePoint);
         var debris=show?new FractureFragments(transform,item.basePoint,push):null;
@@ -147,13 +206,8 @@ public sealed class DistrictFurniture : MonoBehaviour
                 debris?.CopySignal(item.prop);
             }else debris?.CopyProp(item.prop);
             item.prop.SetActive(false);
-        }else{
-            foreach(var tile in tiles){
-                var bounds=tile.Bounds;var basePoint=item.basePoint;basePoint.y=bounds.center.y;
-                if(bounds.SqrDistance(basePoint)<20*20)tile.Remove(id,debris);
-            }
-        }
-        debris?.Finish();
+        }else ChangeTile(id,debris);
+        debris?.Finish(item.fence?session.Car:null);
     }
     public bool HasRequest=>requests.Count>0;
     public void WriteRequest(BinaryWriter w){
@@ -176,12 +230,13 @@ public sealed class DistrictFurniture : MonoBehaviour
         int n=r.ReadByte();if(n>32||end-r.BaseStream.Position<n*4)return false;
         for(int i=0;i<n;i++){
             int id=r.ReadInt32();if(id<0||id>=items.Count)return false;
-            Break(id,Vector3.forward*2,(items[id].basePoint-session.PlayerPosition).sqrMagnitude<45*45);
+            var push=fencePredictions.TryGetValue(id,out var predicted)?predicted.impact:Vector3.forward*2;
+            Break(id,push,(items[id].basePoint-session.PlayerPosition).sqrMagnitude<45*45);
         }
         return true;
     }
     public void Join(){
-        requests.Clear();sent=0;
+        requests.Clear();fencePredictions.Clear();sent=0;
         foreach(var item in items){if(item.broken&&item.paneTile)item.paneTile.Restore();item.hits=0;item.broken=false;if(item.prop)item.prop.SetActive(true);}
         foreach(var tile in tiles)tile.Restore();
         foreach(var piece in GetComponentsInChildren<FurnitureFragment>())Destroy(piece.gameObject);

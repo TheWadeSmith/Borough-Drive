@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.11",
+      "title": "Parks, street trees and fences",
+      "notes": [
+        "Create Area uses mapped courts and playground boundaries to place markings and play equipment with room for pedestrian access.",
+        "Cars can knock down sections of generated fences. Solid walls block vehicles, and mapped gates and driveways leave openings.",
+        "Mid-Atlantic planting uses canopy evidence to place street and yard trees with clearance for trunks, doors and sidewalks. Regenerate an older saved area to see the new geometry. Both multiplayer players need this update."
+      ]
+    },
+    {
       "version": "1.23.10",
       "title": "Create Area in the background",
       "notes": [

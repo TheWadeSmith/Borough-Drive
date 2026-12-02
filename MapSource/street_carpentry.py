@@ -68,6 +68,7 @@ class Elevation:
         self.finishes={}
         self.detail_layer="Street carpentry"
         self.collision=False
+        self.closed_blocks=False
         self.entry_vertices=None
     def publish_entry(self, footprints):
         if self.entry_vertices:
@@ -99,6 +100,8 @@ class Elevation:
         self.surface([(l,b,near),(l,t,near),(l,t,far),(l,b,far)],mat)
         self.surface([(r,b,far),(r,t,far),(r,t,near),(r,b,near)],mat)
         self.surface([(l,b,near),(l,b,far),(r,b,far),(r,b,near)],mat)
+        if self.closed_blocks:
+            self.surface([(r,b,near),(r,t,near),(l,t,near),(l,b,near)],mat)
     def section(self,name,l,r,y,back):
         material,faces=SECTIONS[name]
         for poly in faces:
