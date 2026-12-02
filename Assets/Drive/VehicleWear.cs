@@ -43,8 +43,18 @@ public sealed class VehicleWear : MonoBehaviour
     Material smokeMaterial;
 
     void OnCollisionEnter(Collision collision){
-        if(Traffic&&collision.rigidbody&&collision.relativeVelocity.sqrMagnitude>2.25f)
+        if(!Traffic)return;
+        if(collision.rigidbody&&collision.relativeVelocity.sqrMagnitude>2.25f)
             Traffic.Contact(Slot,collision.relativeVelocity.magnitude);
+        if(!Authoritative||collision.relativeVelocity.sqrMagnitude<64f||collision.impulse.sqrMagnitude<1f||
+            collision.collider.GetComponentInParent<CityWalker>())return;
+        for(int i=0;i<collision.contactCount;i++){
+            var normal=collision.GetContact(i).normal;
+            if(Mathf.Abs(normal.y)<.7f&&Mathf.Abs(Vector3.Dot(collision.relativeVelocity,normal))>=8f){
+                Traffic.ObserveCabinImpact(Slot);
+                break;
+            }
+        }
     }
     void OnEnable(){active.Add(this);if(smoke&&SmokeLevel>0)smoke.Play();}
     void OnDisable() => active.Remove(this);

@@ -25,9 +25,28 @@ def mapped_route_places(places,nodes,node_tags):
     return result
 
 
-def road_spans(edges,edgeways,flows,ways,place_nodes):
+def lane_edge_ends(points, line):
+    """Station each directed edge end where the lane enters the next edge."""
+    raw=np.asarray(points+[points[0]])
+    raw_stations=np.r_[0,np.cumsum(np.linalg.norm(np.diff(raw,axis=0),axis=1))]
+    retained=np.asarray(line.coords)
+    stations=np.r_[0,np.cumsum(np.linalg.norm(np.diff(retained,axis=0),axis=1))]
+    # Simplify keeps source vertices. Match in traversal order so a crossing
+    # cannot project a transition onto another visit to the same location.
+    indices=[0]
+    index=0
+    for point in retained[1:-1]:
+        index+=1
+        while not np.array_equal(raw[index],point):
+            index+=1
+        indices.append(index)
+    indices.append(len(raw)-1)
+    return np.interp(raw_stations[6::6],raw_stations[indices],stations)
+
+
+def road_spans(edges,edgeways,flows,ways,place_nodes,edge_ends):
     spans=[]
-    for a,b in edges:
+    for (a,b),end in zip(edges,edge_ends):
         way=edgeways[a,b]
         direction=flows[a,b]
         tags=ways[way][0]
@@ -42,6 +61,7 @@ def road_spans(edges,edgeways,flows,ways,place_nodes):
                 span["postedSpeed"]=dict(value=int(value) if value.is_integer() else value,
                                          unit="mph" if (m[2] or "").lower()=="mph" else "km/h")
             spans.append(span)
+        span["endMeters"]=float(end)
         if surface_level(tags):
             for node in (a,b):
                 if node not in place_nodes:continue
@@ -164,7 +184,7 @@ def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,
         route_edges=list(zip(loop,loop[1:]+loop[:1]))
         route_ways=[edgeways[a,b] for a,b in route_edges]
         if place_nodes is not None:
-            circuits[-1]["roadSpans"]=road_spans(route_edges,edgeways,flows,ways,place_nodes)
+            circuits[-1]["roadSpans"]=road_spans(route_edges,edgeways,flows,ways,place_nodes,lane_edge_ends(points,line))
         if height_at or decks and any(key in decks for key in route_ways):
             raw=np.array(points+[points[0]])
             distances=np.r_[0,np.cumsum(np.linalg.norm(np.diff(raw,axis=0),axis=1))]

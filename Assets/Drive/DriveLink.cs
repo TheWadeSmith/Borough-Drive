@@ -11,9 +11,9 @@ using UnityEngine;
 public partial class DriveLink : MonoBehaviour
 {
     public const int Port=47778;
-    const int FrameSize=131+DriverPresence.Size+FlightPose.Bytes,MaxFrame=FrameSize+325+StreetTraffic.Slots*49+ParkedFleetResources.RecordBytes+48+129+255*21+PedestrianCrowd.MaxRecords*(25+11*14);
+    const int FrameSize=131+DriverPresence.Size+FlightPose.Bytes,MaxFrame=FrameSize+325+StreetTraffic.CabinVoicePacketSize+StreetTraffic.Slots*49+ParkedFleetResources.RecordBytes+48+129+255*21+PedestrianCrowd.MaxRecords*(25+11*14);
     const uint Magic=0x33445242;
-    const ushort Version=39;
+    const ushort Version=40;
     // Host publishes its selected pack. Guest publishes a suggestion only on
     // confirmation, and echoes whether it has the exact pack the host selected.
     internal ulong? TravelChoice {get;set;}
@@ -100,10 +100,10 @@ public partial class DriveLink : MonoBehaviour
             listener=new TcpListener(ip,port);listener.Start(1);
             var local=LocalAddress(out gateway);
             Address=ip.Equals(IPAddress.Any)?local.ToString():ip.ToString();
-            Status="Hosting · waiting for your friend";
+            Status="Hosting Â· waiting for your friend";
             if(internet)Internet=new InternetHosting(local,gateway,port);
             ApplyPresence();
-        }catch(SocketException e){Leave("Could not host · "+e.SocketErrorCode);}
+        }catch(SocketException e){Leave("Could not host Â· "+e.SocketErrorCode);}
     }
     public void Join(string address,int port=Port){
         if(Active)return;
@@ -115,7 +115,7 @@ public partial class DriveLink : MonoBehaviour
             pending=client.ConnectAsync(ip,port);
             pending.ContinueWith(t=>{var observed=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
             connectedAt=Time.unscaledTime;Status="Connecting to host...";ApplyPresence();
-        }catch(Exception e) when(e is SocketException||e is InvalidOperationException){Leave("Connection failed · "+e.Message);}
+        }catch(Exception e) when(e is SocketException||e is InvalidOperationException){Leave("Connection failed Â· "+e.Message);}
     }
     void ApplyPresence(){
         Session.Car.SetOnline(Active);
@@ -134,7 +134,7 @@ public partial class DriveLink : MonoBehaviour
         float now=Time.unscaledTime;
         try{
             if(pending!=null){
-                if(!pending.IsCompleted){if(now-connectedAt>8)Leave("Connection timed out · check the host IP and TCP port "+Port);return;}
+                if(!pending.IsCompleted){if(now-connectedAt>8)Leave("Connection timed out Â· check the host IP and TCP port "+Port);return;}
                 var task=pending;pending=null;task.GetAwaiter().GetResult();Attach(client);
             }
             if(listener!=null&&listener.Pending()){
@@ -203,11 +203,14 @@ public partial class DriveLink : MonoBehaviour
             var localRig=Session.Foot.PlayerRig;
             var guestRig=Peer?Peer.DriverRig:null;
             byte falls=(byte)((driver.hp==0&&localRig?.PhysicalLimbs>0?1:0)|(driver.peerHp==0&&guestRig?.PhysicalLimbs>0?2:0));
-            writer.Write(falls);
+            bool cabinVoice=Session.Traffic.HasCabinVoicePacket;
+            writer.Write((byte)(falls|(cabinVoice?4:0)));
             if((falls&1)!=0)localRig.WritePose(writer,driver.position,false);
             if((falls&2)!=0)guestRig.WritePose(writer,latest.driver.position,false);
             ParkedFleetResources.Write(Session.ParkedFleet,writer);Session.Traffic.Write(writer);Session.Fixtures.Write(writer,!sentFullCrowd);Session.Furniture.Write(writer,!sentFullCrowd);
-            Session.Crowd.Write(writer,latest.driver.mode==DriverMode.Driving?latest.position:latest.driver.position,!sentFullCrowd);sentFullCrowd=true;nextCrowd=Time.unscaledTime+.12f;
+            Session.Crowd.Write(writer,latest.driver.mode==DriverMode.Driving?latest.position:latest.driver.position,!sentFullCrowd);
+            if(cabinVoice)Session.Traffic.WriteCabinVoice(writer);
+            sentFullCrowd=true;nextCrowd=Time.unscaledTime+.12f;
         }else if(!IsHost&&Together&&Session.Ready){
             ushort hit=Session.Crowd.ConsumeHit();
             if(hit!=0||Session.Fixtures.HasRequest||Session.Traffic.HasCollision||Session.Furniture.HasRequest){
@@ -302,16 +305,26 @@ public partial class DriveLink : MonoBehaviour
                 if(payload==15||payload==31)Session.Fixtures.Accept(reader.ReadByte(),s.position,new Vector3(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle()));
                 if(payload==18||payload==31)Session.Traffic.ReadCollision(reader,s.position);
             }
-            else if(!ReadFalls(reader,length,s.driver)||!ParkedFleetResources.Read(Session.ParkedFleet,reader,length)||!Session.Traffic.Read(reader,length)||!Session.Fixtures.Read(reader,length)||!Session.Furniture.Read(reader,length)){Debug.LogWarning("Invalid shared street state");return false;}
-            else if(!Session.Crowd.Read(reader,length)){Debug.LogWarning("Invalid pedestrian state");return false;}
-            else CrowdFrames++;
+            else{
+                if(!ReadFalls(reader,length,s.driver,out bool cabinVoice))return false;
+                int worldEnd=cabinVoice?length-StreetTraffic.CabinVoicePacketSize:length;
+                if(!ParkedFleetResources.Read(Session.ParkedFleet,reader,worldEnd)||!Session.Traffic.Read(reader,worldEnd)||
+                    !Session.Fixtures.Read(reader,worldEnd)||!Session.Furniture.Read(reader,worldEnd)){
+                    Debug.LogWarning("Invalid shared street state");return false;
+                }
+                if(!Session.Crowd.Read(reader,worldEnd)){Debug.LogWarning("Invalid pedestrian state");return false;}
+                if(cabinVoice&&!Session.Traffic.ReadCabinVoice(reader))return false;
+                CrowdFrames++;
+            }
         }
         if(!IsHost)Session.Extras.ApplyWorld(s.night,s.ramps);
         return true;
     }
-    bool ReadFalls(BinaryReader stream,int end,DriverPresence host){
+    bool ReadFalls(BinaryReader stream,int end,DriverPresence host,out bool cabinVoice){
         byte flags=stream.ReadByte();
-        if(flags>3 || (flags&1)!=0&&host.hp!=0 || (flags&2)!=0&&host.peerHp!=0)return false;
+        cabinVoice=(flags&4)!=0;
+        if(cabinVoice)end-=StreetTraffic.CabinVoicePacketSize;
+        if(flags>7 || (flags&1)!=0&&host.hp!=0 || (flags&2)!=0&&host.peerHp!=0 || end<stream.BaseStream.Position)return false;
         for(int i=0;i<2;i++){
             if((flags&(1<<i))==0)continue;
             if(end-stream.BaseStream.Position<154)return false;
@@ -333,7 +346,7 @@ public partial class DriveLink : MonoBehaviour
     void Drop(string message){
         Debug.Log("Drive connection: "+message);
         if(Private||!IsHost){Leave(message);return;}
-        ClearPeer();Status=message+" · waiting for a friend";
+        ClearPeer();Status=message+" Â· waiting for a friend";
     }
     void ClearPeer(){
         socket=null;pending=null;client?.Close();client=null;

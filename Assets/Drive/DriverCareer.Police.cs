@@ -17,8 +17,10 @@ public sealed partial class DriverCareer
     readonly Dictionary<string,int> heard=new();
     readonly Dictionary<string,AudioClip[]> audioBank=new();
     static readonly string[] cues={"signal","final","release","flight","call","investigate","thanks","exit","pickup","delivered","ack","clear","siren"};
+    internal bool CareerVoicePlaying=>voice&&voice.isPlaying;
     void InitAudio(){
         voice=DriveSound.Source(gameObject,DriveSound.Bus.Voices);effects=DriveSound.Source(gameObject,DriveSound.Bus.Effects);
+        voice.priority=64;
         foreach(string c in cues)audioBank[c]=new[]{Resources.Load<AudioClip>("CareerAudio/"+c+"0"),Resources.Load<AudioClip>("CareerAudio/"+c+"1")};
     }
     void Play(string cue,int priority){

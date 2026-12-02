@@ -51,6 +51,19 @@ public sealed partial class DriverCareer
         }
         if(actor)Destroy(actor.gameObject);
     }
+    static string FareOutfitName(int job)=>job%2==0?"Arjun Nair":"Meera Shah";
+
+    internal void FareImpact(DriveCar vehicle){
+        if(!Active||!session.Ready||vehicle!=session.Car||vehicle.Away||session.Foot.Mode!=DriverMode.Driving)return;
+        foreach(var account in shift.accounts)foreach(var job in account.jobs){
+            if(!job.ride||!job.aboard||job.district!=session.Location.id||VehicleOwner(job,account)!=LocalKey||
+                !passengers.TryGetValue(job.id,out var person)||!person.seated||!person.root||
+                person.root.parent!=vehicle.transform)continue;
+            session.Traffic.PlayFareImpact(vehicle.transform,vehicle.ModelType,job.id,FareOutfitName(job.id));
+            return;
+        }
+    }
+
     void PresentPeople(){
         visiblePassengers.Clear();
         foreach(var a in shift.accounts)foreach(var j in a.jobs){
@@ -61,7 +74,7 @@ public sealed partial class DriverCareer
             visiblePassengers.Add(j.id);
             if(!passengers.TryGetValue(j.id,out var p)){
                 var root=new GameObject("Fare passenger").transform;
-                var outfit=Resources.Load<GameObject>("Pedestrians/Residents/"+(j.id%2==0?"Arjun Nair":"Meera Shah"));
+                var outfit=Resources.Load<GameObject>("Pedestrians/Residents/"+FareOutfitName(j.id));
                 if(!outfit){Destroy(root.gameObject);continue;}
                 p=new Person{root=root,rig=new WalkerRig(root,outfit)};passengers[j.id]=p;
             }

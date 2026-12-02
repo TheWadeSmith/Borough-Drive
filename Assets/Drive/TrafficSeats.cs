@@ -57,6 +57,8 @@ public sealed partial class StreetTraffic
         var tr=c.body.transform;Vector3 point=tr.TransformPoint(local);
         if((guest-point).sqrMagnitude>64)return;
         c.wear.Impact(point,axis==0?tr.forward:axis==1?tr.right:tr.up,loss,Mathf.Max(0,c.wear.Condition-loss));
+        // This host-validated guest damage report carries the player's absorbed impact energy.
+        if(axis!=2&&loss>=12)ObserveCabinImpact(slot);
     }
     public void ResetGuestRequests(){ack=0;granted=0;reserved=-1;impacts.Clear();}
     public void ResumeSolo(){ResetGuestRequests();SetDensity(PopulationScale.Traffic,false);}
@@ -169,14 +171,6 @@ public sealed partial class StreetTraffic
         for(int wheel=0;wheel<4;wheel++)c.parkedVisual.wheels[wheel].localPosition=
             CityFleet.Road(car.model).wheelCenters[wheel];
         Place(c,car.position,ParkedRotation(id,car));
-    }
-    public void FrightenDriver(int id){
-        if(Watching||id<0||id>=Count||Parked(id)||ModelAt(id)==8)return;
-        var c=cars[id];
-        if(!c.body.gameObject.activeSelf||c.wear.Burning||c.wantsOut||Time.time<c.panicUntil)return;
-        c.wantsOut=!IsRidden(id)&&random.Next(2)==0;
-        c.panicUntil=Time.time+12;c.nextSense=0;
-        if(c.wantsOut){c.bypassSide=0;c.target=0;}
     }
     void Abandon(int id,Vehicle c){
         var tr=c.body.transform;

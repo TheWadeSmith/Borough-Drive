@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.18",
+      "title": "Civilian traffic and vehicle voices",
+      "notes": [
+        "Civilian drivers vary their pace and use posted limits where a generated route includes speed data. Regenerate older areas to add that data where available.",
+        "Drivers can accelerate and change lanes when gunfire hits or narrowly misses their vehicle and there is room to move.",
+        "After an impact, civilian traffic can steer back onto a reachable lane. Some collisions can still leave a vehicle stopped.",
+        "Civilian drivers and passengers can react with vehicle dialogue. Both multiplayer players need the updated version."
+      ]
+    },
+    {
       "version": "1.23.17",
       "title": "Motorways, water and large districts",
       "notes": [

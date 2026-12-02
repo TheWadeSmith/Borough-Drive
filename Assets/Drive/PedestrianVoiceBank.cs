@@ -5,7 +5,7 @@ using UnityEngine;
 // Each outfit keeps the same actor across all four reactions.
 internal sealed class PedestrianVoiceBank
 {
-    static readonly string[] Actors = { "Laura", "Roger", "Sarah", "Callum", "Meera", "Arjun", "Riya", "Kabir" };
+    internal static readonly string[] Actors = { "Laura", "Roger", "Sarah", "Callum", "Meera", "Arjun", "Riya", "Kabir" };
     internal enum Cue { Protest, Escape, Shock, Help, Flinch, Contact, Effort }
     static readonly string[] Reactions = Enum.GetNames(typeof(Cue));
     static readonly string[,] ReturningLines = {
@@ -54,12 +54,14 @@ internal sealed class PedestrianVoiceBank
         }
     }
 
+    internal static int ActorFor(int identity, string outfitName) => outfitName switch {
+        "Meera Shah" => 4, "Arjun Nair" => 5, "Riya Verma" => 6, "Kabir Sethi" => 7,
+        _ => identity % 4
+    };
+
     public AudioClip Next(int walkerId, int role, string outfitName = null)
     {
-        int actor = outfitName switch {
-            "Meera Shah" => 4, "Arjun Nair" => 5, "Riya Verma" => 6, "Kabir Sethi" => 7,
-            _ => walkerId % 4
-        };
+        int actor = ActorFor(walkerId, outfitName);
         var pool = pools[actor, role];
         if (pool.clips.Length == 0) return null;
         int key = walkerId * Reactions.Length + role;

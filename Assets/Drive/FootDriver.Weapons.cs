@@ -106,7 +106,10 @@ public sealed partial class FootDriver
         var right=Vector3.Cross(Vector3.up,direction).normalized;
         for(int i=-1;i<=1;i+=2){
             var ray=(direction+right*(i*.105f)).normalized;
-            if(!TraceBullet(new Ray(origin,ray),shooter,out var h)||h.collider==center)continue;
+            bool hit=TraceBullet(new Ray(origin,ray),shooter,out var h);
+            session.Traffic?.ObserveGunfire(origin,ray,hit?h.distance:Mathf.Infinity,
+                hit?h.collider.GetComponentInParent<VehicleWear>():null);
+            if(!hit||h.collider==center)continue;
             if(h.collider.GetComponentInParent<CityWalker>() is CityWalker p){
                 int health=p.Health;p.FirearmImpact(ray,p.IsHead(h.collider)?CityWalker.MaxHealth:20);
                 if(p.Health<health)ConfirmPerson(fromPeer);

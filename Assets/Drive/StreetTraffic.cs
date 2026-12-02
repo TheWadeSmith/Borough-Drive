@@ -6,6 +6,8 @@ using UnityEngine;
     public Vector2[] points;
     public float[] elevations;
     public LaneStop[] stops;
+    public TrafficRoadSpan[] roadSpans;
+    bool hasSpanStations;
     public float step;
     public bool open;
     public string entryWay,exitWay;
@@ -13,6 +15,38 @@ using UnityEngine;
     public int Segments=>open?points.Length-1:points.Length;
     public float Length=>Segments*step;
     public float Station(float distance)=>open?Mathf.Clamp(distance,0,Length):Mathf.Repeat(distance,Length);
+    public void PreparePostedSpeeds(){
+        hasSpanStations=false;
+        if(roadSpans==null||roadSpans.Length==0)return;
+        float previous=0;
+        foreach(var span in roadSpans){
+            if(span==null||!(span.endMeters>previous)||float.IsInfinity(span.endMeters))return;
+            previous=span.endMeters;
+        }
+        // Older spans have no stations. A partial sequence cannot safely identify the current road.
+        hasSpanStations=Mathf.Abs(previous-Length)<.01f;
+    }
+    public float CruiseSpeed(float distance,int driver,float fallback){
+        if(!hasSpanStations)return fallback;
+        float station=Station(distance);
+        int first=0,last=roadSpans.Length-1;
+        while(first<last){
+            int middle=first+(last-first)/2;
+            if(station<roadSpans[middle].endMeters)last=middle;
+            else first=middle+1;
+        }
+        var limit=roadSpans[first].postedSpeed;
+        if(limit==null||!(limit.value>0)||float.IsInfinity(limit.value))return fallback;
+        float metersPerSecond;
+        switch(limit.unit){
+            case "mph":metersPerSecond=limit.value*.44704f;break;
+            case "km/h":metersPerSecond=limit.value/3.6f;break;
+            default:return fallback;
+        }
+        float preference=.90f+(driver*17%39)*(.10f/38);
+        // Junction decisions still use the existing 32 m lookahead.
+        return Mathf.Min(metersPerSecond,16f)*preference;
+    }
     public float Ahead(float from,float to)=>open?(to>=from?to-from:float.PositiveInfinity):Mathf.Repeat(to-from,Length);
     public void Sample(float distance,out int first,out int next,out float blend){
         float sample=Station(distance)/step;
@@ -22,6 +56,14 @@ using UnityEngine;
         Sample(distance,out int a,out int b,out float blend);
         return Vector2.Lerp(points[a],points[b],blend);
     }
+}
+[Serializable] public class TrafficRoadSpan {
+    public float endMeters;
+    public TrafficPostedSpeed postedSpeed;
+}
+[Serializable] public class TrafficPostedSpeed {
+    public float value;
+    public string unit;
 }
 [Serializable] public class LaneStop {public float at;public int control;}
 [Serializable] public class RoadControl {
@@ -61,7 +103,8 @@ public sealed partial class StreetTraffic : MonoBehaviour
         public float blockedSince=-1,nextBypass,recoverUntil,netYaw,bypassStart,bypassSide,bypassTravel;
         public float stuckSince=-1,heldSince=-1,reverseUntil;public int attempts,ahead=-1;public bool signalHold,gliding;
         public Collider blocker;
-        public float panicUntil,panicOffset,yieldDistance,yieldUntil;
+        public float panicUntil,panicOffset,panicSide,panicLaneOffset,nextPanicLaneCheck,yieldDistance,yieldUntil;
+        public float nextCabinImpact;
         public float bypassLength=BypassLength;
         public Vector2 roadStart,roadAxis;
         public float roadHalfWidth;
@@ -70,6 +113,9 @@ public sealed partial class StreetTraffic : MonoBehaviour
         public bool wantsOut,forwardPass;
         public bool rejoining,officerOutside;public bool responding; public Vector3 responseGoal; public Quaternion responseHeading; public bool netPose;
         public Vector3 netPosition;
+        public bool impactRecovery,netImpact,followingImpact;
+        public float nextImpactSearch,impactPoseUntil;
+        public ImpactPath impactPath;
         public byte revision;public ParkedCar parked;public CoupeBody parkedVisual;public VehicleWear wear;
     }
     readonly Vehicle[] cars=new Vehicle[Slots];
@@ -96,6 +142,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
         var boundary=owner.Map.Boundary;
         if(boundary&&boundary.UsesMappedOutline)
             routes=Array.FindAll(routes,route=>RouteInside(route,boundary));
+        foreach(var route in routes)route.PreparePostedSpeeds();
         if(owner.Location.area!=null&&routes.Length>0){
             // Every circuit is equally likely at spawn. Limit the queue on lane
             // sections shared by many circuits, especially in very small maps.
@@ -216,9 +263,10 @@ public sealed partial class StreetTraffic : MonoBehaviour
         // Insert the collider directly at its destination. MovePosition from a pooled or
         // inactive Rigidbody's previous pose would sweep across several city blocks.
         if(!c.body.isKinematic){c.body.linearVelocity=Vector3.zero;c.body.angularVelocity=Vector3.zero;c.body.isKinematic=true;}
-        c.rejoining=false;c.blocker=null;c.blockedSince=-1;c.recoverUntil=0;c.bypassSide=0;
+        c.rejoining=c.impactRecovery=c.netImpact=c.followingImpact=false;c.impactPath=null;c.impactPoseUntil=0;
+        c.blocker=null;c.blockedSince=-1;c.recoverUntil=0;c.bypassSide=0;
         c.stuckSince=c.heldSince=-1;c.reverseUntil=0;c.attempts=0;c.ahead=-1;c.signalHold=c.gliding=false;
-        c.panicUntil=c.panicOffset=c.yieldDistance=c.yieldUntil=0;c.wantsOut=false;c.forwardPass=false;
+        c.panicUntil=c.panicOffset=c.panicLaneOffset=c.nextPanicLaneCheck=c.yieldDistance=c.yieldUntil=0;c.wantsOut=false;c.forwardPass=false;
         var obj=c.body.gameObject;obj.SetActive(false);
         obj.transform.SetPositionAndRotation(p,q);obj.SetActive(true);
         c.body.position=p;c.body.rotation=q;c.fresh=true;
@@ -238,12 +286,12 @@ public sealed partial class StreetTraffic : MonoBehaviour
         if(car.wantsOut||ShouldWaitAtDoor(id)){car.blocker=null;car.blockedSince=-1;return 0;}
         Vector3 pos=car.body.position,forward=car.body.rotation*Vector3.forward;
         if(car.wear.Condition<=0)return 0;
-        float target=car.freeSpeed*Mathf.Lerp(.38f,1,car.wear.Condition/100);
         var lane=routes[car.route];
+        float target=lane.CruiseSpeed(car.distance,id,car.freeSpeed)*Mathf.Lerp(.38f,1,car.wear.Condition/100);
         if(lane.open&&IsRidden(id))
             target=Mathf.Min(target,Mathf.Sqrt(7*Mathf.Max(0,lane.Length-car.distance-.5f)));
         bool panicking=Time.time<car.panicUntil;
-        if(panicking)target*=1.65f;
+        target=GunfireCruiseTarget(target,panicking);
         if(car.wear.FlatMask!=0)target=Mathf.Min(target,panicking?4.6f:2.2f);
         var future=Position(car,8)-pos;
         target*=Mathf.Lerp(.48f,1,Mathf.InverseLerp(.55f,.98f,Vector3.Dot(forward,future.normalized)));
@@ -409,7 +457,17 @@ public sealed partial class StreetTraffic : MonoBehaviour
             if(!Watching&&!c.responding&&Stranded(c)&&!IsRidden(i)&&session.Crowd.SceneVacant(c.body.position)){
                 Respawns++;Retire(i);continue;
             }
+            if(!Watching&&c.followingImpact){
+                c.followingImpact=c.netImpact=false;
+                if(CivilianImpact(i,c))BeginImpactRecovery(c);
+            }
             UpdateBodyMode(c);
+            if(Watching&&c.followingImpact&&FollowImpactPose(c)){UpdateLamps(c);continue;}
+            if(!Watching&&c.impactRecovery){
+                if(c.wantsOut&&SpeedAt(i)<.85f&&!IsRidden(i)){Abandon(i,c);continue;}
+                // The body owns motion through impact and re-entry. Route intent resumes after alignment.
+                if(RecoverImpact(i,c)){UpdateLamps(c);continue;}
+            }
             if(!Watching&&Recovering(c)){UpdateLamps(c);continue;}
             if(!Watching&&c.rejoining&&!c.parked.valid){
                 var lane=Position(c,0);var gap=lane-c.body.position;
@@ -435,12 +493,12 @@ public sealed partial class StreetTraffic : MonoBehaviour
                 c.speed=c.target=0;MoveTraffic(c,c.body.position,c.body.rotation,true);UpdateLamps(c);continue;
             }
             if(!Watching){
-                if(Time.fixedTime>=c.nextSense){c.target=Desired(i);c.nextSense=Time.fixedTime+.12f;TryBypass(c);}
+                if(Time.fixedTime>=c.nextSense){c.target=Desired(i);c.nextSense=Time.fixedTime+.12f;if(Mathf.Abs(c.panicOffset)<.3f)TryBypass(c);}
                 c.speed=Mathf.MoveTowards(c.speed,c.target,(c.speed>c.target?6.8f:Time.time<c.panicUntil?4.8f:1.9f)*Time.fixedDeltaTime);
             }
             if(!Watching||Time.unscaledTime-c.received<.22f){
                 float step=c.speed*Time.fixedDeltaTime;
-                if(!Watching&&!c.body.isKinematic&&(Position(c,0)-c.body.position).sqrMagnitude>4)step=0;
+                if(!Watching&&!c.body.isKinematic&&(TrafficTrackingPoint(c)-c.body.position).sqrMagnitude>4)step=0;
                 var route=routes[c.route];
                 c.distance=route.Station(c.distance+step);
                 if(!Watching&&route.open&&c.distance>=route.Length-.025f&&!IsRidden(i)){
@@ -450,16 +508,8 @@ public sealed partial class StreetTraffic : MonoBehaviour
             }
             UpdateLamps(c);
             var center=Position(c,0);var heading=Rotation(c);
-            if(!Watching&&(Time.time<c.panicUntil||c.panicOffset!=0)){
-                // Ease away from the lane centre, checking the actual footprint before moving across.
-                float wanted=Time.time<c.panicUntil?Mathf.Sin(c.distance*.16f+i)*1.15f:0;
-                float offset=Mathf.MoveTowards(c.panicOffset,wanted,Time.fixedDeltaTime*1.65f);
-                var right=heading*Vector3.right;
-                if(CorridorClear(c,center+right*offset,heading))c.panicOffset=offset;
-                else c.panicOffset=Mathf.MoveTowards(c.panicOffset,0,Time.fixedDeltaTime);
-                center+=right*c.panicOffset;
-                heading*=Quaternion.Euler(0,(wanted-c.panicOffset)*6,0);
-            }
+            if(!Watching&&(Time.time<c.panicUntil||c.panicOffset!=0))
+                ApplyPanicSteering(i,c,ref center,ref heading);
             MoveTraffic(c,center,heading);
         }
     }
@@ -472,8 +522,11 @@ public sealed partial class StreetTraffic : MonoBehaviour
             if(c.revision!=0)CurrentParked(c).Write(w);
             else{
                 w.Write(c.wear.State);
-                bool pose=c.rejoining||c.gliding||c.responding||!c.body.isKinematic||c.panicOffset!=0||c.bypassSide!=0||c.wear.Condition<=0;w.Write(pose);
-                if(pose){var p=c.body.position;w.Write(p.x);w.Write(p.y);w.Write(p.z);w.Write(c.body.rotation.eulerAngles.y);}
+                bool pose=c.rejoining||c.gliding||c.responding||!c.body.isKinematic||c.panicOffset!=0||c.bypassSide!=0||c.wear.Condition<=0;
+                // Keep the body pose authoritative through the route change and the next few snapshots.
+                bool impact=c.impactRecovery||Time.fixedTime<c.impactPoseUntil;
+                w.Write(impact?ImpactPose:pose?(byte)1:(byte)0);
+                if(pose||impact){var p=c.body.position;w.Write(p.x);w.Write(p.y);w.Write(p.z);w.Write(c.body.rotation.eulerAngles.y);}
             }
         }
         w.Write(ack);w.Write(granted);if(granted!=0&&granted<128)grantedCar.Write(w);
@@ -504,15 +557,29 @@ public sealed partial class StreetTraffic : MonoBehaviour
             if(c.parked.valid){Unpark(i);c.revision=0;}
             if(end-r.BaseStream.Position<5)return false;
             uint wear=r.ReadUInt32();if(!VehicleWear.Valid(wear))return false;c.wear.SetState(wear,Received>0&&c.body.gameObject.activeSelf&&i<Count);
-            c.netPose=r.ReadBoolean();
+            byte pose=r.ReadByte();if(pose>ImpactPose||pose==ImpactPose&&i>=Capacity)return false;
+            bool impact=pose==ImpactPose;
+            var lastPose=c.netPosition;
+            c.netPose=pose!=0;
             if(c.netPose){
                 if(end-r.BaseStream.Position<16)return false;
                 c.netPosition=new Vector3(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());c.netYaw=r.ReadSingle();
                 if(!(Mathf.Abs(c.netPosition.x)<session.Map.WorldX+100&&Mathf.Abs(c.netPosition.z)<session.Map.WorldZ+100&&Mathf.Abs(c.netPosition.y)<12000&&c.netYaw>=0&&c.netYaw<=360))return false;
             }
-            bool snap=!c.body.gameObject.activeSelf||i>=Count||route!=c.route||Mathf.Abs(distance-c.distance)>3;
-            c.route=route;c.distance=snap?distance:Mathf.Lerp(c.distance,distance,.68f);c.speed=speed;c.received=Time.unscaledTime;
-            if(snap){if(c.netPose)Place(c,c.netPosition,Quaternion.Euler(0,c.netYaw,0));else Enable(c,true);}
+            bool fresh=!c.body.gameObject.activeSelf||i>=Count;
+            bool following=impact;
+            if(!impact&&c.followingImpact){
+                if(!c.netPose)c.netPosition=RoutePoint(routes[route],distance);
+                // A far-away ordinary pose can belong to a recycled slot.
+                following=(c.netPosition-lastPose).sqrMagnitude<12*12;
+            }
+            bool newStation=route!=c.route||Mathf.Abs(distance-c.distance)>3;
+            c.route=route;c.distance=fresh||newStation?distance:Mathf.Lerp(c.distance,distance,.68f);
+            c.speed=speed;c.received=Time.unscaledTime;
+            if(fresh||newStation&&!following){
+                if(c.netPose)Place(c,c.netPosition,Quaternion.Euler(0,c.netYaw,0));else Enable(c,true);
+            }
+            c.netImpact=impact;c.followingImpact=following;
         }
         for(int i=count;i<Count;i++)Enable(cars[i],false);
         Count=count;Density=level;

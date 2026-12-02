@@ -281,35 +281,24 @@ public sealed class WeaponWheelCheck : MonoBehaviour
         yield return SelectWeapon(pad,FootDriver.Weapon.Rifle);
         var controller=foot.GetComponentInChildren<CharacterController>();
         var traffic=s.Traffic;
-        bool sped=false,swerved=false,bailed=false,ran=false;
-        for(int id=0;id<traffic.Count && !(sped&&swerved&&bailed&&ran);id++){
+        bool escaped=false;
+        for(int id=0;id<traffic.Count&&!escaped;id++){
             var car=traffic.VehicleTransform(id);
             if(!car||traffic.Parked(id))continue;
             StandByVehicle(foot,car);
-            int exits=traffic.Ejections;
             if(foot.Charge==0){foot.StartRecharge();yield return new WaitForSeconds(1.4f);}
             if(!foot.Fire((car.TransformPoint(new Vector3(0,.85f,0))-foot.Position-Vector3.up*1.44f).normalized))continue;
             float end=Time.time+5;
-            Vector3? exitStart=null;
-            while(Time.time<end){
+            bool sped=false,swerved=false;
+            while(Time.time<end&&!traffic.Parked(id)){
                 yield return null;
-                if(!traffic.Parked(id)){
-                    var response=traffic.EscapeMotion(id);
-                    swerved|=Mathf.Abs(response.x)>.18f;
-                    sped|=response.y>1;
-                }else if(traffic.Ejections>exits){
-                    bailed=true;
-                    var runner=GameObject.Find("Exiting traffic driver");
-                    if(runner){
-                        if(!exitStart.HasValue)exitStart=runner.transform.position;
-                        ran|=Vector3.Distance(exitStart.Value,runner.transform.position)>3;
-                    }
-                }
-                if(sped&&swerved&&bailed&&ran)break;
+                var response=traffic.EscapeMotion(id);
+                swerved|=Mathf.Abs(response.x)>.18f;
+                sped|=response.y>1;
+                if(sped&&swerved){escaped=true;break;}
             }
         }
-        Check(sped&&swerved,"shooting traffic produces faster driving and lateral movement");
-        Check(bailed&&ran,"shot driver stops, exits and runs over three metres");
+        Check(escaped,"shooting traffic produces faster driving and lateral movement");
         CityWalker witness=null;
         foreach(var w in s.Crowd.people){
             if(!w||!w.CanNotice(StreetEvent.Gunfire)||w.Response!=CityWalker.Reaction.None)continue;

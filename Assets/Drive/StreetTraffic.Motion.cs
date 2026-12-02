@@ -10,7 +10,10 @@ public sealed partial class StreetTraffic
 
     internal Vector2 EscapeMotion(int id){
         var c=cars[id];
-        return Time.time<c.panicUntil&&!c.wantsOut?new Vector2(c.panicOffset,c.speed-c.freeSpeed):Vector2.zero;
+        if(Time.time>=c.panicUntil||c.wantsOut)return Vector2.zero;
+        float cruise=routes[c.route].CruiseSpeed(c.distance,id,c.freeSpeed);
+        cruise*=Mathf.Lerp(.38f,1,c.wear.Condition/100);
+        return new Vector2(c.panicOffset,c.speed-cruise);
     }
     internal void OfficerOutside(int slot,bool outside){if(slot>=0&&slot<Count)cars[slot].officerOutside=outside;}
     internal bool PatrolAvailable(int slot){
@@ -93,11 +96,320 @@ public sealed partial class StreetTraffic
         }
     }
     public void Contact(int id,float speed){
+        if(id<0||id>=Count)return;
         var c=cars[id];
-        c.recoverUntil=Time.fixedTime+Mathf.Clamp(speed*.095f,.32f,1.6f);
+        bool civilian=CivilianImpact(id,c);
+        if(Watching&&civilian)return; // The host owns the displaced body and the route handoff.
+        float until=Time.fixedTime+Mathf.Clamp(speed*.095f,.32f,1.6f);
+        c.recoverUntil=civilian?Mathf.Max(c.recoverUntil,until):until;
         c.bypassSide=0;c.blocker=null;c.blockedSince=-1;
+        if(civilian)BeginImpactRecovery(c);
     }
+    const float ImpactSearchRadius=15f,ImpactRetry=.55f,ImpactSpeed=3.6f,ImpactBrake=6f;
+    const byte ImpactPose=2;
+    const float GuestImpactBrake=14f;
+    const float GuestImpactResponse=22f,GuestImpactCatchup=40f;
+    static readonly float[] ImpactReverseAngles={60f,90f,120f,135f};
+    readonly System.Collections.Generic.List<ImpactMerge> impactMerges=new();
+    readonly System.Collections.Generic.HashSet<Vector3Int> checkedMerges=new();
+
+    readonly struct ImpactMerge {
+        public readonly int route;
+        public readonly float station,cost;
+        public ImpactMerge(int route,float station,float cost){this.route=route;this.station=station;this.cost=cost;}
+    }
+    sealed class ImpactPath {
+        public int route;
+        public float station,progress,length;
+        public bool reversing;
+        public Vector3 start,first,last,end;
+        public Collider releaseWall;
+        public Vector3 releaseNormal;
+        public bool Separating=>releaseNormal!=Vector3.zero;
+        public Vector3 At(float t){
+            var a=Vector3.Lerp(start,first,t);var b=Vector3.Lerp(first,last,t);var c=Vector3.Lerp(last,end,t);
+            return Vector3.Lerp(Vector3.Lerp(a,b,t),Vector3.Lerp(b,c,t),t);
+        }
+    }
+
+    bool CivilianImpact(int id,Vehicle c)=>!c.parked.valid&&!c.responding&&c.wear.Model!=8&&
+        !c.wear.Burning&&c.wear.Condition>0&&!IsRidden(id);
+
+    void BeginImpactRecovery(Vehicle c){
+        c.impactRecovery=true;c.impactPath=null;c.nextImpactSearch=c.recoverUntil;
+        c.rejoining=c.gliding=false;
+        c.reverseUntil=c.yieldUntil=0;c.stuckSince=c.heldSince=-1;c.attempts=0;
+        c.signalHold=false;c.ahead=-1;
+        // MovePosition has no physical impulse to preserve if a car was already kinematic.
+        if(c.body.isKinematic){
+            c.body.isKinematic=false;c.body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+        }
+    }
+
+    static Vector3 Planar(Vector3 v)=>new Vector3(v.x,0,v.z);
+    static float ImpactGroundSpeed(Vehicle c)=>Planar(c.body.linearVelocity).magnitude;
+    static bool ImpactFloor(Vector3 at,out RaycastHit floor)=>
+        Physics.Raycast(at+Vector3.up*.65f,Vector3.down,out floor,1.5f,1,QueryTriggerInteraction.Ignore)&&floor.normal.y>.7f;
+
+    static float SegmentFraction(Vector2 at,Vector2 a,Vector2 b){
+        var d=b-a;return Mathf.Clamp01(Vector2.Dot(at-a,d)/Mathf.Max(.001f,d.sqrMagnitude));
+    }
+    ImpactPath FindForwardImpactPath(Vehicle c,Vector3 start,Vector3 forward){
+        var at=GroundPoint(start);
+        impactMerges.Clear();checkedMerges.Clear();
+        for(int i=0;i<routes.Length;i++){
+            var lane=routes[i];
+            for(int j=0;j<lane.Segments;j++){
+                var a=lane.points[j];var b=lane.points[(j+1)%lane.points.Length];
+                if(Mathf.Abs(a.x-at.x)>ImpactSearchRadius+Mathf.Abs(b.x-a.x)||
+                   Mathf.Abs(a.y-at.y)>ImpactSearchRadius+Mathf.Abs(b.y-a.y))continue;
+                float t=SegmentFraction(at,a,b);
+                float gap=(Vector2.Lerp(a,b,t)-at).sqrMagnitude;
+                if(gap>ImpactSearchRadius*ImpactSearchRadius)continue;
+                float alignment=Vector2.Dot((b-a).normalized,GroundPoint(forward));
+                if(alignment<.22f)continue;
+                float station=(j+t)*lane.step;
+                float lead=Mathf.Clamp(7+Mathf.Sqrt(gap)*.85f,7,16);
+                float cost=gap+9*(1-alignment)+(i==c.route?0:1);
+                if(gap<.18f&&alignment>.98f)impactMerges.Add(new ImpactMerge(i,station,cost-10));
+                if(!lane.open||station+lead+3<lane.Length)impactMerges.Add(new ImpactMerge(i,lane.Station(station+lead),cost));
+            }
+        }
+        impactMerges.Sort((a,b)=>a.cost.CompareTo(b.cost));
+        foreach(var merge in impactMerges){
+            var lane=routes[merge.route];var end=RoutePoint(lane,merge.station);
+            var tangent=Planar(RoutePoint(lane,merge.station+1)-RoutePoint(lane,merge.station-1)).normalized;
+            if(Vector3.Dot(tangent,forward)<.22f||Mathf.Abs(end.y-start.y)>1.35f||
+               lane.open&&merge.station>lane.Length-3)continue;
+            if(!RoadSurface(end,out var road)||Mathf.Abs(road.point.y-.025f-end.y)>.48f)continue;
+            end.y=road.point.y-.025f;
+            Vector3 delta=Planar(end-start);
+            if(delta.sqrMagnitude<.18f&&Vector3.Dot(forward,tangent)>.98f)
+                return new ImpactPath{route=merge.route,station=merge.station};
+            float span=delta.magnitude;
+            if(span<3.5f||span>22||Vector3.Dot(delta,forward)<2.5f)continue;
+            var key=new Vector3Int(Mathf.RoundToInt(end.x),Mathf.RoundToInt(end.z),
+                Mathf.RoundToInt(Mathf.Atan2(tangent.x,tangent.z)*4/Mathf.PI));
+            if(!checkedMerges.Add(key))continue;
+            float handle=span*.4f;
+            var path=new ImpactPath{route=merge.route,station=merge.station,start=start,end=end,length=span,
+                first=start+forward*handle,last=end-tangent*handle};
+            if(ImpactPathClear(c,path,forward))return path;
+        }
+        return null;
+    }
+    ImpactPath FindReverseImpactPath(Vehicle c,Vector3 start,Vector3 forward){
+        var oldLane=Planar(Rotation(c)*Vector3.forward).normalized;
+        // A car facing along its lane can wait for the obstruction to clear.
+        if(Vector3.Dot(forward,oldLane)>.55f)return null;
+        float side=Mathf.Sign(Vector3.SignedAngle(forward,oldLane,Vector3.up));
+        const float radius=4.4f;
+        var back=-forward;
+        for(int turn=0;turn<ImpactReverseAngles.Length*2;turn++){
+            float angle=ImpactReverseAngles[turn/2];
+            var exit=Quaternion.Euler(0,angle*(turn%2==0?side:-side),0)*back;
+            float radians=angle*Mathf.Deg2Rad;
+            float chord=2*radius*Mathf.Sin(radians*.5f);
+            var end=start+(back+exit).normalized*chord;
+            if(!ImpactFloor(end,out var floor)||Mathf.Abs(floor.point.y-.025f-start.y)>.58f)continue;
+            end.y=floor.point.y-.025f;
+            float handle=4f/3f*radius*Mathf.Tan(radians*.25f);
+            var path=new ImpactPath{reversing=true,start=start,end=end,length=radius*radians,
+                first=start+back*handle,last=end-exit*handle};
+            // Do not back into a dead end. The exit must support the usual forward lane checks.
+            if(ImpactPathClear(c,path,back)&&FindForwardImpactPath(c,end,-exit)!=null)return path;
+        }
+        return null;
+    }
+    bool ImpactPathClear(Vehicle c,ImpactPath path,Vector3 forward){
+        int steps=Mathf.CeilToInt(path.length/.8f);
+        Vector3 previous=path.start;
+        for(int i=1;i<=steps;i++){
+            var point=path.At((float)i/steps);
+            if(!ImpactFloor(point,out var floor)||Mathf.Abs(floor.point.y-.025f-point.y)>.58f)return false;
+            point.y=floor.point.y-.025f;
+            var travel=point-previous;var direction=Planar(travel).normalized;
+            if(Vector3.Angle(forward,direction)>4+Planar(travel).magnitude*16||
+               !ImpactClear(c,previous,travel,Quaternion.LookRotation(path.reversing?-direction:direction)))return false;
+            forward=direction;previous=point;
+        }
+        return true;
+    }
+    bool ImpactClear(Vehicle c,Vector3 at,Vector3 travel,Quaternion heading,Collider separatingFrom=null){
+        var half=c.hull.size*.5f;
+        half.x+=.06f;half.y=Mathf.Max(.2f,half.y-.14f);
+        var center=heading*(c.hull.center+Vector3.up*.14f);
+        float length=travel.magnitude;
+        if(length>.001f){
+            int count=Physics.BoxCastNonAlloc(at+center,half,travel/length,hits,heading,length,
+                Physics.AllLayers,QueryTriggerInteraction.Collide);
+            if(count==hits.Length)return false;
+            for(int i=0;i<count;i++){
+                var hit=hits[i];
+                if(hit.collider==separatingFrom&&hit.distance<=.001f)continue;
+                if(hit.rigidbody!=c.body&&hit.normal.y<.68f&&TrafficContact(hit.collider))return false;
+            }
+        }
+        int overlaps=Physics.OverlapBoxNonAlloc(at+travel+center,half,corridorContacts,heading,
+            Physics.AllLayers,QueryTriggerInteraction.Collide);
+        if(overlaps==corridorContacts.Length)return false;
+        for(int i=0;i<overlaps;i++)
+            if(corridorContacts[i]!=separatingFrom&&corridorContacts[i].attachedRigidbody!=c.body&&
+                TrafficContact(corridorContacts[i]))return false;
+        return true;
+    }
+    static bool ImpactPenetration(Vehicle c,Vector3 at,Quaternion heading,Collider wall,out Vector3 normal,out float depth)=>
+        Physics.ComputePenetration(c.hull,at,heading,wall,wall.transform.position,wall.transform.rotation,out normal,out depth);
+
+    // Confirm each short sweep takes the hull out of its existing contact. Positive-distance hits
+    // and new contacts still block, including another face of the same mesh.
+    bool ImpactReleaseStep(Vehicle c,Vector3 at,Vector3 travel,Quaternion heading,Collider wall,Vector3 outward,out Vector3 end){
+        end=at+travel;
+        if(!wall||Vector3.Dot(travel.normalized,outward)<.55f||!ImpactFloor(end,out var floor)||
+            Mathf.Abs(floor.point.y-.025f-at.y)>.22f)return false;
+        end.y=floor.point.y-.025f;
+        bool penetrating=ImpactPenetration(c,at,heading,wall,out var fromNormal,out var fromDepth);
+        if(penetrating&&Vector3.Dot(fromNormal,outward)<.96f)return false;
+        if(ImpactPenetration(c,end,heading,wall,out var endNormal,out var endDepth)&&
+            (!penetrating||endDepth>=fromDepth||Vector3.Dot(endNormal,outward)<.96f))return false;
+        return ImpactClear(c,at,end-at,heading,wall);
+    }
+    ImpactPath FindImpactRelease(Vehicle c,Vector3 start,Vector3 forward){
+        var heading=c.body.rotation;
+        int count=Physics.OverlapBoxNonAlloc(start+heading*c.hull.center,c.hull.size*.5f,corridorContacts,
+            heading,Physics.AllLayers,QueryTriggerInteraction.Collide);
+        if(count==corridorContacts.Length)return null;
+        Collider wall=null;
+        for(int i=0;i<count;i++){
+            var part=corridorContacts[i];
+            if(part.attachedRigidbody==c.body||!TrafficContact(part))continue;
+            if(wall||part is not MeshCollider||part.isTrigger||part.attachedRigidbody)return null;
+            wall=part;
+        }
+        if(!wall||!ImpactPenetration(c,start,heading,wall,out var outward,out _))return null;
+        bool reversing=Vector3.Dot(forward,outward)<0;
+        var direction=reversing?-forward:forward;
+        const float step=.15f;
+        var at=start;
+        for(int i=1;i<=16;i++){
+            if(!ImpactReleaseStep(c,at,direction*step,heading,wall,outward,out var end)||Mathf.Abs(end.y-start.y)>.58f)return null;
+            at=end;
+            // Leave a little room at the end and prove a usable lane approach from the clear pose.
+            if(i<2||!ImpactClear(c,at,Vector3.zero,heading))continue;
+            if(FindForwardImpactPath(c,at,forward)!=null||FindReverseImpactPath(c,at,forward)!=null)
+                return new ImpactPath{reversing=reversing,start=start,end=at,releaseWall=wall,releaseNormal=outward};
+        }
+        return null;
+    }
+    void CompleteImpact(Vehicle c,int route,float station){
+        c.route=route;c.distance=station;
+        c.cleared=c.served=-1;c.stoppedAt=c.stuckSince=-1;c.nextSense=0;
+        c.impactRecovery=false;c.impactPath=null;
+        c.impactPoseUntil=Time.fixedTime+.5f;
+    }
+    bool RecoverImpact(int id,Vehicle c){
+        float speed=ImpactGroundSpeed(c);
+        // The replicated route speed has a 30 m/s ceiling. The body keeps its real velocity.
+        c.speed=Mathf.Min(speed,29.5f);
+        if(Time.fixedTime<c.recoverUntil)return true;
+        var body=c.body;var at=body.position;
+        var forward=Planar(body.rotation*Vector3.forward).normalized;
+        var wanted=Vector3.zero;float steer=0;
+        if(!c.wantsOut&&!ShouldWaitAtDoor(id)&&ImpactFloor(at,out _)){
+            if(c.impactPath==null&&Time.fixedTime>=c.nextImpactSearch){
+                c.nextImpactSearch=Time.fixedTime+ImpactRetry;
+                var approach=FindForwardImpactPath(c,at,forward);
+                if(approach!=null&&approach.length==0){CompleteImpact(c,approach.route,approach.station);return false;}
+                c.impactPath=approach;
+                if(approach==null&&speed<.4f)c.impactPath=FindReverseImpactPath(c,at,forward)??FindImpactRelease(c,at,forward);
+            }
+            var path=c.impactPath;
+            if(path!=null&&path.Separating){
+                var direction=path.reversing?-forward:forward;
+                float room=Vector3.Dot(path.end-at,direction);
+                var step=direction*Mathf.Min(room,.15f);
+                if(room>.08f&&Vector3.Dot(direction,Planar(path.end-path.start).normalized)>.97f&&
+                    ImpactReleaseStep(c,at,step,body.rotation,path.releaseWall,path.releaseNormal,out _)){
+                    wanted=direction*.85f;
+                }else{c.impactPath=null;c.nextImpactSearch=Time.fixedTime+ImpactRetry;}
+            }else if(path!=null){
+                var offset=at-path.end;
+                var tangent=Planar(path.end-path.last).normalized;
+                var facing=path.reversing?-forward:forward;
+                bool arrived=offset.sqrMagnitude<.65f*.65f&&Vector3.Dot(facing,tangent)>.978f;
+                if(arrived){
+                    if(path.reversing){c.impactPath=null;c.nextImpactSearch=Time.fixedTime;}
+                    else{
+                        var lane=routes[path.route];float station=lane.Station(path.station+Vector3.Dot(offset,tangent));
+                        if((RoutePoint(lane,station)-at).sqrMagnitude<.48f*.48f){CompleteImpact(c,path.route,station);return false;}
+                    }
+                }
+                // Follow a look-ahead point on the checked curve. The body rolls along its own axis.
+                float remaining=Planar(path.At(path.progress)-at).sqrMagnitude;
+                for(float t=path.progress+.05f;t<=1.001f;t+=.05f){
+                    float gap=Planar(path.At(t)-at).sqrMagnitude;
+                    if(gap>remaining)break;
+                    remaining=gap;path.progress=t;
+                }
+                float aim=Mathf.Min(1,path.progress+Mathf.Max(1.8f,speed*.55f)/path.length);
+                var direction=Planar(path.At(aim)-at);
+                float angle=Vector3.SignedAngle(facing,direction,Vector3.up);
+                float reach=Mathf.Max(.6f,speed*speed/(2*ImpactBrake)+.42f);
+                bool clear=Mathf.Abs(angle)<65&&remaining<2.5f*2.5f&&
+                    ImpactClear(c,at,facing*reach,body.rotation);
+                if(clear&&c.impactPath!=null){
+                    steer=Mathf.Clamp(angle*Mathf.Deg2Rad*2.5f,-.95f,.95f);
+                    wanted=facing*(path.reversing?1.9f:ImpactSpeed);
+                }else if(c.impactPath!=null){c.impactPath=null;c.nextImpactSearch=Time.fixedTime+ImpactRetry;}
+            }
+        }
+        if(wanted==Vector3.zero&&speed<.3f){if(c.stuckSince<0)c.stuckSince=Time.fixedTime;}
+        else c.stuckSince=-1;
+        var velocity=body.linearVelocity;float dt=Time.fixedDeltaTime;
+        var next=Vector3.MoveTowards(Planar(velocity),wanted,(wanted==Vector3.zero?ImpactBrake:3.8f)*dt);
+        body.linearVelocity=new Vector3(next.x,ImpactVertical(at,velocity.y,dt),next.z);
+        body.angularVelocity=new Vector3(0,Mathf.MoveTowards(body.angularVelocity.y,steer,3.5f*dt),0);
+        return true;
+    }
+    static float ImpactVertical(Vector3 at,float vertical,float dt)=>ImpactFloor(at,out var floor)?
+        Mathf.Clamp((floor.point.y-.025f-at.y)*9,-5,5):vertical+Physics.gravity.y*dt;
+
+    bool FollowImpactPose(Vehicle c){
+        var body=c.body;var at=body.position;
+        var goal=c.netPose?c.netPosition:Position(c,0);
+        var heading=c.netPose?Quaternion.Euler(0,c.netYaw,0):Rotation(c);
+        var gap=goal-at;
+        if(!c.netImpact&&gap.sqrMagnitude<.75f*.75f&&Quaternion.Angle(body.rotation,heading)<16){
+            c.followingImpact=false;return false;
+        }
+        var velocity=body.linearVelocity;float dt=Time.fixedDeltaTime;
+        var delta=Planar(gap);var horizontal=Planar(velocity);
+        float distance=delta.magnitude;
+        // Brake early enough to reach the last decoded position without coasting past it.
+        float arrivalSpeed=Mathf.Sqrt(2*GuestImpactResponse*distance);
+        var desired=Vector3.ClampMagnitude(delta*8,Mathf.Min(17,arrivalSpeed));
+        float rate=GuestImpactResponse;
+        if(desired.sqrMagnitude>horizontal.sqrMagnitude&&Vector3.Dot(horizontal,delta)>=0)
+            rate=Mathf.Lerp(GuestImpactResponse,GuestImpactCatchup,Mathf.InverseLerp(2,6,distance));
+        var next=Vector3.MoveTowards(horizontal,desired,rate*dt);
+        // Check stopping room for the faster of the current and proposed steps.
+        float speedSquared=Mathf.Max(horizontal.sqrMagnitude,next.sqrMagnitude);
+        float reach=Mathf.Max(.6f,speedSquared/(2*GuestImpactBrake)+.42f);
+        if(!ImpactClear(c,at,Vector3.ClampMagnitude(delta,reach),body.rotation))
+            next=Vector3.MoveTowards(horizontal,Vector3.zero,GuestImpactBrake*dt);
+        body.linearVelocity=new Vector3(next.x,ImpactVertical(at,velocity.y,dt),next.z);
+        float yaw=Mathf.DeltaAngle(body.rotation.eulerAngles.y,heading.eulerAngles.y)*Mathf.Deg2Rad;
+        body.angularVelocity=new Vector3(0,Mathf.MoveTowards(body.angularVelocity.y,Mathf.Clamp(yaw*8,-3,3),9*dt),0);
+        return true;
+    }
+
     void UpdateBodyMode(Vehicle c){
+        if(c.impactRecovery||c.followingImpact){
+            if(c.body.isKinematic){
+                c.body.isKinematic=false;c.body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+            }
+            return;
+        }
         if(c.gliding)return;
         var p=c.body.position;
         float range=c.body.isKinematic?38:48;
@@ -106,7 +418,7 @@ public sealed partial class StreetTraffic
         near|=peer&&(peer.transform.position-p).sqrMagnitude<range*range;
         if(!near&&!c.body.isKinematic){
             if(Time.fixedTime<c.recoverUntil)return;
-            if(!c.parked.valid&&c.wear.Condition>0&&c.bypassSide==0&&(Position(c,0)-p).sqrMagnitude>1)return;
+            if(!c.parked.valid&&c.wear.Condition>0&&c.bypassSide==0&&(TrafficTrackingPoint(c)-p).sqrMagnitude>1)return;
             c.body.isKinematic=true;c.body.collisionDetectionMode=CollisionDetectionMode.Discrete;
         }else if(near&&c.body.isKinematic){
             c.body.isKinematic=false;c.body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
@@ -125,6 +437,9 @@ public sealed partial class StreetTraffic
         var velocity=body.linearVelocity;
         float height=session.Map.ground.Height(at.x,at.z)+Lift(c);
         if(c.bypassSide!=0&&RoadSurface(at,out var surface))height=surface.point.y-.025f;
+        else if(!c.parked.valid&&!c.responding&&c.wear.Model!=8&&c.wear.Condition>0&&
+            routes[c.route].elevations?.Length==routes[c.route].points.Length&&ImpactFloor(at,out var deck))
+            height=deck.point.y-.025f;
         velocity.y=Mathf.Clamp((height-at.y)*9,-5,5);
         body.linearVelocity=velocity;
         if(Time.fixedTime<c.recoverUntil)return;
@@ -158,7 +473,7 @@ public sealed partial class StreetTraffic
         var p=c.body.position;
         float moving=c.body.isKinematic?c.speed:new Vector2(c.body.linearVelocity.x,c.body.linearVelocity.z).magnitude;
         bool wants=(c.rejoining||c.target>1)&&Time.fixedTime>=c.recoverUntil;
-        bool stuck=!c.body.isKinematic&&wants&&(moving<.3f||!c.rejoining&&(Position(c,0)-p).sqrMagnitude>2.2f*2.2f);
+        bool stuck=!c.body.isKinematic&&wants&&(moving<.3f||!c.rejoining&&(TrafficTrackingPoint(c)-p).sqrMagnitude>2.2f*2.2f);
         if(stuck){if(c.stuckSince<0)c.stuckSince=Time.time;}
         else if(moving>.8f&&Time.time>=c.reverseUntil){c.stuckSince=-1;c.attempts=0;}
         if(!wants&&moving<.3f&&!c.signalHold){if(c.heldSince<0)c.heldSince=Time.time;}else c.heldSince=-1;
@@ -257,13 +572,13 @@ public sealed partial class StreetTraffic
         Quaternion q=BypassHeading(c,travel,side);
         return CorridorClear(c,p,q,true);
     }
-    bool CorridorClear(Vehicle c,Vector3 p,Quaternion q,bool passing=false){
+    bool CorridorClear(Vehicle c,Vector3 p,Quaternion q,bool passing=false,bool wholeOneWay=false){
         Vector3 half=c.hull.size*.5f+new Vector3(.15f,0,.32f);
         for(int z=-1;z<=1;z++){
             for(int x=-1;x<=1;x+=2){
                 var wheel=p+q*new Vector3(x*half.x,0,z*half.z);
                 if(!OnCarriageway(wheel)||!RoadSurface(wheel,out _))return false;
-                if(passing&&!InTravelLane(c,wheel))return false;
+                if(passing&&!InTravelLane(c,wheel,wholeOneWay))return false;
             }
         }
         int count=Physics.OverlapBoxNonAlloc(p+q*c.hull.center,half,corridorContacts,q,Physics.AllLayers,QueryTriggerInteraction.Collide);
@@ -303,9 +618,9 @@ public sealed partial class StreetTraffic
             range+=Vector2.Distance(points[c.lastSegment],points[c.lastSegment+1]);
         return true;
     }
-    bool InTravelLane(Vehicle c,Vector3 point){
+    bool InTravelLane(Vehicle c,Vector3 point,bool wholeOneWay=false){
         var at=new Vector2(point.x,point.z);
-        var points=c.passStreet.points;float best=float.PositiveInfinity,side=0;
+        var points=c.passStreet.points;float best=float.PositiveInfinity,side=0;bool withWay=false;
         for(int i=c.firstSegment;i<=c.lastSegment;i++){
             var step=points[i]-points[i-1];float length=step.magnitude;
             if(length<.01f)continue;
@@ -314,10 +629,11 @@ public sealed partial class StreetTraffic
             if(i==c.firstSegment&&along<0||i==c.lastSegment&&along>length)continue;
             float distance=(delta-axis*Mathf.Clamp(along,0,length)).sqrMagnitude;
             if(distance>=best)continue;
-            best=distance;if(Vector2.Dot(axis,c.roadAxis)<0)axis=-axis;
+            best=distance;withWay=Vector2.Dot(axis,c.roadAxis)>=0;if(!withWay)axis=-axis;
             side=(delta.x*axis.y-delta.y*axis.x)*(session.Map.drivingSide=="left"?-1:1);
         }
-        return side>=0&&best<=c.roadHalfWidth*c.roadHalfWidth;
+        bool inDirection=wholeOneWay&&c.passStreet.oneway!=0?withWay==(c.passStreet.oneway==1):side>=0;
+        return inDirection&&best<=c.roadHalfWidth*c.roadHalfWidth;
     }
     bool ApproachingTraffic(Vehicle c,float side,float travel,float horizon){
         var player=session.Car.Body;var peer=session.Link.Peer;
@@ -332,7 +648,8 @@ public sealed partial class StreetTraffic
             if((other.body.position-c.body.position).sqrMagnitude>Mathf.Pow(9+other.speed*horizon+c.bypassLength,2))continue;
             for(float t=.5f;t<=horizon;t+=.5f){
                 var us=BypassPoint(c,Mathf.Min(c.bypassLength,travel+t*2.3f),side);
-                var them=other.responding||other.bypassSide!=0?other.body.position+other.body.transform.forward*(other.speed*t):Position(other,other.speed*t);
+                var them=other.impactRecovery?other.body.position+other.body.linearVelocity*t:
+                    other.responding||other.bypassSide!=0?other.body.position+other.body.transform.forward*(other.speed*t):Position(other,other.speed*t);
                 if(Mathf.Abs(us.y-them.y)<2&&(us-them).sqrMagnitude<25)return true;
             }
         }

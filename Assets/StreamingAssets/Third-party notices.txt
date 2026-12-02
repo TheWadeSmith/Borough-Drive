@@ -1,0 +1,17 @@
+Borough Drive third-party notices
+
+Indic Tiny TTS: Indian English
+Model by Sulabh Katiyar (2026).
+Source: https://huggingface.co/sulabhkatiyar/indic-tiny-tts-english
+
+The acoustic model is licensed under Creative Commons Attribution 4.0
+International. https://creativecommons.org/licenses/by/4.0/
+
+The model was trained on the LIMMITS 2024 challenge TTS corpus from the
+SYSPIN project, © Indian Institute of Science, Bangalore (SPIRE Lab).
+Dataset: https://huggingface.co/datasets/iAkashPaul/limmits-2024
+Terms: https://ee.iisc.ac.in/limmitsdataset/SYSPIN-Dataset-Terms.pdf
+
+Borough Drive used the model to synthesize Indian English pedestrian and
+vehicle reactions. The takes were trimmed, filtered, adjusted for character
+pitch where applicable, and level-matched for the game.

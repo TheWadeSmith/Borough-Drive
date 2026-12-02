@@ -7,14 +7,33 @@ public sealed class CareerCheckAudio : MonoBehaviour
 {
     readonly object sync=new(); FileStream file;int frequency,channels;
     public void Open(string name){frequency=AudioSettings.outputSampleRate;lock(sync){file=File.Create(name);file.Write(new byte[44],0,44);}}
+    bool silenceOutput;
+    float finishAt;
+
+    internal void OpenSilentCapture(string name,float seconds){
+        frequency=AudioSettings.outputSampleRate;
+        lock(sync){
+            file=new FileStream(name,FileMode.CreateNew,FileAccess.Write,FileShare.Read);
+            silenceOutput=true;file.Write(new byte[44],0,44);
+        }
+        finishAt=Time.unscaledTime+seconds;
+    }
+    void Update(){
+        if(finishAt>0&&Time.unscaledTime>=finishAt){Finish();finishAt=0;}
+    }
     byte[] samples=Array.Empty<byte>();
     void OnAudioFilterRead(float[] data,int count){
         lock(sync){
-            if(file==null)return;channels=count;
+            if(file==null){
+                if(silenceOutput)Array.Clear(data,0,data.Length);
+                return;
+            }
+            channels=count;
             int size=data.Length*2;if(samples.Length<size)samples=new byte[size];
             for(int i=0;i<data.Length;i++){short v=(short)(Math.Max(-1f,Math.Min(1f,data[i]))*32767);
                 samples[2*i]=(byte)v;samples[2*i+1]=(byte)(v>>8);}
             file.Write(samples,0,size);
+            if(silenceOutput)Array.Clear(data,0,data.Length);
         }
     }
     public void Finish(){lock(sync){

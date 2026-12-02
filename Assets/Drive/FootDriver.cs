@@ -499,7 +499,7 @@ public sealed partial class FootDriver : MonoBehaviour
         var struckCar=vehicle?vehicle:target?target.GetComponentInParent<VehicleWear>():null;
         if(session.ParkedFleet&&(target||struckCar))struckCar=session.ParkedFleet.BulletTarget(target?target.transform:struckCar.transform)??struckCar;
         if(struckCar)HitCar(struckCar,Mathf.Clamp(StreetArsenal.Power(weapon)/3,7,24),end,-direction);
-        if(struckCar && struckCar.Traffic)struckCar.Traffic.FrightenDriver(struckCar.Slot);
+        session.Traffic?.ObserveGunfire(origin,direction,best,struckCar);
         if(!target)return;
         if(session.Furniture.Shoot(target,contact.point,direction,contact.triangleIndex))return;
         bool person=false;

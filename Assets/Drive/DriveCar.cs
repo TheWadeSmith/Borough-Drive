@@ -439,6 +439,10 @@ public class DriveCar : MonoBehaviour
         float loss=Mathf.Min(energy,Condition);
         Condition-=loss;LastDamage=loss;DamageTime=Time.time;
         Wear.Impact(strongest.point,strongest.normal,loss,Condition);
+        if(deltaV>=8f&&!Away&&Condition>0){
+            var career=FindAnyObjectByType<DriverCareer>();
+            if(career)career.FareImpact(this);
+        }
     }
     void OnDestroy(){EndMouseLook();model?.Dispose();Time.timeScale=1;AudioListener.pause=false;}
 }
