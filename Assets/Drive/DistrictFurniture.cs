@@ -129,22 +129,36 @@ public sealed class DistrictFurniture : MonoBehaviour
         return true;
     }
     internal bool IsFence(int id)=>id>=0&&id<items.Count&&items[id].fence;
-    internal void HitFence(int id,Collision collision,DriveCar car){
-        if(!session.Ready||Hidden(id))return;
-        const float threshold=2+3*.85f;
-        var contact=collision.GetContact(0);
-        var normal=Vector3.ProjectOnPlane(contact.normal,Vector3.up).normalized;
-        float closing=car?BreakawayPole.Closing(collision,car,out normal):
-            Mathf.Abs(Vector3.Dot(normal,collision.relativeVelocity));
-        if(closing<threshold)return;
-        if(session.Link.IsGuest){
-            if(!car||requests.Count>=16)return;
-            requests.Enqueue((id+1,(ushort)Mathf.CeilToInt(Mathf.Min(90,closing)*100)));
-            fencePredictions.Add(id,(Time.unscaledTime+2,normal*closing));
-            ChangeTile(id,null);
-        }else Crash(id,normal*closing);
-        if(car&&Hidden(id))
-            BreakawayPole.Release(car.Body,normal,BreakawayPole.Residual(closing,threshold,car.Body.mass,42));
+    internal const float FenceThreshold=2+3*.85f;
+    internal void HitFences(SortedSet<int> panels,Collision collision,DriveCar car,Vector3 forward,
+                           float speed,float closing,bool blocked){
+        if(!session.Ready||panels.Count==0)return;
+        bool guest=session.Link.IsGuest;
+        if(guest&&requests.Count+panels.Count>16)return;
+        var impact=forward*closing;
+        if(guest){
+            // Hide every span before rebuilding. The host checks each existing
+            // request independently and supplies the replicated break history.
+            foreach(int id in panels){
+                requests.Enqueue((id+1,(ushort)Mathf.CeilToInt(Mathf.Min(90,closing)*100)));
+                fencePredictions.Add(id,(Time.unscaledTime+2,impact));
+            }
+            ChangeTile(panels.Min,null);
+            // A bumper can overlap a fence tile boundary.
+            foreach(int id in panels)if(id!=panels.Min)ChangeTile(id,null);
+        }else foreach(int id in panels)Break(id,impact,true);
+
+        if(blocked)return;
+        var body=car.Body;
+        float residual=BreakawayPole.Residual(closing,FenceThreshold*Mathf.Sqrt(panels.Count),
+                                               body.mass,42*panels.Count);
+        // Return only the fence's arrested forward component. A simultaneous
+        // wall, vehicle collision or tangential solver work keeps its impulse.
+        float target=Mathf.Max(0,speed-(closing-residual));
+        float missing=target-Vector3.Dot(body.linearVelocity,forward);
+        float fenceDelta=Mathf.Abs(Vector3.Dot(collision.impulse,forward))/body.mass;
+        if(missing>0&&fenceDelta>0)
+            body.linearVelocity+=forward*Mathf.Min(missing,fenceDelta);
     }
     void Update(){
         if(fencePredictions.Count==0)return;
