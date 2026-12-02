@@ -1,36 +1,185 @@
 """Outdoor play and court layouts inside the mapped activity footprints."""
 import math
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, Polygon
 from shapely import union_all
 from shapely.strtree import STRtree
 
-def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid, pieces, group, face):
+def basketball(layout, point, available, path, flat, solid, pieces, group, face, nav):
+    """Fit a regulation-scale layout with inferred hoop positions inside the mapped court."""
+    length, width = layout
+    if not (12 <= length <= 36 and 9 <= width <= 22):
+        return None
+    full = length >= 24 and width >= 11
+    span = min(14.325, length / 2 - .9) if full else min(8.5, length / 2 - .9)
+    side = min(7.62, width / 2 - .7)
+    # Small offsets and insets keep the complete paint clear of existing paths.
+    # A badly clipped court keeps its mapped surface without invented markings.
+    axis_point = point
+    fits = []
+    clearance = available.buffer(-.08)
+    offsets = ((0,0), (-.6,0), (.6,0), (0,-.6), (0,.6), (0,-1.2), (0,1.2))
+    for scale in (1., .96, .92, .88, .84):
+        u, v = span * scale, side * scale
+        corners = ((-u,-v), (u,-v), (u,v), (-u,v))
+        for du, dv in offsets:
+            court = Polygon([axis_point(x + du, z + dv) for x, z in corners])
+            if clearance.covers(court):
+                fits.append((u, v, du, dv))
+                break
+        if fits:
+            break
+    if not fits:
+        return None
+    span, side, du, dv = fits[0]
+    def point(u, v):
+        return axis_point(u + du, v + dv)
+    end = 1
+    if not full and not path.is_empty:
+        # Keep the inferred support at the end farther from mapped approaches.
+        end = max((-1, 1), key=lambda sign: path.distance(Point(point(sign * span, 0))))
+
+    def stripe(points):
+        paint = LineString([point(u, v) for u, v in points]).buffer(.045, cap_style="flat")
+        for part in pieces(paint.intersection(available), "Polygon"):
+            flat("Park court lines", part, .157, (234, 231, 205), 0, False)
+
+    def arc(u, radius, start, sweep, scale=1):
+        stripe([(u + scale * radius * math.cos(start + sweep * i / 24),
+                 radius * math.sin(start + sweep * i / 24)) for i in range(25)])
+
+    stripe([(-span, -side), (span, -side), (span, side), (-span, side), (-span, -side)])
+    if full:
+        stripe([(0, -side), (0, side)])
+        arc(0, 1.78, 0, math.tau)
+    hoops = []
+    for sign in (-1, 1) if full else (end,):
+        baseline = sign * span
+        key = min(5.79, span * .70 if full else span)
+        lane = min(2.44, side * .43)
+        foul = baseline - sign * key
+        stripe([(baseline, -lane), (foul, -lane), (foul, lane), (baseline, lane)])
+        arc(foul, min(1.8, lane * .76), -math.pi / 2, math.pi, -sign)
+        hoop = baseline - sign * 1.57
+        radius = min(6.75, side * .87, span - 1.57 if full else span)
+        if radius >= 3.25:
+            arc(hoop, radius, -math.pi / 2, math.pi, -sign)
+
+        support = point(sign * min(length / 2 - .36, span + .47), 0)
+        foot = Point(support).buffer(.24)
+        if not available.covers(foot):
+            support = point(baseline - sign * .32, 0)
+            foot = Point(support).buffer(.24)
+            if not available.covers(foot):
+                continue
+        steel = (80, 89, 90)
+        rim = (191, 81, 43)
+        solid("Court hoop posts", Point(support).buffer(.08, quad_segs=3), .145, 3.32, steel)
+        board = baseline - sign * 1.18
+        arm = LineString([support, point(board, 0)]).buffer(.052, cap_style="flat")
+        solid("Court hoop arms", arm, 3.13, 3.25, steel, collision=False)
+        mesh = group("Court backboard", point(board, 0), False)
+        a, b = point(board, -.9), point(board, .9)
+        face(mesh, [(a[0], 2.92, a[1]), (b[0], 2.92, b[1]), (b[0], 3.97, b[1]), (a[0], 3.97, a[1])],
+             [(0,0), (1,0), (1,1), (0,1)], (224, 224, 207), 0, [0,1,2,0,2,3,2,1,0,3,2,0])
+        center = Point(point(hoop, 0))
+        ring = center.buffer(.24, quad_segs=5).difference(center.buffer(.195, quad_segs=5))
+        solid("Court hoop rims", ring, 3.025, 3.075, rim, collision=False)
+        hoops.append([round(center.x, 2), round(center.y, 2)])
+        nav.append(foot)
+    return dict(model="full basketball court" if full else "single-basket court",
+                layoutSource="mapped court footprint; markings and hoop locations inferred",
+                dimensionsM=[round(span * 2, 2), round(side * 2, 2)], hoops=hoops)
+
+
+def play_swings(center, along, free, solid, nav):
+    """Try a second play piece where the mapped footprint has an open runout."""
+    dx, dz = along
+    for side in (-1, 1):
+        for distance in (5.8, 7.4):
+            x, z = center.x + side * dx * distance, center.y + side * dz * distance
+            def at(u, v):
+                return x + dx * u - dz * v, z + dz * u + dx * v
+            runout = Polygon([at(u, v) for u, v in ((-2.1,-3), (2.1,-3), (2.1,3), (-2.1,3))])
+            if not free.covers(runout):
+                continue
+            steel = (87, 110, 107)
+            beam = LineString([at(-1.65, 0), at(1.65, 0)]).buffer(.055)
+            solid("Swing beam", beam, 2.38, 2.52, steel, collision=False)
+            for u in (-1.55, 1.55):
+                post = Point(at(u, 0)).buffer(.076, quad_segs=3)
+                solid("Swing posts", post, .145, 2.48, steel)
+                nav.append(post.buffer(.13))
+            for u in (-.7, .7):
+                for offset in (-.21, .21):
+                    pin = Point(at(u + offset, 0)).buffer(.012, quad_segs=1)
+                    solid("Swing chains", pin, .61, 2.40, (111, 115, 111), collision=False)
+                seat = LineString([at(u - .23, 0), at(u + .23, 0)]).buffer(.11, cap_style="flat")
+                solid("Swing seats", seat, .57, .64, (55, 64, 61), collision=False)
+            return [round(x, 2), round(z, 2)]
+    return None
+
+
+def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid, pieces, group, face,
+          *, cover=None, lawn=None, hard=None, barriers=None, nav=None):
     facilities=[]
     occupied=None
+    nav = [] if nav is None else nav
     mapped=STRtree([Point(nodes[n]) for n,t in tags.items() if t.get("playground")])
     for key,t,p in polygons:
-        what=t.get("leisure")
-        if what not in ("pitch","playground","track") or t.get("access") in ("private","no") or t.get("indoor")=="yes" or t.get("layer","0")!="0":continue
+        cemetery = t.get("landuse") == "cemetery" or t.get("amenity") == "grave_yard"
+        what = "cemetery" if cemetery else t.get("leisure")
+        if what not in ("pitch","playground","track","cemetery") or t.get("access") in ("private","no") or t.get("indoor")=="yes" or t.get("layer","0")!="0":continue
         if not play.intersects(p):continue
         if occupied is None:occupied=union_all([solids,water,roads,paths])
         available=p.intersection(play).difference(occupied)
         if available.area<8:continue
+        if barriers is not None:
+            edges = [barriers.geometries[i] for i in barriers.query(p, predicate="dwithin", distance=.6)]
+            available = available.difference(union_all(edges).buffer(.45))
+            if available.area < 8:
+                continue
+        if cemetery:
+            interior_walk = paths.intersection(p.buffer(-1.0)).intersection(play)
+            if interior_walk.area < 8 or lawn is None:
+                continue
+            greens = available.intersection(lawn)
+            if hard is not None:
+                greens = greens.difference(hard)
+            usable_lawn = [part for part in pieces(greens, "Polygon") if part.area >= 12]
+            for part in usable_lawn:
+                flat("Park activity surfaces", part, .147, (111, 134, 89), 6, False)
+            entry = interior_walk.representative_point()
+            facilities.append(dict(osm=key, kind=what, sport="", name=t.get("name", ""),
+                                  model="cemetery grounds and mapped walks", x=round(entry.x,2), z=round(entry.y,2),
+                                  walkAreaM2=round(interior_walk.area), lawnAreaM2=round(sum(p.area for p in usable_lawn)),
+                                  layoutSource="mapped boundary, mapped paths and existing vegetation cover"))
+            continue
         sport=t.get("sport","")
         surface=t.get("surface","")
         tone=(97,125,83) if surface=="grass" or sport in ("soccer","rugby","bowls","baseball") else (117,143,125) if sport=="tennis" else (142,128,113) if what=="playground" else (138,138,130)
+        if sport == "basketball":
+            fallback = (135, 120, 104) if surface == "clay" else (130, 132, 127)
+            sampled = cover.surface_color(available) if cover is not None else None
+            tone = tuple(round(.65 * base + .35 * pixel) for base, pixel in zip(fallback, sampled)) if sampled else fallback
         for part in pieces(available,"Polygon"):
-            flat("Park activity surfaces",part,.145,tone,6 if surface=="grass" else 0,True)
+            flat("Park activity surfaces",part,.145,tone,6 if surface=="grass" else 4 if sport=="basketball" and surface!="clay" else 0,True)
         rect=list(p.minimum_rotated_rectangle.exterior.coords)
         a,b=max(zip(rect,rect[1:]),key=lambda e:math.dist(*e))
+        if b < a:
+            a,b = b,a
         length=math.dist(a,b); width=p.minimum_rotated_rectangle.area/length
         dx,dz=(b[0]-a[0])/length,(b[1]-a[1])/length
-        q=p.centroid
+        q=p.minimum_rotated_rectangle.centroid
+        anchor = available.representative_point()
         def pt(u,v):return (q.x+dx*u-dz*v,q.y+dz*u+dx*v)
         def stripe(a,b):
             for part in pieces(LineString([pt(*a),pt(*b)]).buffer(.045,cap_style="flat").intersection(available),"Polygon"):
                 flat("Park court lines",part,.157,(217,214,194),0,False)
+        detail = {}
         model="mapped surface"
-        if sport=="tennis" and 20<=length<=48 and 8<=width<=29:
+        if sport=="basketball":
+            detail = basketball((length, width), pt, available, paths, flat, solid, pieces, group, face, nav) or {}
+        elif sport=="tennis" and 20<=length<=48 and 8<=width<=29:
             u=min(11.885,length*.46);v=min(5.485,width*.46)
             for k in (-v,-v*.75,v*.75,v):stripe((-u,k),(u,k))
             for k in (-u,-u*.54,u*.54,u):stripe((k,-v if abs(k)==u else -v*.75),(k,v if abs(k)==u else v*.75))
@@ -67,7 +216,10 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
             def local(u,v):return Point(center.x+dx*u-dz*v,center.y+dz*u+dx*v)
             if available.covers(center.buffer(2.2)):
                 for side in (-.7,.7):
-                    for end in (-.9,.9):solid("Play tower posts",local(end,side).buffer(.08,quad_segs=2),.12,2.35,(143,107,73))
+                    for end in (-.9,.9):
+                        post = local(end,side).buffer(.08,quad_segs=2)
+                        solid("Play tower posts",post,.12,2.35,(143,107,73))
+                        nav.append(post.buffer(.14))
                 platform=LineString([local(-.93,0),local(.93,0)]).buffer(.77,cap_style="flat")
                 solid("Play tower deck",platform,1.02,1.16,(152,111,71))
                 for side in (-.7,.7):
@@ -77,5 +229,11 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
                     bar=LineString([local(-1.02,-.37),local(-1.02,.37)]).buffer(.035)
                     solid("Play ladder",bar,.31+rung*.22,.36+rung*.22,(84,97,91),collision=False)
                 model="inferred play tower in mapped playground"
-        facilities.append(dict(osm=key,kind=what,sport=sport,model=model,x=round(q.x,2),z=round(q.y,2)))
+                swings = play_swings(center,(dx,dz),available.difference(center.buffer(2.5)),solid,nav)
+                if swings is not None:
+                    detail = dict(model="inferred play tower and swings", swings=swings,
+                                  layoutSource="mapped playground boundary; equipment inferred inside clear runout")
+        facility = dict(osm=key,kind=what,sport=sport,model=model,x=round(anchor.x,2),z=round(anchor.y,2))
+        facility.update(detail)
+        facilities.append(facility)
     return facilities

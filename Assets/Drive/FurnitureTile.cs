@@ -81,7 +81,7 @@ public sealed class FurnitureTile : MonoBehaviour
         kept.Clear();originalFaces.Clear();
         List<int> removed=fragments!=null?new List<int>():null;
         for(int i=0;i<owner.Length;i++){
-            var pick=owner[i]==id?removed:district.Broken(owner[i])?null:kept;
+            var pick=owner[i]==id&&removed!=null?removed:district.Hidden(owner[i])?null:kept;
             if(pick==null)continue;
             if(pick==kept)originalFaces.Add(i);
             int k=i*3;pick.Add(triangles[k]);pick.Add(triangles[k+1]);pick.Add(triangles[k+2]);
@@ -108,6 +108,7 @@ public sealed class FurnitureTile : MonoBehaviour
             if(tileCollider.Raycast(new Ray(start,hit.normal),out var surface,.5f))face=surface.triangleIndex;
         }
         var id=Identify(hit.point,face);
+        if(district.IsFence(id)){district.HitFence(id,collision,car);return;}
         var mount=car?GetComponent<SignMount>():null;
         if(!mount){district.Crash(id,impact);return;}
         float closing=BreakawayPole.Closing(collision,car,out var normal);

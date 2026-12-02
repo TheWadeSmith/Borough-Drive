@@ -228,6 +228,7 @@ from carriageways import Carriageways, ROAD_TYPES, travel_direction
 road_types = ROAD_TYPES
 road_query=[]
 decks={};ground_roads=[]
+public_barrier_roads=[]
 walks=[]
 paving=collections.defaultdict(list)
 road_nodes=collections.defaultdict(set)
@@ -275,6 +276,9 @@ for key,(t,rr) in ways.items():
         decks[key]=Deck(line,width,surface.intersection(VIEW),"bridge" if bridge else "underpass",ground)
     else:
         ground_roads.append(surface)
+        if (custom and t.get("service") not in ("driveway","parking_aisle","drive-through")
+                and t.get("motor_vehicle",t.get("vehicle",t.get("access"))) not in ("no","private","destination","customers")):
+            public_barrier_roads.append(surface)
         if bridge:ground.support_bridge(line,width)
     surfaces.append(surface)
     # Match by geometry before generating labels and intersection blades.
@@ -648,8 +652,10 @@ for mode in (12,11,5):
     # Boolean intersections at a kerb can include isolated lines and points.
     # Paving operates on area, so discard lower-dimensional contacts before subtraction.
     footprint=unary_union(list(pieces(unary_union(paving[mode]).intersection(sidewalk).difference(building_union),"Polygon")))
-    exclusion=unary_union(list(pieces(lawn,"Polygon"))+list(pieces(already,"Polygon")))
-    geom=footprint.difference(exclusion)
+    geom=footprint
+    if not footprint.is_empty:
+        exclusion=unary_union(list(pieces(lawn,"Polygon"))+list(pieces(already,"Polygon")))
+        geom=footprint.difference(exclusion)
     for p in pieces(geom,"Polygon"):
         flat("Mapped paving",p,.152,rgb({12:"82827c",11:"a36f58",5:"bcb9ac"}[mode]),mode,False)
     already=already.union(geom)
@@ -717,8 +723,19 @@ from street_carpentry import schedule as street_schedule, street_edge, row as ro
 import opening_clearance as clearance
 from lot_structures import Fixture, LotAccess, street_details, fit_gate, garage_shell
 site_parts=Fixture(group,face)
-access_barriers=STRtree([LineString([nodes[n] for n in rr if n in nodes]) for tag,rr in ways.values()
-    if tag.get("barrier") in ("fence","wall","retaining_wall","hedge","guard_rail") and sum(n in nodes for n in rr)>1])
+if custom:
+    from mapped_barriers import plan as plan_barriers, fence as bake_fence
+    from grade_separation import ground_road_surface
+    barrier_roads=ground_road_surface(surface_roads,on_ground,decks)
+    barrier_access=unary_union([barrier_roads,*lot_pavement.driveways,
+                                *[geom for (kind,_),geom in surveys.surfaces.items() if kind=="Driveway"]])
+    mapped_barriers=plan_barriers(ways,nodes,node_tags,gate_widths,VIEW,building_union,
+                                 barrier_access,decks.values(),ground,
+                                 unary_union(public_barrier_roads).intersection(barrier_roads))
+    access_barriers=STRtree([line for row in mapped_barriers for line in row.lines])
+else:
+    access_barriers=STRtree([LineString([nodes[n] for n in rr if n in nodes]) for tag,rr in ways.values()
+        if tag.get("barrier") in ("fence","wall","retaining_wall","hedge","guard_rail") and sum(n in nodes for n in rr)>1])
 lot_access=LotAccess(road_query,frontages.solids,water,access_barriers,ground)
 loading_access=LoadingAccess(road_query)
 front_road_index=STRtree([row[2] for row in road_query])
@@ -2035,37 +2052,51 @@ for n,t in node_tags.items():
             for p in pieces(stripe.intersection(surface_roads),"Polygon"):flat("Crosswalks",p,.002,rgb("e4e1d3"),0,False)
     if t.get("barrier")=="bollard" and not building_union.covers(q):
         solid("Bollards",q.buffer(.14,quad_segs=2),.12,.98,rgb("536367"))
-barrier_building_clearance = building_union.buffer(.2)
-opened_gates = set()
-for key,(t,rr) in ways.items():
-    barrier=t.get("barrier"); sizes={"retaining_wall":(.32,.8),"wall":(.28,1.25),"guard_rail":(.14,.72),"jersey_barrier":(.48,.85),"fence":(.095,1.05)}
-    if barrier not in sizes or t.get("indoor")=="yes" or t.get("layer","0")!="0":continue
-    coords=[nodes[n] for n in rr if n in nodes]
-    if len(coords)<2:continue
-    line=LineString(coords).intersection(VIEW).difference(barrier_building_clearance)
-    if line.is_empty:continue
-    w,h=sizes[barrier]
-    gates = [n for n in set(rr) if n in gate_widths]
-    if gates:
-        line = line.difference(unary_union([Point(nodes[n]).buffer(gate_widths[n]+w/2) for n in gates]))
-        for n in sorted(set(gates) - opened_gates):
-            if barrier=="fence" and node_tags.get(n,{}).get("barrier") in ("gate","swing_gate") and PLAY.covers(Point(nodes[n])):
-                fit_gate(site_parts,n,nodes[n],LineString(coords),gate_widths[n],building_union.union(water),roads,surveys.paths,nav_solids)
-        opened_gates.update(gates)
-    if decks:
-        from grade_separation import clear_bridge_lane
-        line = clear_bridge_lane(line, decks.values(), ground, w, min(4,number(t.get("height"),h)))
-    for s in pieces(line,"LineString"):
-        if barrier=="fence":
-            # Model railings as two slender rails above a foot curb with vertical posts.
-            strip("Railings",s,w,.12,.26,rgb("536461"))
-            strip("Railings",s,w,.54,.60,rgb("536461"))
-            strip("Railings",s,w,h,h+.09,rgb("536461"))
-            for d in np.arange(0,s.length,2.2):
-                solid("Fence posts",s.interpolate(d).buffer(.065,quad_segs=1),.15,h+.11,rgb("4d5c59"))
-        else: strip("Walls",s,w,.12,min(4,number(t.get("height"),h)),rgb("a09d91"))
+fence_panels=[]
+hedge_lines=None
 if custom:
-    surveys.sources["mappedBarrierPassages"] = len(opened_gates)
+    opened_gates=set()
+    hedge_lines={}
+    for barrier in mapped_barriers:
+        width,height=barrier.width,barrier.height
+        for n,half in barrier.gates:
+            if (n not in opened_gates and barrier.kind=="fence" and
+                    node_tags.get(n,{}).get("barrier") in ("gate","swing_gate") and PLAY.covers(Point(nodes[n]))):
+                fit_gate(site_parts,n,nodes[n],barrier.source,half,building_union.union(water),barrier_access,surveys.paths,nav_solids)
+            opened_gates.add(n)
+        if barrier.kind=="hedge":
+            hedge_lines[barrier.key]=(barrier.lines,width,height)
+            continue
+        if barrier.kind=="fence":
+            fence_panels.extend(bake_fence(barrier,group,face,nav_solids))
+            continue
+        material={"brick":"commonbrick","stone":"stone","concrete":"stucco","masonry":"stone"}.get(barrier.style)
+        for line in barrier.lines:
+            strip("District finish "+material if material else "Walls",line,width,.12,height,rgb("a09d91"))
+    surveys.sources["mappedBarrierPassages"]=len(opened_gates)
+    surveys.sources["breakableFencePanels"]=len(fence_panels)
+else:
+    barrier_building_clearance = building_union.buffer(.2)
+    for key,(t,rr) in ways.items():
+        barrier=t.get("barrier"); sizes={"retaining_wall":(.32,.8),"wall":(.28,1.25),"guard_rail":(.14,.72),"jersey_barrier":(.48,.85),"fence":(.095,1.05)}
+        if barrier not in sizes or t.get("indoor")=="yes" or t.get("layer","0")!="0":continue
+        coords=[nodes[n] for n in rr if n in nodes]
+        if len(coords)<2:continue
+        line=LineString(coords).intersection(VIEW).difference(barrier_building_clearance)
+        if line.is_empty:continue
+        w,h=sizes[barrier]
+        if decks:
+            from grade_separation import clear_bridge_lane
+            line = clear_bridge_lane(line, decks.values(), ground, w, min(4,number(t.get("height"),h)))
+        for s in pieces(line,"LineString"):
+            if barrier=="fence":
+                # Model railings as two slender rails above a foot curb with vertical posts.
+                strip("Railings",s,w,.12,.26,rgb("536461"))
+                strip("Railings",s,w,.54,.60,rgb("536461"))
+                strip("Railings",s,w,h,h+.09,rgb("536461"))
+                for d in np.arange(0,s.length,2.2):
+                    solid("Fence posts",s.interpolate(d).buffer(.065,quad_segs=1),.15,h+.11,rgb("4d5c59"))
+            else: strip("Walls",s,w,.12,min(4,number(t.get("height"),h)),rgb("a09d91"))
 # A physical perimeter encloses the extract. Road ends get striped concrete closures.
 for edge in ([] if custom and custom.get("wholeTown") else [LineString([a,b]) for a,b in zip(PLAY.exterior.coords,list(PLAY.exterior.coords)[1:])]):
     for ls in pieces(edge.intersection(roads.buffer(.7)),"LineString"):
@@ -2219,6 +2250,7 @@ for r in transit_plans:
         nodes[r["id"]]=r["point"]
         transit_tags[r["id"]]={"name":r["name"],"ref":r["ref"],"railway":"subway_entrance"}
 data["streetObjects"],data["civicSigns"]=bake_street_objects(ROOT,RES,PLAY,transit_tags,nodes,ways,all_polys,road_query,roads,buildings,ground,group,face,nav_solids,solid,number,landmarks.mask,surveys.paths if custom else None,site_parts if custom else None,transit_labels,furniture_space)
+data["streetObjects"].extend(fence_panels)
 if custom:
     from park_trails import seating_bays
     bays=seating_bays(data["streetObjects"],surveys.paths,union_all([building_union,water,surface_roads]),PLAY)
@@ -2228,7 +2260,22 @@ if custom:
         surveys.paths=surveys.paths.union(pads);surveys.hard=surveys.hard.union(pads)
         surveys.sources["inferredBenchBays"]=len(bays)
     from park_facilities import build as build_facilities
-    data["parkFacilities"]=build_facilities(all_polys,node_tags,nodes,PLAY,surveys.paths,building_union,water,surface_roads,flat,solid,pieces,group,face)
+    from park_trails import facility_arrivals
+    data["parkFacilities"]=build_facilities(
+        all_polys,node_tags,nodes,PLAY,surveys.paths,building_union,water,traffic_surface,
+        flat,solid,pieces,group,face,cover=ground_photo,lawn=lawn,hard=surveys.hard,
+        barriers=access_barriers,nav=nav_solids)
+    park_access = facility_arrivals(
+        data["parkFacilities"],all_polys,surveys.paths,PLAY,traffic_surface,water,
+        building_union,access_barriers,nav_solids)
+    if park_access:
+        # Existing paving needs no new mesh, but it remains part of the walk.
+        access_walk = union_all(park_access)
+        access_surface = access_walk.difference(surveys.hard)
+        for part in pieces(access_surface,"Polygon"):
+            flat("Walkways",part,.14,(153,145,129),5,True)
+        surveys.paths=surveys.paths.union(access_walk)
+        surveys.hard=surveys.hard.union(access_surface)
 if custom:
     from ballfields import build as baseball_layouts
     baseball_layouts(site_parts,all_polys,PLAY,water,surface_roads,building_union,surveys.paths,ground_photo,flat,nav_solids,data.get("parkFacilities",[]))
@@ -2245,6 +2292,13 @@ if custom and not surveys.paths.is_empty:
         if "spectator" in facility:
             x,z=facility["spectator"]
             data["parkStops"].append(dict(kind="ballfield spectator",park=True,x=round(x,2),z=round(z,2)))
+            continue
+        if "arrival" in facility:
+            x,z=facility["arrival"]
+            kind=facility["sport"] or facility["kind"]
+            data["parkStops"].append(dict(kind=kind,park=True,x=x,z=z))
+            continue
+        if facility["sport"]=="basketball" or facility["kind"] in ("playground","cemetery"):
             continue
         goal=Point(facility["x"],facility["z"])
         at=nearest_points(goal,surveys.paths)[1]
@@ -2322,7 +2376,7 @@ data["vegetation"]=plant(
     unary_union([surveys.paths,entry_walks,transit_cut,*nav_crossings]) if custom else None,
     woodland if custom else None,custom.get("countryCode","") if custom else "",
     local.canopy,foundation_fronts,regional=regional_planting,walks=planting_walks,scrub=shrubs,
-    entrance_footprints=foundation_entry_footprints)
+    entrance_footprints=foundation_entry_footprints,overhanging=chesapeake.overhanging,hedge_lines=hedge_lines)
 data["treeLocations"]=tree_locations
 data["fineFoliage"]=any(k[0].startswith("Tree canopies") and k[0].endswith(" fine") for k in chunks)
 data["finishTiles"]=sorted({k[0].split()[2] for k in chunks if k[0].startswith("District finish ")})
