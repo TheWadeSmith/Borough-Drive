@@ -23,6 +23,8 @@ public sealed partial class CareerPlayCheck
         var uv=new Vector2(world.x/(2*map.WorldX)+.5f,world.z/(2*map.WorldZ)+.5f);
         typeof(DriveHud).GetMethod("TeleportFromMap",Hidden).Invoke(Hud,new object[]{uv});
     }
+    // The Sandbox setup's saved torque on the swapped model, read from the prefs CarTuning writes.
+    static int PhantomTorque=>PlayerPrefs.GetInt("Borough.Tuning.1.5."+CarTuning.Setting.EngineTorque,-1);
     int SavedLevel(CarTuning.Setting setting)=>((int[])typeof(CarTuning).GetField("levels",Hidden).GetValue(s.Car.Tuning))[(int)setting];
     static string Norm(CareerShift x){
         var copy=JsonUtility.FromJson<CareerShift>(JsonUtility.ToJson(x));copy.campaign=false;
@@ -130,9 +132,10 @@ public sealed partial class CareerPlayCheck
     IEnumerator Cheats(){
         yield return Until(()=>s.Ready,40);yield return Wait(1);
         bool ok=c.Mode==CareerMode.Sandbox;var car=s.Car;
+        // Tuning is saved per model, so the Sandbox setup is made on the model the loophole checks swap to.
+        const int swapped=5;car.SetModel(swapped,false);
         car.ResetTuning();car.AdjustTuning(CarTuning.Setting.EngineTorque,2);car.SuperSpeed=car.SuperHandling=true;car.SetImmunity(true);
-        Record($"Sandbox setup: torque level {car.Tuning.Level(CarTuning.Setting.EngineTorque)}, super speed {car.SuperSpeed}, handling {car.SuperHandling}, no damage {car.Immune}");
-        const int swapped=5;
+        Record($"Sandbox setup on {DriveCar.Models[car.ModelType]}: torque level {car.Tuning.Level(CarTuning.Setting.EngineTorque)}, super speed {car.SuperSpeed}, handling {car.SuperHandling}, no damage {car.Immune}");
         foreach(var mode in new[]{CareerMode.FreePlay,CareerMode.Campaign}){
             // Loopholes: enter the mode as the pilot of a spawned aircraft in a swapped model; the mode must hand back the career car.
             c.SetMode(CareerMode.Sandbox);yield return Wait(.4f);
@@ -146,13 +149,14 @@ public sealed partial class CareerPlayCheck
             bool handedBack=car.ModelType==CareerEconomy.CareerCarModel&&s.Foot.Mode==DriverMode.Driving&&s.Foot.Aircraft==null;
             Record($"{DriverCareer.ModeName(mode)} entered from {before}: now {DriveCar.Models[car.ModelType]}, {s.Foot.Mode}, aircraft {s.Foot.Aircraft!=null}  {(handedBack?"ok":"FAIL")}");
             ok&=handedBack;
-            SetHudField("travelOpen",false);HudActivate(2,4);yield return null;bool travel=(bool)HudField("travelOpen");
+            // Read in the same frame: unpaused, the HUD closes the travel list on its next update.
+            SetHudField("travelOpen",false);HudActivate(2,4);bool travel=(bool)HudField("travelOpen");
             bool travelOk=mode==CareerMode.Campaign?!travel&&Notice.Contains("Free play"):travel;
             Record($"{DriverCareer.ModeName(mode)}  travel menu {(travel?"opens":"refused")}{(travel?"":"  · \""+Notice+"\"")}  {(travelOk?"ok":"FAIL")}");
             ok&=travelOk;SetHudField("travelOpen",false);
             bool stripped=c.Mode==mode&&c.CheatsLocked&&car.Tuning.Level(CarTuning.Setting.EngineTorque)==CarTuning.Stock&&
-                SavedLevel(CarTuning.Setting.EngineTorque)==4&&!car.SuperSpeed&&!car.SuperHandling&&!car.Immune;
-            Record($"{DriverCareer.ModeName(mode)}: locked {c.CheatsLocked}, torque runs at {car.Tuning.Display(CarTuning.Setting.EngineTorque)} (saved level {SavedLevel(CarTuning.Setting.EngineTorque)}), assists off {!car.SuperSpeed&&!car.SuperHandling&&!car.Immune}  {(stripped?"ok":"FAIL")}");
+                PhantomTorque==4&&!car.SuperSpeed&&!car.SuperHandling&&!car.Immune;
+            Record($"{DriverCareer.ModeName(mode)}: locked {c.CheatsLocked}, torque runs at {car.Tuning.Display(CarTuning.Setting.EngineTorque)} (saved {DriveCar.Models[swapped]} level {PhantomTorque}), assists off {!car.SuperSpeed&&!car.SuperHandling&&!car.Immune}  {(stripped?"ok":"FAIL")}");
             ok&=stripped;
             var tries=Attempts(DriverCareer.ModeName(mode),true);while(tries.MoveNext())if(tries.Current is bool b)ok&=b;else yield return tries.Current;
             var fix=Repair(DriverCareer.ModeName(mode));while(fix.MoveNext())if(fix.Current is bool b)ok&=b;else yield return fix.Current;
