@@ -4,8 +4,12 @@ from random import Random
 from zlib import crc32
 
 from shapely import union_all
-from shapely.geometry import Point, Polygon, box
+from shapely.affinity import affine_transform
+from shapely.geometry import MultiPoint, Point, Polygon, box
+from shapely.ops import nearest_points
 from shapely.strtree import STRtree
+
+from site_replacements import is_untyped_roof_shell
 
 
 def cover_kind(tags):
@@ -17,17 +21,23 @@ def cover_kind(tags):
     return None
 
 
+def at_grade_shelter(tags):
+    return (tags.get("indoor") != "yes" and tags.get("location") != "underground"
+            and tags.get("level", "0") in ("0", ""))
+
+
 def without_duplicate_shells(buildings, outlines, active):
-    """Restore ownership to explicit mapped open shelters over supplemental outlines."""
+    """Treat untyped supplemental roof copies as the mapped open shelter."""
+    # Open-use evidence selects the fallback geometry too. A supplemental
+    # volume with no independent use cannot become walls around a park path.
     index = STRtree([p for _, tags, p in outlines if cover_kind(tags) and
                      active.covers(p.representative_point()) and
-                     tags.get("location") != "underground" and tags.get("indoor") != "yes" and
-                     tags.get("level", "0") in ("0", "")])
+                     at_grade_shelter(tags)])
     result = []
     for row in buildings:
-        _, tags, shell = row
+        key, tags, shell = row
         duplicate = False
-        if tags.get("_osm", "").startswith(("usa-structures/", "overture/", "ms-footprint/")):
+        if is_untyped_roof_shell(key, tags):
             for i in index.query(shell, predicate="intersects"):
                 roof = index.geometries[i]
                 area = roof.intersection(shell).area
@@ -45,6 +55,41 @@ def shelter_ring(kind, width, depth):
         return [(width * .5 * cos(tau * (i + .5) / 8),
                  depth * .5 * sin(tau * (i + .5) / 8)) for i in range(8)]
     return [(x * width * .5, z * depth * .5) for x, z in ((-1, -1),(1, -1),(1, 1),(-1, 1))]
+
+
+def shelter_overhead_clear(roof, area, street, solids):
+    return (area.covers(roof) and roof.intersection(street).area < .01
+            and not any(roof.intersection(solids.geometries[i]).area >= .01
+                        for i in solids.query(roof, predicate="intersects")))
+
+
+def shelter_foot(point, width, heading):
+    x, z = point
+    nx, nz = heading
+    half = width/2 + .04
+    return affine_transform(box(-half,-half,half,half),(nz,nx,-nx,nz,x,z))
+
+
+def fallback_shelter_supports(roof, hints, width, heading, protected):
+    """Keep a mapped roof open, moving only supports that conflict with a path."""
+    radius = (width/2 + .05)*2**.5
+    available = roof.buffer(-radius).difference(protected.buffer(radius))
+    if available.is_empty:
+        return ()
+    supports = []
+    for hint in hints:
+        point = Point(hint)
+        if not available.covers(point):
+            point = nearest_points(point,available)[1]
+        foot = shelter_foot(point.coords[0],width,heading)
+        if (point.distance(Point(hint)) > 1.25 or not roof.covers(foot)
+                or protected.intersects(foot)
+                or any(point.distance(Point(other)) < .65 for other in supports)):
+            return ()
+        supports.append(point.coords[0])
+    if MultiPoint(supports).convex_hull.area < roof.area*.25:
+        return ()
+    return supports
 
 
 def grave_markers(key, site, lawn, paths, hard, obstacles, tags, nodes, solid, group, face):

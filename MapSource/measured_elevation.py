@@ -211,6 +211,7 @@ class Front:
 def build(edge,profile,height,material,color,entrances,group,face):
     """Carve actual opening outlines out of each street-side finish plane."""
     span=math.dist(*edge);data=profile["survey"];front=Front(edge,group,face)
+    upper_only=profile.get("upperOnly")
     if data.get("rowFit")!=2:
         fitted,adjusted=window_rows.fit_frontage(data["parts"],data["bands"],data["paint"],span)
         data=dict(data,parts=fitted,bands=adjusted,rowFit=2)
@@ -229,7 +230,7 @@ def build(edge,profile,height,material,color,entrances,group,face):
     # A hidden storey inherits the surveyed bay axes in its own frontage.
     units={}
     for part in parts:
-        if part["kind"]=="window" and not paired:
+        if part["kind"]=="window" and not paired and upper_only is None:
             units.setdefault(tuple(part.get("unitBounds",(0.,span))),[]).append(part)
     for unit,openings in units.items():
         floors=[row for row in window_rows.rows(openings) if not row["basement"]]
@@ -286,7 +287,8 @@ def build(edge,profile,height,material,color,entrances,group,face):
             clearance.reserve(edge,"measured entrance",l-.10,r+.10,.12,hi+.08)
         else:
             outer=.055+min(.34,(r-l)*.36) if part.get("shutters") else .085
-            if not clearance.window(edge,max(0,l-outer),min(span,r+outer),lo-.09,hi+.12):continue
+            if not clearance.window(edge,max(0,l-outer),min(span,r+outer),lo-.09,hi+.12,
+                                    observed=not part.get('inferredBay')):continue
         shape=Polygon(arch(l,r,lo,hi,part["rise"]))
         faces.append((part,shape));holes.append(shape)
     cut=unary_union(holes)
@@ -303,7 +305,7 @@ def build(edge,profile,height,material,color,entrances,group,face):
         wall=pigment(match) if match else color
         if match and mode>=64:mode+=32
         field=front.finish("limestucco") if match and data.get("fieldSurface")=="smooth pale render" and len(finishes)==1 else front
-        field.fill(box(l,.10,r,height).difference(cut),.205,wall,mode)
+        field.fill(box(l,upper_only if upper_only is not None else .10,r,height).difference(cut),.205,wall,mode)
     from shopfront_survey import build_shop, wood_finish
     for shop in data.get("shopFields",[]):
         build_shop(front,shop,cut,height)
@@ -405,7 +407,7 @@ def build(edge,profile,height,material,color,entrances,group,face):
     # lintel only when the same detail is visible over multiple bays in the row.
     lintels={}
     for (l,lo,r,hi),tone in data["bands"]:
-        if hi>height or lo<.12 or hi<=lo+.02:continue
+        if hi>height or lo<(upper_only if upper_only is not None else .12) or hi<=lo+.02:continue
         if r-l<3.5:
             for part,shape in faces:
                 a,_,b,head=shape.bounds
@@ -427,7 +429,7 @@ def build(edge,profile,height,material,color,entrances,group,face):
         if head+thickness>height:continue
         tone=pigment(np.median([c for _,c in sightings.values()],axis=0))
         front.shelf(max(0,l-.075),min(span,r+.075),head,head+thickness,.30,.195,tone)
-    if paired:
+    if paired or upper_only is not None:
         profile["renderedOpenings"]=[dict(kind=p["kind"],box=[round(x,3) for x in shape.bounds],
             rise=round(p["rise"],3),source=p.get("entryEvidence") or p.get("evidence") or "mapped entrance",
             hood=p.get("hood"),approachRise=p.get("approachRise"),pairedLeaves=p.get("pairedLeaves",False),shutterCover=p.get("shutterCover",False)) for p,shape in faces]

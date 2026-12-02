@@ -73,7 +73,7 @@ public sealed partial class StreetTraffic
         float best=float.MaxValue;var pos=c.body.position;var forward=c.body.rotation*Vector3.forward;
         for(int i=0;i<routes.Length;i++){
             var r=routes[i];
-            for(int j=0;j<r.points.Length;j++){
+            for(int j=0;j<r.Segments;j++){
                 var start=r.points[j];var step=r.points[(j+1)%r.points.Length]-start;
                 float t=Mathf.Clamp01(Vector2.Dot(new Vector2(pos.x,pos.z)-start,step)/Mathf.Max(.001f,step.sqrMagnitude));
                 var delta=start+step*t-new Vector2(pos.x,pos.z);
@@ -340,7 +340,7 @@ public sealed partial class StreetTraffic
     }
     bool CrossesControl(Vehicle c,float start,float length){
         var route=routes[c.route];
-        foreach(var stop in route.stops)if(Mathf.Repeat(stop.at-start,route.Length)<=length)return true;
+        foreach(var stop in route.stops)if(route.Ahead(start,stop.at)<=length)return true;
         return false;
     }
     void TryBypass(Vehicle c){
@@ -394,7 +394,7 @@ public sealed partial class StreetTraffic
         float step=Mathf.Min(c.yieldDistance,Time.fixedDeltaTime*1.65f);
         var next=Position(c,-step);
         if(step>0&&!CrossesControl(c,c.distance-step-2,step+4)&&!ShouldWaitAtDoor(id)&&(Position(c,0)-c.body.position).sqrMagnitude<.7f&&CorridorClear(c,next,Rotation(c))){
-            c.yieldDistance-=step;c.distance=Mathf.Repeat(c.distance-step,routes[c.route].Length);
+            c.yieldDistance-=step;c.distance=routes[c.route].Station(c.distance-step);
         }
         MoveTraffic(c,Position(c,0),Rotation(c),true);
     }
@@ -416,7 +416,7 @@ public sealed partial class StreetTraffic
         c.speed=clear?pace:0;
         MoveTraffic(c,goal,BypassHeading(c,c.bypassTravel,c.bypassSide),true);
         if(c.bypassTravel<c.bypassLength||(goal-c.body.position).sqrMagnitude>.4f)return;
-        c.distance=Mathf.Repeat(c.bypassStart+c.bypassLength-(c.forwardPass?0:8),routes[c.route].Length);
+        c.distance=routes[c.route].Station(c.bypassStart+c.bypassLength-(c.forwardPass?0:8));
         c.bypassSide=0;c.blocker=null;c.nextSense=0;
     }
 }

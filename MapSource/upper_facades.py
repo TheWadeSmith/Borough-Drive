@@ -1,6 +1,7 @@
 """Street-level mesh detail on upper floors. The original shell remains the physical envelope."""
 import opening_clearance as clearance
 from facade_records import PUNCHED_MASONRY_SURFACES
+from wall_surfaces import wall_local_uv
 import math
 
 
@@ -13,7 +14,7 @@ def punched_masonry_sash(material, construction, floors, span, shared, surveyed_
             (historic or (shared and bool(surveyed_wall or masonry_agreement))))
 
 
-def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof_rise=0,storey_pitch=None,layout=None,punched=False):
+def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof_rise=0,storey_pitch=None,layout=None,punched=False,*,persistent_glass=False,wall_finish=None):
     span=math.dist(a,b)
     if span<2.1 or top<=bottom or (storey_pitch is None and top-bottom<2.1):return 0
     dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span
@@ -66,11 +67,14 @@ def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof
     g=group("Upper facade bays",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
     field=(layout or {}).get("fieldFinish")
     tile={"pale ashlar":"cutstone","brown ashlar":"brownstoneashlar","sandstone":"brownstoneashlar","red brick":"pressedbrick"}.get(field)
+    tile=tile or (wall_finish if isinstance(wall_finish,str) else None)
     finish_group=group("District finish "+tile,((a[0]+b[0])*.5,(a[1]+b[1])*.5),False) if tile else None
-    def quad(points,tint,material=0):
-        cladding=tile and material==surface
-        face(finish_group if cladding else g,[(a[0]+dx*u+nx*d,y,a[1]+dz*u+nz*d) for u,y,d in points],
-             [(u,y) for u,y,d in points],(255,255,255) if cladding else tint,0 if cladding else material,[0,1,2,0,2,3])
+    field=((255,255,255),0) if tile else wall_finish
+    def quad(points,tint,material=0,field_return=False):
+        use_field=field is not None and (material==surface or field_return)
+        uv=wall_local_uv(points,(a,b),depth) if use_field else [(u,y) for u,y,d in points]
+        face(finish_group if tile and use_field else g,[(a[0]+dx*u+nx*d,y,a[1]+dz*u+nz*d) for u,y,d in points],
+             uv,*(field if use_field else (tint,material)),[0,1,2,0,2,3])
     def wall(l,r,lo,hi,d,tint,material):
         quad([(l,lo,d),(l,hi,d),(r,hi,d),(r,lo,d)],tint,material)
     def course(l,r,y,h,d,tint):
@@ -114,15 +118,21 @@ def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof
             wall(start,l,sill,head,depth,color,surface);start=r
             back=.025
             # Four reveals join a genuinely recessed pane to the front wall.
-            quad([(l,sill,depth),(l,head,depth),(l,head,back),(l,sill,back)],reveals)
-            quad([(r,sill,back),(r,head,back),(r,head,depth),(r,sill,depth)],reveals)
-            quad([(l,sill,back),(l,sill,depth),(r,sill,depth),(r,sill,back)],trim)
-            quad([(l,head,depth),(l,head,back),(r,head,back),(r,head,depth)],reveals)
+            quad([(l,sill,depth),(l,head,depth),(l,head,back),(l,sill,back)],reveals,field_return=True)
+            quad([(r,sill,back),(r,head,back),(r,head,depth),(r,sill,depth)],reveals,field_return=True)
+            quad([(l,sill,back),(l,sill,depth),(r,sill,depth),(r,sill,back)],trim,field_return=True)
+            quad([(l,head,depth),(l,head,back),(r,head,back),(r,head,depth)],reveals,field_return=True)
             # Glazing reflects the district sky. Wood sash and metal transoms
             # sit at a different depth from both glass and surrounding masonry.
             seed=(round(a[0]*13)+round(a[1]*19)+j*37+row*61)%101
             tint=(83+seed//9,107+seed//7,117+seed//6) if glass else (58+seed//5,73+seed//6,78+seed//6)
-            wall(l,r,sill,head,back,tint,28 if seed<20 else 23)
+            glass_mode=28 if seed<20 else 23
+            if persistent_glass:
+                pane=group("Planned window glazing",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
+                uv=[(l,sill),(l,head),(r,head),(r,sill)]
+                face(pane,[(a[0]+dx*u+nx*back,y,a[1]+dz*u+nz*back) for u,y in uv],
+                     uv,tint,glass_mode,[0,1,2,0,2,3])
+            else:wall(l,r,sill,head,back,tint,glass_mode)
             if layout and home and seed%3==0:
                 wall(l+.04,r-.04,head-(head-sill)*(.20+.22*(seed%5)/4),head-.025,back+.016,(169,156,132),0)
             if punched:
@@ -162,8 +172,8 @@ def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof
         end=top
     for u in (0,span):
         p=[(u,bottom,.005),(u,end,.005),(u,end,depth),(u,bottom,depth)]
-        quad(p if u==0 else p[::-1],reveals)
-    quad([(0,end,depth),(0,end,.005),(span,end,.005),(span,end,depth)],trim)
+        quad(p if u==0 else p[::-1],reveals,field_return=True)
+    quad([(0,end,depth),(0,end,.005),(span,end,.005),(span,end,depth)],trim,field_return=True)
     if period and not glass:
         course(0,span,top-.32,.18,depth+.14,trim)
         course(0,span,top-.14,.14,depth+.26,trim)

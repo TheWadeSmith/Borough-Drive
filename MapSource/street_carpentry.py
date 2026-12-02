@@ -57,6 +57,9 @@ def section_library():
 
 SECTIONS=section_library()
 
+from wall_surfaces import BRICK_FIELDS, wall_local_uv
+
+
 class Elevation:
     def __init__(self,edge,group,face):
         self.a,self.b=edge
@@ -70,6 +73,7 @@ class Elevation:
         self.collision=False
         self.closed_blocks=False
         self.entry_vertices=None
+        self.metric_field=None
     def publish_entry(self, footprints):
         if self.entry_vertices:
             outline=MultiPoint(self.entry_vertices).convex_hull
@@ -82,12 +86,12 @@ class Elevation:
         pts=[(x+self.dx*u+self.dz*d,h,z+self.dz*u-self.dx*d) for u,h,d in points]
         if self.entry_vertices is not None:
             self.entry_vertices.extend((x,z) for x,_,z in pts)
+        material=self.finishes.get(material,material)
         if uv is None:
-            a,b,c=points[:3]
-            if max(p[1] for p in points)-min(p[1] for p in points)<.001:uv=[(u,d) for u,h,d in points]
+            if material in BRICK_FIELDS or material==self.metric_field:uv=wall_local_uv(points,(self.a,self.b))
+            elif max(p[1] for p in points)-min(p[1] for p in points)<.001:uv=[(u,d) for u,h,d in points]
             elif max(p[0] for p in points)-min(p[0] for p in points)<.001:uv=[(d,h) for u,h,d in points]
             else:uv=[(u,h) for u,h,d in points]
-        material=self.finishes.get(material,material)
         is_tile=isinstance(material,str)
         mesh=self.group("District finish "+material if is_tile else self.detail_layer,self.center,self.collision)
         color,mode=((255,255,255),0) if is_tile else material

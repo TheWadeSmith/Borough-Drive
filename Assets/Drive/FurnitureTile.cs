@@ -15,6 +15,26 @@ public sealed class FurnitureTile : MonoBehaviour
     readonly List<int> kept=new();
     public Bounds Bounds=>GetComponent<Renderer>().bounds;
 
+    internal void BindStreamed(DistrictFurniture furniture,int[] ids,Vector2Int[] spans)
+    {
+        district=furniture;
+        filter=GetComponent<MeshFilter>();
+        solid=GetComponent<MeshCollider>();
+        source=filter.sharedMesh;
+        triangles=source.triangles;
+        owner=new int[triangles.Length/3];
+        int offset=0;
+        for(int i=0;i<spans.Length;i++)
+        {
+            var span=spans[i];
+            if(span.x!=offset || span.y<=0 || span.y%3!=0 || (long)offset+span.y>triangles.Length)
+                throw new System.IO.InvalidDataException("Invalid municipal guardrail span");
+            Array.Fill(owner,ids[i],offset/3,span.y/3);
+            offset+=span.y;
+        }
+        if(offset!=triangles.Length)throw new System.IO.InvalidDataException("Unowned municipal guardrail faces");
+    }
+
     internal void Index(){
         if(owner!=null)return;
         filter=GetComponent<MeshFilter>();solid=GetComponent<MeshCollider>();source=filter.sharedMesh;

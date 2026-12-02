@@ -7,11 +7,20 @@ using UnityEngine;
     public float[] elevations;
     public LaneStop[] stops;
     public float step;
-    public float Length=>points.Length*step;
+    public bool open;
+    public string entryWay,exitWay;
+    public int entryDirection,exitDirection;
+    public int Segments=>open?points.Length-1:points.Length;
+    public float Length=>Segments*step;
+    public float Station(float distance)=>open?Mathf.Clamp(distance,0,Length):Mathf.Repeat(distance,Length);
+    public float Ahead(float from,float to)=>open?(to>=from?to-from:float.PositiveInfinity):Mathf.Repeat(to-from,Length);
+    public void Sample(float distance,out int first,out int next,out float blend){
+        float sample=Station(distance)/step;
+        first=Mathf.Min((int)sample,Segments-1);next=(first+1)%points.Length;blend=sample-first;
+    }
     public Vector2 At(float distance){
-        float sample=Mathf.Repeat(distance,Length)/step;
-        int i=Mathf.Min((int)sample,points.Length-1);
-        return Vector2.Lerp(points[i],points[(i+1)%points.Length],sample-i);
+        Sample(distance,out int a,out int b,out float blend);
+        return Vector2.Lerp(points[a],points[b],blend);
     }
 }
 [Serializable] public class LaneStop {public float at;public int control;}
@@ -92,6 +101,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
             // sections shared by many circuits, especially in very small maps.
             var probability=new System.Collections.Generic.Dictionary<Vector3Int,float>();
             foreach(var route in routes){
+                if(route.open)continue;
                 for(int i=0;i<route.points.Length;i++){
                     var p=route.points[i];var dir=route.points[(i+1)%route.points.Length]-p;
                     int heading=Mathf.RoundToInt(Mathf.Atan2(dir.x,dir.y)*2/Mathf.PI)&3;
@@ -107,12 +117,13 @@ public sealed partial class StreetTraffic : MonoBehaviour
         signals=new TrafficSignals(transform,controls,owner.Map.ground,owner.Furniture,data.speedSigns);
 
 
+        if(StreamsTraffic)IndexTrafficSites();
         SetDensity(PopulationScale.Traffic,false);
     }
     static bool RouteInside(TrafficCircuit route,DistrictBoundary boundary){
         var points=route.points;
         foreach(var point in points)if(!boundary.Contains(point,4))return false;
-        for(int i=0,j=points.Length-1;i<points.Length;j=i++){
+        for(int i=route.open?1:0,j=route.open?0:points.Length-1;i<points.Length;j=i++){
             // Saved routes normally sample every 1.75 m. Check longer legacy
             // links too, so a chord across a notch cannot cross the barrier.
             int checks=Mathf.CeilToInt(Vector2.Distance(points[j],points[i])/4);
@@ -151,6 +162,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
         Trim();
     }
     void Populate(int batch){
+        if(StreamsTraffic){PopulateNearby(batch);return;}
         int limit=Mathf.Min(requestedSlots,RoadCount+batch);
         EnsureSlots(limit);
         for(int i=0;i<limit;i++){
@@ -211,13 +223,12 @@ public sealed partial class StreetTraffic : MonoBehaviour
         obj.transform.SetPositionAndRotation(p,q);obj.SetActive(true);
         c.body.position=p;c.body.rotation=q;c.fresh=true;
     }
-    Vector3 Position(Vehicle c,float ahead){
-        var p=routes[c.route].At(c.distance+ahead);
-        var route=routes[c.route];float y;
+    Vector3 Position(Vehicle c,float ahead)=>RoutePoint(routes[c.route],c.distance+ahead);
+    Vector3 RoutePoint(TrafficCircuit route,float station){
+        var p=route.At(station);float y;
         if(route.elevations!=null&&route.elevations.Length==route.points.Length){
-            float sample=Mathf.Repeat(c.distance+ahead,route.Length)/route.step;
-            int i=Mathf.Min((int)sample,route.points.Length-1);
-            y=Mathf.Lerp(route.elevations[i],route.elevations[(i+1)%route.points.Length],sample-i);
+            route.Sample(station,out int a,out int b,out float blend);
+            y=Mathf.Lerp(route.elevations[a],route.elevations[b],blend);
         }else y=session.Map.ground.Height(p.x,p.y);
         return new Vector3(p.x,y-.025f,p.y);
     }
@@ -228,6 +239,9 @@ public sealed partial class StreetTraffic : MonoBehaviour
         Vector3 pos=car.body.position,forward=car.body.rotation*Vector3.forward;
         if(car.wear.Condition<=0)return 0;
         float target=car.freeSpeed*Mathf.Lerp(.38f,1,car.wear.Condition/100);
+        var lane=routes[car.route];
+        if(lane.open&&IsRidden(id))
+            target=Mathf.Min(target,Mathf.Sqrt(7*Mathf.Max(0,lane.Length-car.distance-.5f)));
         bool panicking=Time.time<car.panicUntil;
         if(panicking)target*=1.65f;
         if(car.wear.FlatMask!=0)target=Mathf.Min(target,panicking?4.6f:2.2f);
@@ -267,7 +281,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
         }
         LaneStop upcoming=null;float gap=32;
         foreach(var stop in routes[car.route].stops){
-            float d=Mathf.Repeat(stop.at-car.distance,routes[car.route].Length);
+            float d=routes[car.route].Ahead(car.distance,stop.at);
             if(d<gap){gap=d;upcoming=stop;}
         }
         car.signalHold=false;
@@ -372,7 +386,10 @@ public sealed partial class StreetTraffic : MonoBehaviour
     void FixedUpdate(){
         if(!session||!session.Ready)return;
         if(!Watching&&Count>requestedSlots&&Time.unscaledTime>=nextTrim){nextTrim=Time.unscaledTime+.4f;Trim();}
-        if(!Watching&&populatePending&&Time.unscaledTime>=nextPopulate)Populate(4);
+        if(!Watching){
+            if(StreamsTraffic)StreamTrafficActivity();
+            else if(populatePending&&Time.unscaledTime>=nextPopulate)Populate(4);
+        }
         UpdateLots();
         signalTime+=Time.fixedDeltaTime;signals.Update(signalTime);
         for(int i=0;i<Count;i++){
@@ -424,7 +441,11 @@ public sealed partial class StreetTraffic : MonoBehaviour
             if(!Watching||Time.unscaledTime-c.received<.22f){
                 float step=c.speed*Time.fixedDeltaTime;
                 if(!Watching&&!c.body.isKinematic&&(Position(c,0)-c.body.position).sqrMagnitude>4)step=0;
-                c.distance=Mathf.Repeat(c.distance+step,routes[c.route].Length);
+                var route=routes[c.route];
+                c.distance=route.Station(c.distance+step);
+                if(!Watching&&route.open&&c.distance>=route.Length-.025f&&!IsRidden(i)){
+                    BoundaryExits++;Retire(i);continue;
+                }
                 if(!Watching)Travelled+=step;
             }
             UpdateLamps(c);

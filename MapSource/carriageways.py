@@ -8,8 +8,17 @@ from shapely import make_valid
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-ROAD_TYPES = {"trunk","trunk_link","primary", "primary_link", "secondary", "secondary_link", "tertiary",
+MOTORWAYS = {"motorway","motorway_link"}
+ROAD_TYPES = {"motorway","motorway_link","trunk","trunk_link","primary", "primary_link", "secondary", "secondary_link", "tertiary",
              "tertiary_link", "residential", "unclassified", "living_street", "service"}
+
+
+ASPHALT_ROAD = ((86, 93, 97), 4)
+CONCRETE_ROAD = ((182, 179, 170), 5)
+
+
+def concrete_road(tags):
+    return tags.get("surface") in ("concrete", "concrete:lanes", "concrete:plates")
 
 
 def measured_width(value):
@@ -28,8 +37,39 @@ def travel_direction(tags):
     if value in ("yes","true","1"):return 1
     if value in ("-1","reverse"):return -1
     # Roundabouts are one-way in node order unless a tag says otherwise.
-    if not value and tags.get("junction") in ("roundabout","circular"):return 1
+    if not value and (tags.get("junction") in ("roundabout","circular") or tags.get("highway") in MOTORWAYS):return 1
     return 0
+
+
+def shoulder_widths(tags, us_motorway, available=None):
+    """Physical left/right edges in OSM node order, separate from driving lanes."""
+    general=tags.get("shoulder")
+    defaults=(.9,2.4) if tags.get("highway")=="motorway_link" else (1.2,3.05)
+    direction=travel_direction(tags)
+    if direction<0:defaults=defaults[::-1]
+    if direction==0:defaults=(2.4,2.4)
+    result=[]
+    for i,side in enumerate(("left","right")):
+        value=tags.get("shoulder:"+side,general)
+        raw=tags.get("shoulder:"+side+":width") or tags.get("shoulder:width")
+        width=measured_width(raw)
+        if value in ("no","none","0") or (value in ("left","right") and value!=side):
+            result.append(0.)
+        elif width is not None:
+            result.append(width)
+        elif raw or value in ("narrow","limited"):
+            result.append(.6 if value in ("narrow","limited") else 0.)
+        else:
+            result.append(defaults[i] if us_motorway else 0.)
+    total=sum(result)
+    if available is not None and total>available:
+        return tuple(w*available/total for w in result)
+    return tuple(result)
+
+
+def road_strip(line,left,right):
+    return line.buffer(left,single_sided=True,quad_segs=4).union(
+        line.buffer(-right,single_sided=True,quad_segs=4))
 
 
 def surface_level(tags):
@@ -44,6 +84,7 @@ class Carriageways:
         self.crossings = defaultdict(list)
         self.widths = {}
         self.samples = {}
+        self.shoulders = {}
         self.mapped = unary_union(survey.polygons+[p for _,t,p in polygons if surface_level(t)
             and (t.get("area:highway") in ROAD_TYPES or t.get("area")=="yes" and t.get("highway") in ROAD_TYPES)])
         self.pedestrian = unary_union([p for _,t,p in polygons if surface_level(t) and (
@@ -59,23 +100,35 @@ class Carriageways:
                 if len(axes)==1:
                     self.crossings[axes[0]].append((wid,nodes[refs[lo]],nodes[refs[hi]]))
 
-    def make(self, key, tags, line, refs, nodes):
+    def make(self, key, tags, line, refs, nodes, us=False):
         kind = tags["highway"]
-        one = tags.get("oneway") in ("yes","1","true","-1") or tags.get("junction")=="roundabout"
-        default = 1 if one or kind in ("living_street","service") else 2
+        one = bool(travel_direction(tags))
+        default = 2 if kind=="motorway" else 1 if one or kind in ("living_street","service") else 2
         lane_tag=tags.get("lanes","")
         lanes=int(lane_tag) if lane_tag.isdecimal() and 0<int(lane_tag)<=14 else default
-        pitch=3.15 if kind in ("trunk","trunk_link","primary","secondary","primary_link","secondary_link") else 2.9
+        pitch=3.65 if kind in MOTORWAYS else 3.15 if kind in ("trunk","trunk_link","primary","secondary","primary_link","secondary_link") else 2.9
         width=lanes*pitch+.35
         if not lane_tag and kind in ("service","living_street"):
             width=3.4 if kind=="service" else 4.5
         for side in ("left","right"):
             if tags.get("parking:"+side,tags.get("parking:both"))=="lane":
                 width+=2.05
-        explicit=measured_width(tags.get("width:carriageway")) or measured_width(tags.get("width"))
+        lane_width=width
+        carriageway=measured_width(tags.get("width:carriageway"))
+        explicit=carriageway or measured_width(tags.get("width"))
         estimate=measured_width(tags.get("est_width"))
         inventory=self.survey.width(tags,line) if surface_level(tags) else None
         width=explicit or inventory or estimate or width
+        if kind in MOTORWAYS:
+            total=not carriageway and (explicit or inventory or estimate)
+            cap=max(0.,width-lanes*min(3.4,lane_width/lanes)) if total else None
+            shoulders=shoulder_widths(tags,us,cap)
+            if total:
+                width-=sum(shoulders)
+            self.shoulders[key]=shoulders
+            self.widths[key]="tagged width" if explicit else "Frederick pavement inventory" if inventory else "estimated width tag" if estimate else "motorway lane estimate"
+            self.samples[key]=[]
+            return road_strip(line,width/2+shoulders[0],width/2+shoulders[1]),width,lanes
         source="tagged width" if explicit else "Frederick pavement inventory" if inventory else "estimated width tag" if estimate else "lane estimate"
         observations=[]
         if surface_level(tags):

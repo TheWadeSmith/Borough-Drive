@@ -84,7 +84,7 @@ def controls_for(query,ways,nodes,node_tags,play,roads,buildings,left_hand=False
                     group=cluster,phase=int(abs(np.dot(v,clusters[cluster][1]))<.68),kind={"traffic_signals":0,"stop":1,"give_way":2}[kind]))
     return controls
 
-def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,decks=None,ground=None,public_services=False,*,place_nodes=None):
+def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,decks=None,ground=None,public_services=False,*,place_nodes=None,limit=36,attempts=2200,quiet=False,height_at=None):
     edgeways={}
     flows={}
     graph=defaultdict(dict);rng=random.Random(8201)
@@ -108,14 +108,14 @@ def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,
     # Try small complete blocks explicitly after the original search. Dense OSM
     # streets can contain dozens of survey vertices between two junctions.
     def paths():
-        for _ in range(2200):
+        for _ in range(attempts):
             start=rng.choice(seeds);path=[start];at=start
             for _ in range(rng.randint(5,30)):
                 options=[b for b in graph[at] if b not in path]
                 if not options:break
                 at=rng.choice(options);path.append(at)
             if len(path)>=4:yield path,False
-        if not circuits:
+        if not circuits and not quiet:
             for a in seeds:
                 for b in graph[a]:
                     if len(graph[a])<2 and len(graph[b])<2:continue
@@ -165,18 +165,277 @@ def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,
         route_ways=[edgeways[a,b] for a,b in route_edges]
         if place_nodes is not None:
             circuits[-1]["roadSpans"]=road_spans(route_edges,edgeways,flows,ways,place_nodes)
-        if decks and any(key in decks for key in route_ways):
+        if height_at or decks and any(key in decks for key in route_ways):
             raw=np.array(points+[points[0]])
             distances=np.r_[0,np.cumsum(np.linalg.norm(np.diff(raw,axis=0),axis=1))]
             heights=[]
             for i,p in enumerate(circuits[-1]["points"]):
                 j=int(np.searchsorted(distances,distances[-1]*i/count,side="right")-1)//6
-                deck=decks.get(route_ways[j])
-                heights.append(round((deck.height if deck else ground.height)(p["x"],p["y"]),3))
+                way=route_ways[min(j,len(route_ways)-1)]
+                deck=decks.get(way) if decks else None
+                y=height_at(way,p["x"],p["y"]) if height_at else (deck.height if deck else ground.height)(p["x"],p["y"])
+                heights.append(round(y,3))
             circuits[-1]["elevations"]=heights
-        if len(circuits)>=36:break
+        if len(circuits)>=limit:break
     if not circuits and not public_services:
         return bake(query,ways,nodes,play,roads,controls,left_hand,restrictions,decks,ground,True,place_nodes=place_nodes)
-    if not circuits:print("No closed traffic circuit. Enlarge this area to include a connected block.")
-    print("Directed traffic circuits:",len(circuits))
+    if not circuits and not quiet:print("No closed traffic circuit. Enlarge this area to include a connected block.")
+    if not quiet:print("Directed traffic circuits:",len(circuits))
     return circuits
+
+# A traffic route ID occupies one byte; 255 represents an inactive vehicle.
+MAX_TRAFFIC_ROUTES = 255
+HIGHWAYS = {"motorway", "motorway_link", "trunk", "trunk_link"}
+RESTRICTED_ACCESS = {"private", "no", "customers", "delivery", "destination", "permit", "agricultural"}
+
+
+def vehicle_access(tags):
+    return not any(tags.get(k) in RESTRICTED_ACCESS for k in ("access", "vehicle", "motor_vehicle", "motorcar"))
+
+
+def line_parts(geometry):
+    if geometry.geom_type == "LineString":
+        if not geometry.is_empty:
+            yield geometry
+    else:
+        for part in getattr(geometry, "geoms", ()):
+            yield from line_parts(part)
+
+
+def open_motorways(query, ways, nodes, play, roads, height, left_hand=False, restrictions=None, limit=48, *, controls=()):
+    """Connect true outer-boundary portals through directed, shared OSM junctions."""
+    from shapely import prepare
+    from shapely.ops import unary_union
+    from carriageways import travel_direction
+    from shapely.geometry import Polygon
+
+    if play.is_empty or roads.is_empty or limit <= 0:
+        return []
+    polygons = (play,) if play.geom_type == "Polygon" else play.geoms
+    outer = unary_union([poly.exterior for poly in polygons if isinstance(poly, Polygon)])
+    inset = play.buffer(-4.7)
+    lane_inset = play.buffer(-4.8)
+    drivable = roads.buffer(-.65)
+    prepare(play)
+    prepare(drivable)
+    edges = defaultdict(list)
+    entries = []
+    exits = set()
+
+    motorway=[row for row in query if row[1].get("highway") in HIGHWAYS and vehicle_access(row[1])]
+    edge_nodes=set()
+    for key,_,_,_,_ in motorway:
+        refs=ways[key][1]
+        for a,b in zip(refs,refs[1:]):
+            if a not in nodes or b not in nodes:
+                continue
+            for near,far in ((a,b),(b,a)):
+                if near in edge_nodes:
+                    continue
+                at=Point(nodes[near])
+                if outer.distance(at)<.005 and not play.covers(Point(nodes[far])):
+                    edge_nodes.add(near)
+
+    for key, tags, _, width, lanes in motorway:
+        direction = travel_direction(tags)
+        if direction == 0 and tags.get("highway") == "motorway" and not tags.get("oneway"):
+            direction = 1
+        refs = ways[key][1]
+        for i, (a,b) in enumerate(zip(refs, refs[1:])):
+            if a not in nodes or b not in nodes or math.dist(nodes[a], nodes[b]) < .03:
+                continue
+            center = LineString((nodes[a], nodes[b]))
+            if not play.intersects(center):
+                continue
+            for cut, part in enumerate(line_parts(center.intersection(play))):
+                if part.length < .03:
+                    continue
+                coords = list(part.coords)
+                if center.project(Point(coords[0])) > center.project(Point(coords[-1])):
+                    coords.reverse()
+                pa,pb = coords[0],coords[-1]
+                # Map an untouched point back to the real intersection. Synthetic ends
+                # cannot cross a hole or join a parallel road with the same XY.
+                start = a if math.dist(pa,nodes[a]) < .002 else (key,i,cut,0)
+                end = b if math.dist(pb,nodes[b]) < .002 else (key,i,cut,1)
+                before = (a in edge_nodes or not play.covers(Point(nodes[a]))) and outer.distance(Point(pa)) < .05
+                after = (b in edge_nodes or not play.covers(Point(nodes[b]))) and outer.distance(Point(pb)) < .05
+                for sign in (1,-1) if direction == 0 else (direction,):
+                    u,v,origin,dest,enter,leave = (start,end,pa,pb,before,after) if sign == 1 else (end,start,pb,pa,after,before)
+                    offset = min(2.45,width*.23) if direction==0 or lanes>1 else 0
+                    edge=(u,v,origin,dest,key,sign,offset*(-1 if left_hand else 1))
+                    edges[u].append(edge)
+                    if enter: entries.append(edge)
+                    if leave: exits.add((u,v,key))
+
+    # Via-way restrictions do not name a single via node. Preserve the
+    # junction at the start of the first via way so an only_* cannot leak
+    # through any of its other exits.
+    via_starts={}
+    if restrictions:
+        for rules in restrictions.starts.values():
+            for _,_,via,_ in rules:
+                if via and via[0] in ways:
+                    via_starts[via[0]]=set(ways[via[0]][1])
+
+    def can_turn(previous, following):
+        if following[1] == previous[0]:
+            return False
+        a=np.asarray(previous[3])-previous[2]
+        b=np.asarray(following[3])-following[2]
+        if np.dot(a,b) < -.35*np.linalg.norm(a)*np.linalg.norm(b):
+            return False
+        if restrictions:
+            for rule,node,via,targets in restrictions.starts.get(previous[4],()):
+                if via:
+                    # No via-way trips are synthesized until their complete
+                    # movement can be represented. For only_* also omit every
+                    # alternative exit at the affected source junction.
+                    junction=via_starts.get(via[0])
+                    if following[4]==via[0] or (rule.startswith("only_") and
+                            (junction is None or previous[1] in junction)):
+                        return False
+                elif node == previous[1] and (following[4] in targets)==rule.startswith("no_"):
+                    return False
+        return True
+
+    def find_path(entry):
+        queue=deque([(entry,)])
+        visited={(entry[0],entry[1],entry[4])}
+        while queue and len(visited) < 25000:
+            path=queue.popleft()
+            edge=path[-1]
+            if (edge[0],edge[1],edge[4]) in exits:
+                yield path
+                continue
+            for following in edges.get(edge[1],()):
+                key=(following[0],following[1],following[4])
+                if key in visited or not can_turn(edge,following):
+                    continue
+                visited.add(key)
+                queue.append(path+(following,))
+
+    routes=[]
+    used=set()
+    for entry in entries:
+        for path in find_path(entry):
+            key=(entry[0],path[-1][1])
+            if key in used:
+                continue
+            pieces=[]
+            for i,edge in enumerate(path):
+                a,b=np.array(edge[2]),np.array(edge[3])
+                vector=b-a;length=np.linalg.norm(vector);vector/=length
+                lateral=np.array([vector[1],-vector[0]])*edge[6]
+                trim=min(4.6,length*.32)
+                pieces.append((a+lateral+(trim*vector if pieces else -10*vector),
+                    b+lateral-(trim*vector if i+1<len(path) else -10*vector),vector))
+            shape=[]
+            for i,(a,b,direction) in enumerate(pieces):
+                if i:
+                    prev=pieces[i-1]
+                    curve=np.linalg.norm(a-prev[1])*.42
+                    for t in (.2,.4,.6,.8):
+                        s=1-t;shape.append(s**3*prev[1]+3*s*s*t*(prev[1]+prev[2]*curve)+3*s*t*t*(a-direction*curve)+t**3*a)
+                shape.extend((a,b))
+            center=LineString(shape)
+            clipped=list(line_parts(center.intersection(lane_inset)))
+            if len(clipped)!=1 or clipped[0].length<38:
+                continue
+            lane=clipped[0]
+            if center.project(Point(lane.coords[0]))>center.project(Point(lane.coords[-1])):
+                lane=LineString(list(lane.coords)[::-1])
+            if max(outer.distance(Point(v)) for v in (lane.coords[0],lane.coords[-1]))>15 or not drivable.covers(lane):
+                continue
+            length=lane.length
+            count=math.ceil(length/1.75);step=length/count
+            points=[lane.interpolate(i*step) for i in range(count+1)]
+            chord=LineString([(round(p.x,2),round(p.y,2)) for p in points])
+            if not inset.covers(chord) or not drivable.covers(chord):
+                continue
+            # Monotonic source-segment choice keeps elevated decks resolved by
+            # their source ways, even if a tunnel or opposite lane runs nearby.
+            edge_lines=[LineString((edge[2],edge[3])) for edge in path]
+            elevations=[]
+            index=0
+            for p in points:
+                while index+1<len(path) and edge_lines[index+1].distance(p)+.02<edge_lines[index].distance(p):
+                    index+=1
+                elevations.append(round(height(path[index][4],p.x,p.y),3))
+            stops=[]
+            for index,control in enumerate(controls):
+                location=Point(control["x"],control["z"])
+                if lane.distance(location)>3.9:
+                    continue
+                at=lane.project(location)
+                if not .65<at<length-.65:
+                    continue
+                a,b=lane.interpolate(at-.65),lane.interpolate(at+.65)
+                yaw=math.degrees(math.atan2(b.x-a.x,b.y-a.y))
+                if abs((yaw-control["yaw"]+180)%360-180)<42:
+                    stops.append(dict(at=round(at,3),control=index))
+            routes.append(dict(open=True,step=step,points=[dict(x=round(p.x,2),y=round(p.y,2)) for p in points],
+                elevations=elevations,stops=stops,entryWay=entry[4],exitWay=path[-1][4],
+                entryDirection=entry[5],exitDirection=path[-1][5]))
+            used.add(key)
+            if len(routes)>=limit:
+                return routes
+            # One continuous route per directed inlet. Other inlet lanes remain independent.
+            break
+    return routes
+
+
+def append_municipal(path, query, ways, nodes, play, roads, height, *, left_hand=False, restrictions=None):
+    """Append distributed ambient routes to the same route table used by a saved core."""
+    import json
+    data=json.loads(path.read_text(encoding="utf-8"))
+    # Replace only the previously appended pages and any core-only portals.
+    core=[route for route in data["routes"] if not route.get("open") and not route.get("municipal")]
+    spare=MAX_TRAFFIC_ROUTES-len(core)
+    regional=open_motorways(query,ways,nodes,play,roads,height,left_hand,restrictions,
+                            limit=min(48,spare),controls=data["controls"])
+    regional.extend(distributed_circuits(query,ways,nodes,play,roads,data["controls"],height,left_hand,restrictions,
+                                         budget=spare-len(regional)))
+    for route in regional:
+        route["municipal"]=True
+    data["routes"]=core+regional
+    temp=path.with_suffix(".tmp")
+    temp.write_text(json.dumps(data,separators=(",",":")),encoding="utf-8")
+    temp.replace(path)
+    return len(data["routes"])
+
+
+def distributed_circuits(query,ways,nodes,play,roads,controls,height,left_hand,restrictions,*,budget):
+    from shapely.geometry import box
+    from shapely.strtree import STRtree
+
+    routes=[]
+    local=[item for item in query if item[1].get("highway") not in HIGHWAYS]
+    tree=STRtree([item[2] for item in local])
+    if not local or play.is_empty or roads.is_empty or budget<=0:
+        return routes
+    west,south,east,north=play.bounds
+    cell=560
+    windows=[]
+    for x in range(math.floor(west/cell),math.ceil(east/cell)):
+        for z in range(math.floor(south/cell),math.ceil(north/cell)):
+            neighborhood=box(x*cell-105,z*cell-105,(x+1)*cell+105,(z+1)*cell+105)
+            indices=tree.query(neighborhood,predicate="intersects")
+            if len(indices)>=3:
+                windows.append((neighborhood,indices))
+    # Budget the route table across the municipality, even if the viewport has
+    # more populated cells than route IDs available in the multiplayer format.
+    if len(windows)>budget:
+        windows=[windows[(2*i+1)*len(windows)//(2*budget)] for i in range(budget)]
+    for index,(neighborhood,indices) in enumerate(windows):
+        per_cell=min(4,max(1,(budget-len(routes))//(len(windows)-index)))
+        if len(routes)>=budget:
+            break
+        window=play.intersection(neighborhood).buffer(-6)
+        window_roads=roads.intersection(window)
+        if window_roads.is_empty:
+            continue
+        candidates=[local[i] for i in sorted(indices)]
+        routes.extend(bake(candidates,ways,nodes,window,window_roads,controls,left_hand,
+            restrictions,public_services=True,limit=per_cell,attempts=100,quiet=True,height_at=height))
+    return routes

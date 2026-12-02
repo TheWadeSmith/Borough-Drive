@@ -757,7 +757,7 @@
     "finish_tiles.py": "e9df1b25de48806da882bd7f28d7c8b253708ffe6abf1143f8bc8b11d4aafc2d",
     "lot_structures.py": "fa38052cf30aa2b95ab052ec3b85e899a2dda0db1bf2079aff14e2eef9c73282",
     "regional_commonbrick.py": "96d6c0ba7b772d79243ca870105fd41e71c8cafc0d3e9e1eb5c3182df4309e0b",
-    "street_objects.py": "84d9a3c1b79780a7bb1648689e76859aefd3e2f09792811b12a1733e81b57afc"
+    "street_objects.py": "38cc1b54ae26a33c784272391dbdae52795bb2038478d5bdf20544a963abba5c"
   },
   "revision": 4,
   "schema": 1

@@ -9,6 +9,8 @@ public sealed class DistrictFurniture : MonoBehaviour
     public DistrictData Map=>session.Map;
     readonly List<FurnitureTile> tiles=new();
     readonly List<Item> items=new();
+    readonly HashSet<FurnitureTile> streamedTiles=new();
+    Item[] streamed=Array.Empty<Item>();
     readonly List<int> history=new();
     readonly Queue<(int id,ushort speed)> requests=new();
     // Only the host commits a fence break. A guest hides its impacted span
@@ -22,14 +24,45 @@ public sealed class DistrictFurniture : MonoBehaviour
         public int hits,limit;
         public bool broken, fence;
         public GameObject prop;
-        public FurnitureTile paneTile;
+        public FurnitureTile paneTile,streamedTile;
         public Action extinguish;
     }
-    public bool Broken(int id)=>id>=0&&id<items.Count&&items[id].broken;
+    Item At(int id)
+    {
+        if((uint)id<(uint)items.Count)return items[id];
+        int offset=id-TownRoadside.FirstOwner;
+        return (uint)offset<(uint)streamed.Length?streamed[offset]:null;
+    }
+
+    internal void InitializeStreamed(List<Vector3> positions)
+    {
+        streamed=new Item[positions.Count];
+        for(int i=0;i<positions.Count;i++)streamed[i]=new Item{basePoint=positions[i],limit=3,fence=true};
+    }
+
+    internal void BindStreamed(FurnitureTile tile,int[] ids)
+    {
+        foreach(int id in ids)At(id).streamedTile=tile;
+        streamedTiles.Add(tile);
+        foreach(int id in ids)
+            if(Hidden(id)){tile.Remove(id,null);break;}
+    }
+
+    internal void UnbindStreamed(FurnitureTile tile,int[] ids)
+    {
+        streamedTiles.Remove(tile);
+        foreach(int id in ids)
+        {
+            var item=At(id);
+            if(item!=null && item.streamedTile==tile)item.streamedTile=null;
+        }
+    }
+
+    public bool Broken(int id)=>At(id)?.broken==true;
     internal bool Hidden(int id)=>Broken(id)||fencePredictions.ContainsKey(id);
     static int Strength(string kind)=>kind switch{
         "litter bin" or "recycling bin" or "news box"=>2,
-        "fence section"=>3,
+        "fence section" or "guardrail span"=>3,
         "bench" or "mailbox" or "notice column" or "planter" or "telephone kiosk" or "telephone booth"=>3,
         "bus stop" or "bicycle rack" or "street cabinet" or "newsstand" or "ticket kiosk" or "shelter" or "picnic shelter" or "gazebo" or "canopy" or "fire hydrant" or "drinking fountain" or "flagpole"=>5,
         _=>0
@@ -37,7 +70,7 @@ public sealed class DistrictFurniture : MonoBehaviour
     public void Build(DistrictSession owner,GameObject geometry){
         session=owner;
         if(Map.streetObjects!=null)foreach(var x in Map.streetObjects){
-            items.Add(new Item{basePoint=new Vector3(x.x,Map.ground.Height(x.x,x.z),x.z),limit=Strength(x.kind),fence=x.kind=="fence section"});
+            items.Add(new Item{basePoint=new Vector3(x.x,Map.ground.Height(x.x,x.z),x.z),limit=Strength(x.kind),fence=x.kind is "fence section" or "guardrail span"});
         }
         foreach(var f in geometry.GetComponentsInChildren<MeshFilter>()){
             if(!f.name.StartsWith("Street furniture ")&&!f.name.StartsWith("CivicSigns "))continue;
@@ -60,6 +93,16 @@ public sealed class DistrictFurniture : MonoBehaviour
             for(int i=0;i<faces.Length;i+=6){
                 Vector3 centre=(vertices[faces[i]]+vertices[faces[i+2]])*.5f;
                 items.Add(new Item{basePoint=centre,limit=1,paneTile=tile});
+            }
+        }
+        if(session.Town)
+        {
+            foreach(var surface in geometry.GetComponentsInChildren<MeshRenderer>())
+            {
+                var material=surface.sharedMaterial;
+                if(!material || !material.shader || material.shader.name!="Borough/Streetscape")continue;
+                TownRoadside.Attach(session,this,material);
+                break;
             }
         }
     }
@@ -128,11 +171,12 @@ public sealed class DistrictFurniture : MonoBehaviour
     public bool Shoot(Collider collider,Vector3 at,Vector3 direction,int triangle=-1){
         var tile=collider.GetComponentInParent<FurnitureTile>();if(!tile||tile.district!=this)return false;
         int id=tile.Identify(at,triangle);
-        if(id<0||items[id].limit==0||items[id].fence||items[id].extinguish!=null||Broken(id))return false;
-        if(++items[id].hits>=items[id].limit)Break(id,direction*3.2f,true);
+        var item=At(id);
+        if(item==null||item.limit==0||item.fence||item.extinguish!=null||item.broken)return false;
+        if(++item.hits>=item.limit)Break(id,direction*3.2f,true);
         return true;
     }
-    internal bool IsFence(int id)=>id>=0&&id<items.Count&&items[id].fence;
+    internal bool IsFence(int id)=>At(id)?.fence==true;
     internal const float FenceThreshold=2+3*.85f;
     internal void HitFences(SortedSet<int> panels,Collision collision,DriveCar car,Vector3 forward,
                            float speed,float closing,bool blocked){
@@ -175,16 +219,22 @@ public sealed class DistrictFurniture : MonoBehaviour
         }
     }
     void ChangeTile(int id,FractureFragments debris){
+        var item=At(id);
+        if(item==null)return;
+        if(id>=TownRoadside.FirstOwner){
+            if(item.streamedTile)item.streamedTile.Remove(id,debris);
+            return;
+        }
         foreach(var tile in tiles){
             var bounds=tile.Bounds;
-            var point=items[id].basePoint;
+            var point=item.basePoint;
             point.y=bounds.center.y;
             if(bounds.SqrDistance(point)<20*20)tile.Remove(id,debris);
         }
     }
     public void Crash(int id,Vector3 impact){
-        if(!session.Ready||id<0||id>=items.Count||Broken(id))return;
-        var item=items[id];if(item.limit==0||impact.magnitude<2+item.limit*.85f)return;
+        var item=At(id);
+        if(!session.Ready||item==null||item.broken||item.limit==0||impact.magnitude<2+item.limit*.85f)return;
         if(session.Link.IsGuest){
             if(requests.Count<16)
                 requests.Enqueue((id+1,(ushort)(Mathf.Min(90,impact.magnitude)*100)));
@@ -192,12 +242,13 @@ public sealed class DistrictFurniture : MonoBehaviour
     }
     // A guest clears a sheared post at once. The host's replicated break supplies the debris.
     internal void Shear(int id,Vector3 impact){
-        if(!session.Ready||id<0||id>=items.Count||Broken(id))return;
+        var item=At(id);
+        if(!session.Ready||item==null||item.broken)return;
         Crash(id,impact);
-        if(session.Link.IsGuest&&items[id].prop)items[id].prop.SetActive(false);
+        if(session.Link.IsGuest&&item.prop)item.prop.SetActive(false);
     }
     void Break(int id,Vector3 push,bool show){
-        var item=items[id];if(item.broken||item.limit==0)return;
+        var item=At(id);if(item==null||item.broken||item.limit==0)return;
         fencePredictions.Remove(id);
         item.broken=true;history.Add(id);
         if(show)session.Feel.Play(CityFeel.Cue.Break,Mathf.Clamp(push.magnitude*.12f,.35f,1),item.basePoint);
@@ -220,8 +271,9 @@ public sealed class DistrictFurniture : MonoBehaviour
     }
     public void Accept(BinaryReader r,Vector3 car){
         int id=r.ReadInt32()-1;float speed=r.ReadUInt16()*.01f;
-        if(id<0||id>=items.Count||speed>90)return;
-        var delta=items[id].basePoint-car;
+        var item=At(id);
+        if(item==null||speed>90)return;
+        var delta=item.basePoint-car;
         if(delta.sqrMagnitude<=Mathf.Pow(6+Mathf.Min(speed*.15f,8),2))Crash(id,(delta.sqrMagnitude>.001f?delta.normalized:Vector3.forward)*speed);
     }
     public void Write(BinaryWriter w,bool full){
@@ -233,9 +285,10 @@ public sealed class DistrictFurniture : MonoBehaviour
         if(r.BaseStream.Position>=end)return false;
         int n=r.ReadByte();if(n>32||end-r.BaseStream.Position<n*4)return false;
         for(int i=0;i<n;i++){
-            int id=r.ReadInt32();if(id<0||id>=items.Count)return false;
+            int id=r.ReadInt32();var item=At(id);if(item==null)return false;
             var push=fencePredictions.TryGetValue(id,out var predicted)?predicted.impact:Vector3.forward*2;
-            Break(id,push,(items[id].basePoint-session.PlayerPosition).sqrMagnitude<45*45);
+            bool show=(id<TownRoadside.FirstOwner || item.streamedTile) && (item.basePoint-session.PlayerPosition).sqrMagnitude<45*45;
+            Break(id,push,show);
         }
         return true;
     }
@@ -243,6 +296,8 @@ public sealed class DistrictFurniture : MonoBehaviour
         requests.Clear();fencePredictions.Clear();sent=0;
         foreach(var item in items){if(item.broken&&item.paneTile)item.paneTile.Restore();item.hits=0;item.broken=false;if(item.prop)item.prop.SetActive(true);}
         foreach(var tile in tiles)tile.Restore();
+        foreach(var item in streamed){item.hits=0;item.broken=false;}
+        foreach(var tile in streamedTiles)if(tile)tile.Restore();
         foreach(var piece in GetComponentsInChildren<FurnitureFragment>())Destroy(piece.gameObject);
         history.Clear();
     }

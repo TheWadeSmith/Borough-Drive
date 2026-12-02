@@ -127,6 +127,9 @@ def assembly(edge,height,kind,entrances,color,face,group,balconies=False,wall_mo
             block(u-half-.17,u+half+.17,top,top+.19,.01,.30,METAL)
         return n
     u=entrances[0] if entrances else span*.5
+    if not entrances and kind in ("civic","lobby"):
+        u=clearance.fit_entry(edge,u,(2.45 if kind=="civic" else 3.05) if height>=3.2 else 1.70)
+        if u is None:return 0
     half=min(2.05,span*.24,u-.05,span-u-.05)
     if half<.65:return 0
     if kind in ("civic","lobby") and height>=3.2:
@@ -156,8 +159,8 @@ def assembly(edge,height,kind,entrances,color,face,group,balconies=False,wall_mo
                 wide=min((r-l)/count*.32,1.10 if civic else 1.52)
                 if wide<.38:continue
                 bottom=.98 if civic else .63
-                if not clearance.window(edge,cx-wide-.085,cx+wide+.085,bottom-.12,h):
-                    fit=clearance.free_span(edge,cx-wide-.085,cx+wide+.085,bottom-.12,h)
+                if not clearance.window(edge,cx-wide-.085,cx+wide+.085,bottom-.12,h+.12):
+                    fit=clearance.free_span(edge,cx-wide-.085,cx+wide+.085,bottom-.12,h+.12,minimum_width=.93)
                     if not fit:continue
                     cx=(fit[0]+fit[1])*.5
                     wide=(fit[1]-fit[0])*.5-.085

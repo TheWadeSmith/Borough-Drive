@@ -128,7 +128,7 @@ public sealed class GeneratedArea
             Load<TextAsset>("StreetBladeLayout");Load<Texture2D>("StreetBlades");
             Load<Texture2D>("DistrictMap");
             var traffic=JsonUtility.FromJson<CircuitSet>(Load<TextAsset>("TrafficRoutes").text);
-            if(traffic?.routes==null||traffic.controls==null||
+            if(traffic?.routes==null||traffic.routes.Length>255||traffic.controls==null||
                 Array.Exists(traffic.routes,c=>c?.points==null||c.points.Length<3||c.step<=0||c.stops==null))
                 throw new InvalidDataException("Invalid traffic circuits");
         }catch{Release();throw;}

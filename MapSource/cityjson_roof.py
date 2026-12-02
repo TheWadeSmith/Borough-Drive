@@ -5,6 +5,7 @@ import shapely
 from shapely.geometry import Polygon,Point
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
+from wall_surfaces import BRICK_LAYERS, wall_uv
 
 class CityRoof:
     def __init__(self,row,local,p):
@@ -38,15 +39,22 @@ class CityRoof:
         i=self.index.nearest(Point(point))
         return self.value(i,point)
 
-    def build(self,wall,roof,group,face,wall_mode=0,roof_mode=0):
+    def build(self,wall,roof,group,face,wall_mode=0,roof_mode=0,*,wall_layer=None,metric_wall=False):
         g=group("Surveyed CityJSON roof",self.poly.centroid.coords[0])
         for i,part in enumerate(self.parts):
             for tri in shapely.constrained_delaunay_triangles(part).geoms:
                 pts=list(orient(tri,-1).exterior.coords)[:3]
                 face(g,[(x,self.value(i,(x,z)),z) for x,z in pts],pts,roof,roof_mode,[0,1,2])
-        for ring in (self.poly.exterior,*self.poly.interiors):
+        shell=group(wall_layer,self.poly.centroid.coords[0],True) if wall_layer else g
+        boundary=orient(self.poly,1) if wall_layer or metric_wall else self.poly
+        for ring in (boundary.exterior,*boundary.interiors):
             points=list(ring.segmentize(1.5).coords)
             for a,b in zip(points,points[1:]):
                 lo=self.eave;h1=self.height_at(a);h2=self.height_at(b)
                 if max(h1,h2)<lo+.025:continue
-                face(g,[(a[0],lo,a[1]),(a[0],h1,a[1]),(b[0],h2,b[1]),(b[0],lo,b[1])],[(0,lo),(0,h1),(math.dist(a,b),h2),(math.dist(a,b),lo)],wall,wall_mode,[0,1,2,0,2,3])
+                vertices=[(a[0],lo,a[1]),(a[0],h1,a[1]),(b[0],h2,b[1]),(b[0],lo,b[1])]
+                length=math.dist(a,b)
+                if length<.001:continue
+                uv=wall_uv(vertices,(a,b)) if metric_wall or wall_layer in BRICK_LAYERS else [(0,lo),(0,h1),(length,h2),(length,lo)]
+                color=(255,255,255) if wall_layer in BRICK_LAYERS else wall
+                face(shell,vertices,uv,color,0 if wall_layer else wall_mode,[0,1,2,0,2,3])

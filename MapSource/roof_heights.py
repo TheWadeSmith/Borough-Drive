@@ -49,13 +49,13 @@ class Heights:
         hit=self.match(p)
         return hit[0] if hit else None
 
-    def match(self,p):
+    def match(self,p,*,count=True):
         score=.55;best=None
         for index in self.tree.query(p):
             area=self.shapes[index].intersection(p).area
             overlap=area/(p.area+self.shapes[index].area-area)
             if overlap>score:best=(self.values[index],self.record_ids[index]);score=overlap
-        self.matches+=best is not None
+        if count:self.matches+=best is not None
         return best
 
 if __name__=="__main__":

@@ -57,7 +57,7 @@ public sealed class TrafficSignals
                 if(side<=0){at=d+.25f*side/(side-ahead);break;}
                 ahead=side;
             }
-            stop.at=Mathf.Repeat(at,route.Length);
+            stop.at=route.Station(at);
         }
         return clearance;
     }

@@ -5,7 +5,7 @@ using UnityEngine.AI;
 using System.Collections.Generic;
 using System.Collections;
 
-public class PedestrianCrowd : MonoBehaviour
+public partial class PedestrianCrowd : MonoBehaviour
 {
     public const int ManhattanCount=200,MaxRecords=200,WalkOnly=1,ReturnMask=1|(1<<3);
     int Count=>people.Length;
@@ -62,8 +62,9 @@ public class PedestrianCrowd : MonoBehaviour
     public uint ActiveZones {get;private set;}
     float nextZones;
     int allocations;
-    public IList<Vector3> Destinations(int person)=>neighborhoods==null?(IList<Vector3>)District.destinations:neighborhoods[person/PerZone];
-    bool Wanted(int id)=>id%PerZone<slotLimit&&HasSite(id)&&(ActiveZones&(1u<<(id/PerZone)))!=0;
+    public IList<Vector3> Destinations(int person)=>person>=CoreCount?streamPaths[person-CoreCount]:
+        neighborhoods==null?(IList<Vector3>)District.destinations:neighborhoods[person/PerZone];
+    bool Wanted(int id)=>id>=CoreCount?(streamMask&(1UL<<(id-CoreCount)))!=0:id%PerZone<slotLimit&&HasSite(id)&&(ActiveZones&(1u<<(id/PerZone)))!=0;
     public bool SceneVacant(Vector3 p){
         // Match the district streaming distance on maps with one large population zone, too.
         const float range=255;
@@ -95,7 +96,7 @@ public class PedestrianCrowd : MonoBehaviour
     void ApplyZones(uint mask,bool force=false){
         if(mask==ActiveZones&&!force)return;
         uint changed=mask^ActiveZones;ActiveZones=mask;
-        for(int id=0;id<Count;id++){
+        for(int id=0;id<CoreCount;id++){
             if(!force&&(changed&(1u<<(id/PerZone)))==0)continue;
             sentDeath[id]=sentRestingPose[id]=false;
             if(people[id]){
@@ -110,9 +111,11 @@ public class PedestrianCrowd : MonoBehaviour
     CityWalker Spawn(int id,Vector3 pos,float yaw){
         var root=new GameObject("Walker "+(id+1));root.transform.SetParent(transform,false);
         root.transform.SetPositionAndRotation(pos,Quaternion.Euler(0,yaw,0));
+        bool guest=Guest;
+        if(guest)root.SetActive(false);
         var person=root.AddComponent<CityWalker>();people[id]=person;
-        person.Initialize(this,id,Outfits[id%Outfits.Length]);
-        if(Guest)person.BeginGuest();
+        person.Initialize(this,id,Outfits[id%Outfits.Length],guest);
+        if(guest){person.BeginGuest();root.SetActive(true);}
         Spawned++;return person;
     }
     CityWalker SpawnInZone(int id){
@@ -143,7 +146,7 @@ public class PedestrianCrowd : MonoBehaviour
     public IEnumerator Initialize(DistrictSession s){
         Session=s;Feedback=new PedestrianFeedback(this);
         Density=PopulationScale.Pedestrians;slotLimit=PerZoneTarget;
-        people=new CityWalker[ZoneCount*PerZone];
+        people=new CityWalker[CoreCount+(StreamWalks?StreamSlots:0)];
         sentDeath=new bool[Count];sentRestingPose=new bool[Count];LoadingTarget=Count;
         yield return null;
         District=s.Location.Load<PedestrianDistrict>("WalkingDistrict");
@@ -193,6 +196,7 @@ public class PedestrianCrowd : MonoBehaviour
             SpawnInZone(i);if(Spawned%10==0)yield return null;
         }
         s.LoadStage="Dressing nearby pedestrians";
+        if(StreamWalks)IndexCoreWalks();
         yield return DressArrival(spawn);
         Ready=true;
     }
@@ -207,14 +211,15 @@ public class PedestrianCrowd : MonoBehaviour
         Feedback.Update();
         if(!Session.Link.IsGuest){
             if(neighborhoods!=null&&Time.unscaledTime>=nextZones){nextZones=Time.unscaledTime+.25f;ComputeZones();}
+            if(StreamWalks)StreamWalkers();
             int admitted=0;for(int k=0;k<48;k++){
-                int id=allocations++%Count;if(!people[id]&&Wanted(id)){SpawnInZone(id);if(++admitted>=8)break;}
+                int id=allocations++%CoreCount;if(!people[id]&&Wanted(id)){SpawnInZone(id);if(++admitted>=8)break;}
             }
         }
         int admissions=0;
         for(int k=0;k<(neighborhoods==null?10:64);k++){
             int id=viewIndex++%Count;var walker=people[id];
-            if(walker&&walker.State==CityWalker.Motion.Dead&&SceneVacant(walker.SnapshotPosition)){RemoveWalker(id);continue;}
+            if(id<CoreCount&&walker&&walker.State==CityWalker.Motion.Dead&&SceneVacant(walker.SnapshotPosition)){RemoveWalker(id);continue;}
             if(walker&&walker.isActiveAndEnabled&&walker.RefreshVisibility(Session.PlayerPosition))admissions++;
             if(admissions>=2)break;
         }
@@ -234,7 +239,7 @@ public class PedestrianCrowd : MonoBehaviour
     public CityWalker ReleaseDriver(Vector3 position,float yaw,int outfit,Vector3 carPosition,bool fleeing=false){
         if(Guest)return null;
         int start=neighborhoods==null?0:ZoneAt(position)*PerZone;
-        int end=neighborhoods==null?Count:start+PerZone;
+        int end=neighborhoods==null?CoreCount:start+PerZone;
         CityWalker best=null;float furthest=-1;
         for(int id=start;id<end;id++){
             var p=people[id];if(!p||!p.isActiveAndEnabled||p.State!=CityWalker.Motion.Walking||id%Outfits.Length!=outfit)continue;
@@ -257,6 +262,7 @@ public class PedestrianCrowd : MonoBehaviour
     public void Write(BinaryWriter writer,Vector3 guestPosition,bool full){
         writer.Write((byte)Density);
         if(neighborhoods!=null)writer.Write(ActiveZones);
+        if(StreamWalks)writer.Write(streamMask);
         int updated=0;long slot=writer.BaseStream.Position;writer.Write((byte)0);networkTick++;
         if(full){Array.Clear(sentDeath,0,Count);Array.Clear(sentRestingPose,0,Count);}
         int poseBudget=8,farBudget=52;
@@ -264,6 +270,7 @@ public class PedestrianCrowd : MonoBehaviour
             var p=people[(n+networkTick*(neighborhoods==null?13:151))%Count];
             if(!p||!p.isActiveAndEnabled)continue;
             float distance=(p.SnapshotPosition-guestPosition).sqrMagnitude;
+            if(p.Id>=CoreCount&&distance>255*255)continue;
             if(neighborhoods!=null&&distance>150*150&&farBudget==0)continue;
             if(!full&&distance>100*100&&(networkTick+p.Id)%(distance<180*180?3:9)!=0)continue;
             bool dead=p.State==CityWalker.Motion.Dead;
@@ -292,6 +299,10 @@ public class PedestrianCrowd : MonoBehaviour
             if(end-reader.BaseStream.Position<5)return false;
             uint mask=reader.ReadUInt32();if(mask>=(1u<<ZoneCount))return false;ApplyZones(mask);
         }
+        if(StreamWalks){
+            if(end-reader.BaseStream.Position<9)return false;
+            ApplyStreamMask(reader.ReadUInt64());
+        }
         int count=reader.ReadByte();if(count>MaxRecords)return false;
         for(int i=0;i<count;i++){
             if(end-reader.BaseStream.Position<2)return false;int id=reader.ReadUInt16();
@@ -302,12 +313,12 @@ public class PedestrianCrowd : MonoBehaviour
                 byte motion=(byte)(reader.ReadByte()&7);reader.BaseStream.Position--;
                 if(motion!=(byte)CityWalker.Motion.Dead){RemoveWalker(id);walker=null;}
             }
-            if(!walker)walker=SpawnInZone(id);else if(!walker.gameObject.activeSelf)walker.gameObject.SetActive(true);
+            if(!walker)walker=id>=CoreCount?Spawn(id,Vector3.zero,0):SpawnInZone(id);else if(!walker.gameObject.activeSelf)walker.gameObject.SetActive(true);
             if(!walker.Read(reader,end))return false;
         }
         return reader.BaseStream.Position==end;
     }
-    public void SoloAgain(){if(!Ready)return;ApplyDensity(PopulationScale.Pedestrians);if(neighborhoods!=null)ComputeZones();ApplyZones(ActiveZones,true);}
+    public void SoloAgain(){if(!Ready)return;if(StreamWalks)ApplyStreamMask(0);ApplyDensity(PopulationScale.Pedestrians);if(neighborhoods!=null)ComputeZones();ApplyZones(ActiveZones,true);}
     void OnDestroy(){if(surface.valid)surface.Remove();}
 }
 

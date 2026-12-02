@@ -12,22 +12,30 @@ class Frontages:
         self.roads=STRtree([line for _,_,line,_,_ in roads])
         self.edges=0
 
-    def frontage(self,a,b):
+    def frontage(self,a,b,*,check_exposure=False):
         length=math.dist(a,b)
         if length<.25:return False,False
         nx,nz=(b[1]-a[1])/length,(a[0]-b[0])/length
-        mid=Point((a[0]+b[0])*.5,(a[1]+b[1])*.5)
-        outside=Point(mid.x+nx*.38,mid.y+nz*.38)
-        party=bool(len(self.solids.query(outside,predicate="within")))
-        if party:return False,True
-        for i in self.roads.query(mid,predicate="dwithin",distance=30):
-            road=self.roads.geometries[i]
-            dest=road.interpolate(road.project(mid))
-            if (dest.x-mid.x)*nx+(dest.y-mid.y)*nz<max(1,mid.distance(dest)*.42):continue
-            if not len(self.solids.query(LineString([outside,dest]),predicate="intersects")):return True,False
-        return False,False
+        exposed=clearance.exposed_spans((a,b)) if check_exposure else [(0.,length)]
+        # Resolve a return half hidden by its neighbour at the remaining opening,
+        # not at a midpoint that happens to fall inside the shared wall.
+        spans=[(l,r) for l,r in exposed if r-l>=min(.75,length)]
+        if not spans:return False,True
+        party=True
+        for l,r in spans:
+            at=(l+r)*.5/length
+            mid=Point(a[0]+(b[0]-a[0])*at,a[1]+(b[1]-a[1])*at)
+            outside=Point(mid.x+nx*.38,mid.y+nz*.38)
+            if len(self.solids.query(outside,predicate="within")):continue
+            party=False
+            for i in self.roads.query(mid,predicate="dwithin",distance=30):
+                road=self.roads.geometries[i]
+                dest=road.interpolate(road.project(mid))
+                if (dest.x-mid.x)*nx+(dest.y-mid.y)*nz<max(1,mid.distance(dest)*.42):continue
+                if not len(self.solids.query(LineString([outside,dest]),predicate="intersects")):return True,False
+        return False,party
 
-    def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=()):
+    def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=(),*,infer_ground_windows=True):
         ring=list(orient(poly,1).exterior.coords)
         if landmark in ("citizens","square","acnb","jeweler"):
             ring=list(orient(poly.simplify(.17,preserve_topology=True),1).exterior.coords)
@@ -204,10 +212,12 @@ class Frontages:
                     box(l,r,hi-.065,hi,-.10,metal,back=-.18)
                 def along(sign):return (sign["x"]-a[0])*dx+(sign["z"]-a[1])*dz
                 portals=sorted(entrances.get((a,b),[]))
-                if not entrances and allow_fallback:
+                if not entrances and allow_fallback and infer_ground_windows:
                     portals=sorted(along(s) for s in signs)
                     if hotel and signs:portals=[length*(.70 if indigo else .73)]
                     if not tenants and (a,b)==primary:portals=[length*.5]
+                    fitted=[clearance.fit_entry((a,b),u,min(.94 if retail else .65,length*.18)+.08) for u in portals]
+                    portals=sorted({u for u in fitted if u is not None})
                 # Place one lobby or shop door at each tenant's own position. Lay out
                 # the window bays in the remaining spans so a mullion cannot bisect a door.
                 bays=[]
@@ -252,6 +262,9 @@ class Frontages:
                                 sash(l+.15,r-.15,1.30,2.30,-.15)
                             sash(l,r,2.58,top-.29,-.21)
                         else:
+                            if not infer_ground_windows:
+                                box(l,r,.10,top-.16,.055,wall_tint,back=-.36,material=cladding)
+                                continue
                             sill=.48 if retail or hotel else 1.03
                             box(l,r,.10,sill,.055,color if cladding else plinth,back=-.36,material=cladding)
                             if not clearance.window((a,b),l-.02,r+.02,sill-.085,top-.31):

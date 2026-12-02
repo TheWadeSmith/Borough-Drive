@@ -30,8 +30,9 @@ def appearance(image,support,blocked):
     return dict(body=tone(light),frame=tone(dark),strips=strips)
 
 
-def elevations(observations,edges,base):
+def elevations(observations,edges,base,*,upper_starts=None):
     """Map measurements from short photo sections back onto complete footprint edges."""
+    upper_starts=upper_starts or {}
     grouped={}
     for obs in observations:
         a,b,y,h=obs["sourceWall"]
@@ -39,7 +40,7 @@ def elevations(observations,edges,base):
         section=np.subtract(b,a);width=np.linalg.norm(section)
         candidates=[]
         for edge,(_,party) in edges.items():
-            if party:continue
+            if party and edge not in upper_starts:continue
             span=np.subtract(edge[1],edge[0]);length=np.linalg.norm(span)
             if length<3.5 or np.dot(section,span)<.998*width*length:continue
             error=LineString(edge).distance(mid)
@@ -49,7 +50,11 @@ def elevations(observations,edges,base):
         grouped.setdefault(edge,[]).append(obs)
     layouts={}
     for edge,items in grouped.items():
-        if len(items)<2 and not any(m.get("triangulatedTracks",0)>=6 or len(m.get("parts",{}).get("openings",[]))>=3 for m in items):continue
+        raised=upper_starts.get(edge)
+        if raised is not None:
+            items=[m for m in items if m.get("registeredViews",0)>=2 or m.get("triangulatedTracks",0)>=6]
+            if not items:continue
+        elif len(items)<2 and not any(m.get("triangulatedTracks",0)>=6 or len(m.get("parts",{}).get("openings",[]))>=3 for m in items):continue
         span=np.subtract(edge[1],edge[0]);length=np.linalg.norm(span);axis=span/length
         rectangles=[];heads=[];door_centers=[];colors=[];frames=[];swatches=[]
         for m in items:
@@ -95,6 +100,14 @@ def elevations(observations,edges,base):
                            body=median(colors),frame=median(frames),views=len({s["page"] for m in items for s in [m,*m.get("supportingViews",[])]}),
                            calibrated=sum(m.get("triangulatedTracks",0)>0 for m in items),sources=[m["page"] for m in items])
         survey=measured_elevation.layout(items,edge,base)
+        if raised is not None:
+            panes=[p for p in survey.get("parts",[]) if p["kind"]=="window" and not p.get("inferredBay")
+                   and not p.get("clipped") and p["box"][1]-.09>=raised]
+            if not panes:
+                del layouts[edge]
+                continue
+            survey.update(parts=panes,shopFields=[])
+            layouts[edge].update(upperOnly=raised,entranceCandidates=[])
         if survey:layouts[edge]["survey"]=survey
     return layouts
 
@@ -107,8 +120,9 @@ def build(edge,profile,height,material,color,home,retail,floors,entrances,estima
     part=group("Reconstructed street facades",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
     def blend(a,b,f):return tuple(np.clip(np.rint(np.array(a)*(1-f)+np.array(b)*f),0,255).astype(int))
     curtain=material==2 and height>12
+    fallback_door=clearance.fit_entry(edge,span*.5,1.12) if estimate_entry else None
     survey=profile.get("survey",{})
-    if not curtain and (survey.get("shopFields") or survey.get("parts") or (survey.get("pairedGeometry") and survey.get("fieldSurface") and survey.get("paint"))):
+    if profile.get("upperOnly") is not None or not curtain and (survey.get("shopFields") or survey.get("parts") or (survey.get("pairedGeometry") and survey.get("fieldSurface") and survey.get("paint"))):
         return measured_elevation.build(edge,profile,height,material,color,entrances,group,face)
     home=home and not retail and not curtain
     wall=blend(color,profile["body"],.74 if curtain else .44) if profile["body"] else color
@@ -154,7 +168,7 @@ def build(edge,profile,height,material,color,home,retail,floors,entrances,estima
         separation=np.clip((np.mean(wall)-np.mean(dark))/155.,0,1)
         pier=max(.17,min(.67,bay*(.10+.075*separation)))
         rail=blend(wall,(202,200,187),.13);step=height/stories
-        door_axes=list(entrances) or profile.get("entranceCandidates",[]) or ([span*.5] if estimate_entry else [])
+        door_axes=list(entrances) or profile.get("entranceCandidates",[]) or ([fallback_door] if fallback_door is not None else [])
         portals=[]
         for u in door_axes:
             w=min(.90,bay*.41,max(.1,min(u,span-u)))
@@ -175,7 +189,7 @@ def build(edge,profile,height,material,color,home,retail,floors,entrances,estima
             y=row*step;band=step*(.16+.07*(1-separation))
             outside_door(0,span,y-band,y,.080,rail,65)
             outside_door(0,span,y-band-.055,y-band,.095,frame)
-        for u in list(entrances) or profile.get("entranceCandidates",[]) or ([span*.5] if estimate_entry else []):
+        for u in list(entrances) or profile.get("entranceCandidates",[]) or ([fallback_door] if fallback_door is not None else []):
             w=min(.90,bay*.41,max(.1,min(u,span-u)))
             pane(u-w,u+w,.14,min(2.85,step-.19),.078,frame)
             for side in (-1,1):
@@ -186,7 +200,9 @@ def build(edge,profile,height,material,color,home,retail,floors,entrances,estima
     detail_rows=min(stories,3 if home else 2)
     step=height/stories;cap=step*detail_rows
     doors=list(entrances) or list(profile.get("entranceCandidates",[]))
-    if not doors and estimate_entry:doors=[span*.5]
+    if not doors and estimate_entry:
+        door=clearance.fit_entry(edge,span*.5,.90)
+        if door is not None:doors=[door]
     observed=profile["windows"];detected=len(observed)
     # Weakly surveyed fronts still use a single sash schedule per floor. A
     # rectangle from a partial photograph must not offset one opening mid-row.

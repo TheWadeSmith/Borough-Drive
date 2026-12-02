@@ -5,6 +5,8 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.polygon import orient
 
+from wall_surfaces import BRICK_LAYERS, wall_uv
+
 SHAPES={"gabled","hipped","half-hipped","side_hipped","pyramidal","cone","dome","skillion","round","mansard","gambrel","saltbox"}
 COLORS={"slate":(74,80,85),"roof_tiles":(148,91,67),"tile":(148,91,67),"copper":(101,136,120),
         "metal":(116,124,128),"zinc":(133,140,144),"thatch":(143,124,80),"red":(149,85,66),
@@ -52,7 +54,7 @@ def bearing(value):
         return math.radians(compass.index(value)*22.5) if value in compass else None
 
 
-def build(poly,eave,top,tags,group,face,wall=None,wall_mode=0,wall_layer=None):
+def build(poly,eave,top,tags,group,face,wall=None,wall_mode=0,wall_layer=None,*,metric_wall=False):
     form=tags.get("roof:shape")
     if form not in SHAPES or top-eave<.1 or poly.area<.1:return False
     poly=orient(poly,1)
@@ -112,8 +114,10 @@ def build(poly,eave,top,tags,group,face,wall=None,wall_mode=0,wall_layer=None):
                     u0=(a0[0]-a_edge[0])*dx+(a0[1]-a_edge[1])*dz
                     u1=(b0[0]-a_edge[0])*dx+(b0[1]-a_edge[1])*dz
                     v=eave if wall_layer else 0
-                    uv=[(u0,v),(u0,v+h0*delta),(u1,v+h1*delta),(u1,v)]
-                    face(gables,pts,uv,wall or col,0 if wall_layer else wall_mode,[0,1,2,0,2,3])
+                    uv=(wall_uv(pts,(a_edge,b_edge)) if metric_wall or wall_layer in BRICK_LAYERS
+                        else [(u0,v),(u0,v+h0*delta),(u1,v+h1*delta),(u1,v)])
+                    color=(255,255,255) if wall_layer in BRICK_LAYERS else (wall or col)
+                    face(gables,pts,uv,color,0 if wall_layer else wall_mode,[0,1,2,0,2,3])
     if form in ("mansard","cone","dome","pyramidal"):
         if form!="mansard" and poly.equals(poly.convex_hull):
             center=poly.centroid

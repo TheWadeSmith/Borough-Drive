@@ -4,6 +4,8 @@ from functools import lru_cache
 import math
 import os
 import csv
+from shapely import get_coordinates, get_parts
+from shapely.geometry import Polygon
 
 # Coordinates are in metres along the wall datum and above the base of the shell.
 GAP = .025
@@ -11,11 +13,21 @@ _walls = defaultdict(list)
 _building = None
 _stats = {}
 _trace = None
+_solids = None
+_owner = None
+_roof_top = None
+_base = 0.
+_blank = False
+ROOF_MARGIN = .15
+_blocked = {}
 
 
-def begin(building):
-    global _building, _stats, _trace
+def begin(building, solids=None, *, owner=None, blank=False, roof_top=None, base=0.):
+    global _building, _stats, _trace, _solids, _owner, _blank, _roof_top, _base
     _walls.clear()
+    _blocked.clear()
+    _solids, _owner, _blank = solids, owner, blank
+    _roof_top, _base = roof_top, base
     _building = building
     _stats = {"windows": 0, "withheld": {}, "reserved": {}}
     if _trace is None and os.environ.get("BOROUGH_OPENING_TRACE"):
@@ -55,7 +67,77 @@ def reserve(edge, feature, left, right, bottom, top):
     counts[feature] = counts.get(feature, 0)+1
 
 
-def window(edge, left, right, bottom, top):
+def _adjacent_spans(edge):
+    # Test the outside of the oriented facade, leaving a small registration
+    # tolerance at the wall. The projected spans can cover only part of a bay.
+    if _solids is None:
+        return ()
+    edge = tuple(map(tuple,edge))
+    if edge not in _blocked:
+        a, b = edge
+        length = math.dist(a, b)
+        dx, dz = (b[0]-a[0])/length, (b[1]-a[1])/length
+        strip = Polygon([(p[0]+dz*d, p[1]-dx*d) for p, d in
+                         ((a,.025), (b,.025), (b,.58), (a,.58))])
+        blocked = []
+        for i in _solids.query(strip, predicate="intersects"):
+            neighbor = _solids.geometries[i]
+            # Covered arcades and recessed storefronts have a deliberately
+            # inset facade inside the host footprint.
+            if neighbor is _owner and neighbor.covers(strip):
+                continue
+            for part in get_parts(strip.intersection(neighbor)):
+                if part.area < .0001:
+                    continue
+                positions = (get_coordinates(part)-(a[0],a[1])) @ (dx,dz)
+                blocked.append((max(0., float(min(positions))-.015),
+                                min(length, float(max(positions))+.015),neighbor))
+        _blocked[edge] = tuple(blocked)
+    return _blocked[edge]
+
+
+def _subtract(intervals, lo, hi):
+    return [(l, r) for start, end in intervals
+            for l, r in ((start,min(end,lo)),(max(start,hi),end)) if r>l]
+
+
+def exposed_spans(edge):
+    """Wall spans with breathing room outside, independent of mapped joinery."""
+    intervals = [(0., math.dist(*edge))]
+    for lo,hi,_ in _adjacent_spans(edge):
+        intervals = _subtract(intervals, lo, hi)
+    return intervals
+
+
+def attached(edge):
+    return bool(_adjacent_spans(edge))
+
+
+def fit_entry(edge, axis, half_width, left=0., right=None):
+    """Move an inferred entry only within its facade or established shop unit."""
+    if axis is None or not attached(edge):
+        return axis
+    right = math.dist(*edge) if right is None else right
+    pad = half_width + GAP
+    choices = [max(start+pad,min(end-pad,axis))
+               for l,r in exposed_spans(edge)
+               for start,end in [(max(l,left),min(r,right))]
+               if end-start >= 2*pad]
+    return min(choices,key=lambda u:abs(u-axis),default=None)
+
+
+def upper_photo_start(edge):
+    """A ground-obstructed wall needs a bounded roof before upper photography."""
+    blocks = _adjacent_spans(edge)
+    if not blocks or _roof_top is None:
+        return None
+    tops = [_roof_top(neighbor) for _,_,neighbor in blocks]
+    if any(h is None for h in tops):
+        return None
+    return max(2.65, max(tops)-_base+ROOF_MARGIN)
+
+
+def window(edge, left, right, bottom, top, *, observed=False):
     """Test the entire frame, including extended sills, heads and shutters."""
     key, rect = rectangle(edge, left, right, bottom, top)
     l, r, b, t = rect
@@ -63,6 +145,16 @@ def window(edge, left, right, bottom, top):
     if not conflict:
         conflict = next((feature for x,y,z,h,feature in _walls[key]
                          if l < y+GAP and r > x-GAP and b < h+GAP and t > z-GAP), None)
+    if not conflict and _blank and not observed:
+        conflict = "mapped blank wall"
+    if not conflict and (not observed or _roof_top is not None):
+        for lo,hi,neighbor in _adjacent_spans(edge):
+            if left >= hi+GAP or right <= lo-GAP:
+                continue
+            roof = _roof_top(neighbor) if observed else None
+            if not observed or roof is not None and _base+bottom < roof+ROOF_MARGIN:
+                conflict = "adjacent building"
+                break
     if conflict:
         counts = _stats.setdefault("withheld", {})
         counts[conflict] = counts.get(conflict, 0)+1
@@ -74,19 +166,18 @@ def window(edge, left, right, bottom, top):
 
 def free_span(edge, left, right, bottom, top, *, minimum_width=.42):
     """Fit an opening into the widest uninterrupted horizontal part of its own bay."""
+    if _blank:return None
     key, off, sign = axis(tuple(edge[0]), tuple(edge[1]))
     intervals = [(max(0.,left), min(math.dist(*edge),right))]
+    for lo,hi,_ in _adjacent_spans(edge):
+        intervals = _subtract(intervals, lo-GAP-.001, hi+GAP+.001)
     for x,y,b,t,_ in _walls[key]:
         if top <= b-GAP or bottom >= t+GAP:
             continue
         lo, hi = sorted(((x-off)*sign,(y-off)*sign))
         lo -= GAP+.001
         hi += GAP+.001
-        pieces = []
-        for l,r in intervals:
-            if l < lo: pieces.append((l,min(r,lo)))
-            if r > hi: pieces.append((max(l,hi),r))
-        intervals = pieces
+        intervals = _subtract(intervals, lo, hi)
     if intervals:
         l,r=max(intervals,key=lambda v:v[1]-v[0])
         if r-l >= minimum_width and window(edge,l,r,bottom,top):return l,r
