@@ -69,6 +69,9 @@ public partial class DriveHud
             Row(4,new Rect(left,top+227,sw,40),"Travel together",mode==CareerMode.Campaign?"Frederick only  ·  Campaign":net.IsHost&&net.FriendChoice.HasValue?"Friend suggested a district":"Choose destination",mode==CareerMode.Campaign);
             Row(5,new Rect(left,top+273,sw,40),"Session mode","‹  "+DriverCareer.ModeName(mode)+"  ›",guest);
             Row(6,new Rect(left,top+319,sw,40),"Sound settings","Adjust volumes");
+            float half=(sw-10)*.5f;
+            Row(7,new Rect(left,top+365,half,40),"Create area",AreaMenuStatus());
+            Row(8,new Rect(left+half+10,top+365,half,40),"Saved areas");
             hint=selected==4&&mode==CareerMode.Campaign?"Campaign stays in Downtown Frederick. Switch to Free play to explore other areas.":
                 selected==5?(guest?"The host chooses the session mode.":mode==CareerMode.Campaign?"Campaign: chapters on Downtown Frederick, its own save. Cheats are off.":
                 mode==CareerMode.FreePlay?"Free play: jobs and pay on any area, its own save. Cheats are off.":"Sandbox: no jobs or pay, every cheat available. Pauses jobs and the shift clock for everyone."):
@@ -78,7 +81,9 @@ public partial class DriveHud
             Row(2,Line(2),"Repair in place",Mathf.CeilToInt(car.Condition)+"%",car.Away);
             Row(3,Line(3),"Unstuck");Row(4,Line(4),"Fast sprint",Toggle(session.Foot.FastSprint));
             Row(5,Line(5),"Feedback strength",session.Feel.LevelName);
-            Row(6,Line(6),"Return to main menu");Row(7,Line(7),"Quit to desktop");
+            Row(6,Line(6),confirmAreaExit==6?"Cancel build and return":"Return to main menu",confirmAreaExit==6?"Select again":"");
+            Row(7,Line(7),confirmAreaExit==7?"Cancel build and quit":"Quit to desktop",confirmAreaExit==7?"Select again":"");
+            if(confirmAreaExit>=0)hint="Leaving ends the current area build. Keep driving to let it finish.";
         }else if(spawnMenu){
             for(int i=0;i<DriveCar.Models.Length;i++){
                 float cw=(sw-10)*.5f;

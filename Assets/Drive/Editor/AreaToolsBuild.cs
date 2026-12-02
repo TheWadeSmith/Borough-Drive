@@ -1,5 +1,8 @@
+using System;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
 using UnityEditor;
 using UnityEditor.Callbacks;
 
@@ -35,6 +38,7 @@ public static class AreaToolsBuild
     public static void InstallAt(string target)
     {
         Directory.CreateDirectory(target);
+        File.Delete(Path.Combine(target,"GeneratorFingerprint.txt"));
         string runtime=Path.Combine(target,"Runtime");
         if(!Directory.Exists(runtime))ZipFile.ExtractToDirectory("AreaTools/runtime.zip",runtime);
         else{
@@ -95,6 +99,29 @@ public static class AreaToolsBuild
         string fonts=Path.Combine(target,"Assets","Resources");Directory.CreateDirectory(fonts);
         File.Copy("Assets/Resources/Interface.ttf",Path.Combine(fonts,"Interface.ttf"),true);
         File.Copy("Assets/Resources/MapPlaceIcons.png",Path.Combine(fonts,"MapPlaceIcons.png"),true);
+        WriteGeneratorFingerprint(target,scripts,fonts);
+    }
+
+    static void WriteGeneratorFingerprint(string target,string scripts,string fonts){
+        using var fingerprint=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var fileHash=SHA256.Create();
+        void Include(string name,string path){
+            fingerprint.AppendData(Encoding.UTF8.GetBytes(name+"\n"));
+            using var stream=File.OpenRead(path);
+            fingerprint.AppendData(fileHash.ComputeHash(stream));
+        }
+        foreach(string folder in new[]{scripts,fonts}){
+            var files=Directory.GetFiles(folder,"*",SearchOption.AllDirectories);
+            Array.Sort(files,StringComparer.Ordinal);
+            foreach(var file in files){
+                if(file.EndsWith(".pyc",StringComparison.OrdinalIgnoreCase))continue;
+                Include(Path.GetRelativePath(target,file).Replace('\\','/'),file);
+            }
+        }
+        foreach(var archive in new[]{"AreaTools/runtime.zip","AreaTools/zstandard.zip","AreaTools/pmtiles-reader.zip"})
+            Include(archive,archive);
+        string revision=BitConverter.ToString(fingerprint.GetHashAndReset()).Replace("-","");
+        File.WriteAllText(Path.Combine(target,"GeneratorFingerprint.txt"),revision);
     }
 }
 

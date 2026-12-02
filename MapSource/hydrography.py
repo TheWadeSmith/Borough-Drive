@@ -4,7 +4,7 @@ import math
 from shapely.ops import polygonize, unary_union
 
 
-def water_areas(polygons, ways, nodes, view, roads, walks):
+def water_areas(polygons, ways, nodes, view, roads, walks, *, separate_decks=False):
     areas=[p for _,t,p in polygons if (t.get("natural")=="water" or t.get("waterway")=="riverbank") and t.get("amenity")!="fountain" and t.get("location")!="underground" and t.get("indoor")!="yes"]
     mapped=unary_union(areas)
     coasts=[]
@@ -19,7 +19,8 @@ def water_areas(polygons, ways, nodes, view, roads, walks):
         line=LineString(pts)
         if not view.intersects(line):continue
         if coast:coasts.append(line)
-        elif bridge:bridges.append(line.buffer(1.3))
+        elif bridge:
+            if not separate_decks:bridges.append(line.buffer(1.3))
         elif t.get("tunnel","no")=="no" and t.get("covered","no")=="no" and not t.get("intermittent")=="yes":
             try:width=float(t.get("width",""))
             except ValueError:width={"river":8,"canal":6,"stream":2.2}[kind]

@@ -28,9 +28,11 @@ public sealed partial class DriveTitle
             string config=Path.Combine(previewDirectory,"request.json");
             File.WriteAllText(config,JsonUtility.ToJson(request));
             string tools=ToolFolder();
-            previewProcess=Process.Start(new ProcessStartInfo(Path.Combine(tools,"Runtime","python.exe"),
+            var start=new ProcessStartInfo(Path.Combine(tools,"Runtime","python.exe"),
                 "-B -X utf8 \""+Path.Combine(tools,"MapSource","area_preview.py")+"\" \""+config+"\""){
-                WorkingDirectory=tools,UseShellExecute=false,CreateNoWindow=true});
+                WorkingDirectory=tools,UseShellExecute=false,CreateNoWindow=true};
+            AreaSourceCache.Configure(start,CacheRoot,ReuseSources,LocationCatalog.UserFolder,LocationCatalog.Folder);
+            previewProcess=Process.Start(start);
         }catch(Exception e){previewError=e.Message;}
     }
     void ClearPreview(){

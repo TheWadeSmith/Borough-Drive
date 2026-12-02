@@ -4,7 +4,7 @@ from shapely.geometry import LineString
 from shapely.strtree import STRtree
 from mapped_ground import measured_width
 
-def build(ways,nodes,view,ground,roads,group,face):
+def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None):
     walks=[]
     for tags,refs in ways.values():
         if tags.get("highway") not in ("footway","cycleway","path","steps","pedestrian") or tags.get("bridge","no")!="no" or tags.get("tunnel","no")!="no":continue
@@ -26,7 +26,22 @@ def build(ways,nodes,view,ground,roads,group,face):
                     if p.geom_type!="Point":continue
                     at=line.project(p)
                     if min(at,line.length-at)>1.2:clear.append((at,ground.height(p.x,p.y)+height))
-        knots=[(0,start),*sorted(clear),(line.length,end)]
+        if water_height is not None and water is not None and not water.is_empty:
+            # Keep the walkway clear of water on short stretches between dry landings.
+            # Ramp through the existing approach span instead of moving either portal.
+            wet = line.intersection(water)
+            for span in getattr(wet, "geoms", (wet,)):
+                if span.geom_type != "LineString" or span.is_empty or span.length < .4:
+                    continue
+                for sample in (span.interpolate(0), span.interpolate(.5, normalized=True), span.interpolate(span.length)):
+                    at = line.project(sample)
+                    if min(at, line.length - at) > .8:
+                        clear.append((at, water_height(sample.x, sample.y) + .32))
+        anchors = {0: start, line.length: end}
+        for at, height in clear:
+            baseline = start + (end - start) * at / line.length
+            anchors[at] = max(anchors.get(at, baseline), height)
+        knots = sorted(anchors.items())
         def elevation(d):
             for (a,lo),(b,hi) in zip(knots,knots[1:]):
                 if d<=b:return lo+(hi-lo)*((d-a)/max(.001,b-a))+.12

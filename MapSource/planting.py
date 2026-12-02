@@ -4,12 +4,15 @@ import json
 import math
 import random
 from collections import defaultdict, Counter
+from dataclasses import dataclass, field
+from zlib import crc32
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import numpy as np
 from PIL import Image
-from shapely.geometry import Point, LineString
+from shapely.geometry import Point, LineString, Polygon
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 from shapely.prepared import prep
 
@@ -17,9 +20,25 @@ SERVICE = "https://cicgis.org/arcgis/rest/services/LULC/chesapeakebay_landcover_
 CREDIT = "2017/18 Chesapeake Bay land cover: University of Vermont Spatial Analysis Laboratory, Chesapeake Conservancy and USGS."
 
 
-def survey(source, city, origin, scale, view):
-    if not (-81 < origin[0] < -74.5 and 36.6 < origin[1] < 43.1):
-        return None
+@dataclass(frozen=True)
+class LandCover:
+    grass: BaseGeometry = field(default_factory=Polygon)
+    woodland: BaseGeometry = field(default_factory=Polygon)
+    scrub: BaseGeometry = field(default_factory=Polygon)
+
+
+def local_random(key, x, z):
+    return random.Random(crc32(f"{key}/{x:.3f}/{z:.3f}".encode()))
+
+
+def regional_profile(origin):
+    lon,lat=origin
+    return -81<lon<-74.5 and 36.6<lat<43.1
+
+
+def survey(source, city, origin, scale, view, *, include_woody=True):
+    if not regional_profile(origin):
+        return LandCover()
     x0,z0,x1,z1=view.bounds
     bounds=(origin[0]+x0/scale[0],origin[1]+z0/scale[1],origin[0]+x1/scale[0],origin[1]+z1/scale[1])
     params=dict(bbox=",".join(f"{v:.9f}" for v in bounds),bboxSR=4326,imageSR=4326,
@@ -41,34 +60,56 @@ def survey(source, city, origin, scale, view):
             tif.write_bytes(raw);meta.write_text(json.dumps(dict(url=url,credit=CREDIT)))
         rows,cols=labels.shape
         from aerial_cover import Cover
-        return Cover.contour(labels==5,x0,z1,(x1-x0)/cols,(z1-z0)/rows)
+        def trace(code):
+            return Cover.contour(labels==code,x0,z1,(x1-x0)/cols,(z1-z0)/rows)
+        grass=trace(5)
+        if not include_woody:
+            return LandCover(grass=grass)
+        # Canopy over pavement (10–12) does not establish vegetated ground.
+        return LandCover(grass=grass,woodland=trace(3),scrub=trace(4))
     except (OSError,ValueError) as exc:
         print("Regional canopy data unavailable, using OSM planting:",exc,flush=True)
-        return None
+        return LandCover()
 
 
-def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=()):
+def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=()):
     rng=random.Random(12963)
     records=Counter()
     from surveyed_foliage import Heights
     heights=Heights(source/'vegetation-returns.npz',origin,scale)
-    mapped_safe=prep(view.difference(unary_union([roads,water,trunk_solids.buffer(.20)])))
+    reserved=list(entrance_footprints)
+    if walks is not None:
+        reserved.append(walks.buffer(.35))
+    if regional and pedestrian_clearance is not None:
+        reserved.append(pedestrian_clearance)
+    access=unary_union(reserved)
+    mapped_blockers=[roads,water,trunk_solids.buffer(.20),access]
+    if not regional and pedestrian_clearance is not None:
+        mapped_blockers.append(pedestrian_clearance)
+    mapped_safe=prep(view.difference(unary_union(mapped_blockers)))
     paths=[]
     for t,refs in ways.values():
         if t.get("highway") not in ("footway","pedestrian","cycleway","path","steps"):continue
         coords=[nodes[n] for n in refs if n in nodes]
         if len(coords)>1:paths.append(LineString(coords).buffer(1.25))
-    if pedestrian_clearance is not None:
-        mapped_safe=prep(view.difference(unary_union([roads,water,trunk_solids.buffer(.2),pedestrian_clearance])))
     hard=[p for _,t,p in polygons if t.get("amenity")=="parking" or t.get("surface") in ("asphalt","paved","concrete","paving_stones","gravel")]
-    blocked=unary_union([roads.buffer(.5),buildings.buffer(.45),water,*paths,*hard])
+    blocked=unary_union([roads.buffer(.5),buildings.buffer(.45),water,access,*paths,*hard])
     safe=prep(view.difference(blocked))
     interior=prep(view.difference(blocked.buffer(1.55)))
     beds=prep(unary_union([p for _,t,p in polygons if t.get("landuse")=="flowerbed" or t.get("garden:type")=="flower_garden"]))
     lawn=prep(green);bins=defaultdict(list)
+    forest_cover=prep(woodland if woodland is not None else Polygon())
+
+    def regional_form(site, randomizer, reason):
+        if forest_cover.covers(site):
+            return randomizer.choices(("shade","small","conifer"),(72,12,16))[0]
+        if reason in ("rowEstimates","mappedTrees","surveyTrees","censusTrees"):
+            return randomizer.choices(("shade","small"),(68,32))[0]
+        return randomizer.choices(("shade","small","conifer"),(63,30,7))[0]
 
     def crown(x,z,base,top,radius,layer):
-        batch=group(layer,(x,z),False);phase=rng.random()*math.tau
+        r=local_random(layer,x,z) if regional else rng
+        batch=group(layer,(x,z),False);phase=r.random()*math.tau
         rings=[]
         for t,r,twist in [(0,.39,0),(.30,1,0),(.70,.83,.2),(1,.28,.35)]:
             rings.append([(x+math.cos(phase+j*math.tau/7+twist)*r*radius,base+(top-base)*t,
@@ -86,7 +127,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                 (x,y,z,radius,a),(ex,ey,ez,radius*.27,a),(ex,ey,ez,radius*.27,b),(x,y,z,radius,b))]
             face(batch,coords,[(0,0),(0,1),(1,1),(1,0)],(87,77,60),22,[0,1,2,0,2,3])
 
-    def tree(x,z,t,reason):
+    def tree(x,z,t,reason,identifier=None):
         q=Point(x,z);key=(math.floor(x/8),math.floor(z/8))
         identified=reason in ("mappedTrees","surveyTrees","censusTrees")
         if not (mapped_safe if identified else safe).covers(q):return
@@ -94,29 +135,50 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         for i in range(-1,2):
             for j in range(-1,2):
                 if any(math.hypot(x-a,z-b)<separation for a,b in bins.get((key[0]+i,key[1]+j),())):return
-        bins[key].append((x,z));records[reason]+=1
-        needle=t.get("leaf_type")=="needleleaved" or t.get("genus","").lower() in ("pinus","picea","abies","pseudotsuga","cedrus","cupressus","juniperus")
-        h=max(3.5,min(23,number(t.get("height"),rng.uniform(6.5,11.4))))
-        width=max(1.8,min(14,number(t.get("diameter_crown"),h*rng.uniform(.45,.80))))
+        r=rng
+        if regional:
+            if identifier:
+                r=local_random(identifier,0,0)
+            else:
+                r=local_random("tree",round((origin[0]+x/scale[0])*400000),round((origin[1]+z/scale[1])*400000))
+        genus=(t.get("genus") or t.get("species","")).split(" ")[0].lower()
+        leaf=t.get("leaf_type")
+        form=regional_form(q,r,reason) if regional and not (leaf or genus) else "shade"
+        needle_genus=genus if regional else t.get("genus","").lower()
+        needle=leaf=="needleleaved" or needle_genus in ("pinus","picea","abies","pseudotsuga","cedrus","cupressus","juniperus") or form=="conifer"
+        span=(6.5,11.4)
+        if regional:
+            span=(5,8) if form=="small" else (10,17) if forest_cover.covers(q) else (7.5,13)
+        h=max(3.5,min(23,number(t.get("height"),r.uniform(*span))))
+        width_range=(.45,.80)
+        if regional:
+            width_range=(.36,.56) if needle else (.50,.78)
+        width_ratio=r.uniform(*width_range)
+        width=max(1.8,min(14,number(t.get("diameter_crown"),h*width_ratio)))
         stem=max(.11,min(.66,number(t.get("circumference"),h*.14)/math.tau))
-        base=h*(.26 if needle else rng.uniform(.34,.46))
+        if regional and not (mapped_safe if identified else safe).covers(q.buffer(stem+.08)):return
+        bins[key].append((x,z));records[reason]+=1
+        base=h*(.26 if needle else r.uniform(.34,.46))
+        near_walk=regional and walks is not None and walks.dwithin(q,width*.55)
+        if near_walk:base=max(base,2.65)
         solid("Tree trunks",q.buffer(stem,quad_segs=2),-.10,base+h*.28,(94,79,63),22,wall_layer="District finish bark" if pedestrian_clearance is not None else None)
         # The detailed branch mesh fades earlier than the canopy. Keep the tapered
         # central stem through the upper leaf clusters at both crown detail levels.
         branch((x,base+h*.20,z),(x,h*.91,z),stem*.72,"Tree crown supports")
-        angle=rng.random()*math.tau
+        angle=r.random()*math.tau
         for j in range(5):
             a=angle+j*2.40
-            branch((x,base*.75+j*h*.047,z),(x+width*.29*math.cos(a),base+h*(.18+j*.048),z+width*.29*math.sin(a)),stem*.58)
+            branch_start=base if near_walk else base*.75
+            branch((x,branch_start+j*h*.047,z),(x+width*.29*math.cos(a),base+h*(.18+j*.048),z+width*.29*math.sin(a)),stem*.58)
         layer="Tree canopies conifer" if needle else "Tree canopies broadleaf"
-        genus=(t.get("genus") or t.get("species","")).split(" ")[0].lower()
         fine=genus in ("fraxinus","gleditsia","sorbus","betula","larix","pinus") or (not genus and int(abs(x*3+z*7))%4==0)
         if pedestrian_clearance is not None and fine:layer+=" fine"
         crown(x,z,base,h,width*.5,layer)
         return True
 
-    for n,t in node_tags.items():
-        if t.get("natural")=="tree" and tree(*nodes[n],t,"mappedTrees") and locations is not None:
+    tagged_nodes=sorted(node_tags.items()) if regional else node_tags.items()
+    for n,t in tagged_nodes:
+        if t.get("natural")=="tree" and tree(*nodes[n],t,"mappedTrees","node/"+n) and locations is not None:
             x,z=nodes[n];locations.append(dict(x=round(x,3),z=round(z,3),source="OpenStreetMap",id="node/"+n))
     for q,row in street_trees:
         species=row.get("spc_latin") or ""
@@ -142,12 +204,22 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         for x,z,h in photo.crown_peaks(surface,ground):
             if tree(x,z,{"height":str(h)},"estimatedCrownCenters") and locations is not None:
                 locations.append(dict(x=round(x,3),z=round(z,3),source="Inferred crown center from NAIP vegetation and elevated LiDAR returns"))
-    for t,refs in ways.values():
+    tagged_ways=sorted(ways.items()) if regional else ways.items()
+    for way,(t,refs) in tagged_ways:
         hedge=t.get("barrier")=="hedge"
         if not hedge and t.get("natural")!="tree_row":continue
         coords=[nodes[n] for n in refs if n in nodes]
         if len(coords)<2:continue
-        line=LineString(coords).intersection(view).difference(blocked)
+        alignment=LineString(coords)
+        if regional and not hedge:
+            # Stable chainage even if the view clips the mapped row.
+            for index,d in enumerate(np.arange(3,alignment.length,9)):
+                q=alignment.interpolate(d)
+                identifier=f"way/{way}/tree/{index}"
+                if tree(q.x,q.y,t,"rowEstimates",identifier) and locations is not None:
+                    locations.append(dict(x=round(q.x,3),z=round(q.y,3),id=identifier,source="OpenStreetMap tree row; position inferred"))
+            continue
+        line=alignment.intersection(view).difference(blocked)
         for segment in getattr(line,"geoms",[line]):
             if segment.geom_type!="LineString" or segment.length<1:continue
             if hedge:
@@ -160,16 +232,20 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                     if safe.covers(q.buffer(r)):crown(q.x,q.y,.18,h*.94,r*.86,"Shrub crowns")
                 records["hedges"]+=1
     x0,z0,x1,z1=view.bounds
-    for poly in (p for _,t,p in polygons if t.get("natural")=="scrub" or t.get("landuse")=="shrubbery"):
+    scrub_areas=[p for _,t,p in polygons if t.get("natural")=="scrub" or t.get("landuse")=="shrubbery"]
+    if regional and scrub is not None:
+        scrub_areas=list(getattr(scrub,"geoms",(scrub,)))
+    for poly in scrub_areas:
         patch=poly.intersection(view).difference(blocked)
         if patch.is_empty:continue
         xlo,zlo,xhi,zhi=patch.bounds
         for x in np.arange(xlo+1,xhi,4):
             for z in np.arange(zlo+1,zhi,4):
-                a,b=x+rng.uniform(-.85,.85),z+rng.uniform(-.85,.85)
-                radius=rng.uniform(.58,.95)
+                r=local_random("scrub",x,z) if regional else rng
+                a,b=x+r.uniform(-.85,.85),z+r.uniform(-.85,.85)
+                radius=r.uniform(.58,.95)
                 if patch.covers(Point(a,b).buffer(radius,quad_segs=3)):
-                    crown(a,b,.15,rng.uniform(.72,1.30),radius,"Shrub crowns")
+                    crown(a,b,.15,r.uniform(.72,1.30),radius,"Shrub crowns")
                     records["shrubPatches"]+=1
     for key,edge,doors in foundations:
         a,b=edge;length=math.dist(a,b)
@@ -178,9 +254,11 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         for u in np.arange(1.15,length-.8,1.9):
             if any(abs(u-door)<1.65 for door in doors):continue
             x=a[0]+dx*u+dz*1.45;z=a[1]+dz*u-dx*1.45
-            radius=.48+.15*rng.random();foot=Point(x,z).buffer(radius)
+            r=local_random(key,x,z) if regional else rng
+            if regional and r.random()<.25:continue
+            radius=.48+.15*r.random();foot=Point(x,z).buffer(radius)
             if safe.covers(foot) and lawn.covers(foot):
-                crown(x,z,.16,.70+.23*rng.random(),radius,"Shrub crowns foundation")
+                crown(x,z,.16,.70+.23*r.random(),radius,"Shrub crowns foundation")
                 records["inferredFoundationShrubs"]+=1
     if pedestrian_clearance is not None:
         for _,t,p in polygons:
@@ -205,16 +283,35 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                             face(batch,[(q.x+dx,.38,q.y+dz),(q.x+dx*1.5-dz*.4,.46,q.y+dz*1.5+dx*.4),(q.x+dx*1.7,.46,q.y+dz*1.7),(q.x+dx*1.5+dz*.4,.46,q.y+dz*1.5-dx*.4)],[(0,0),(0,1),(1,1),(1,0)],tone,0,[0,2,1,0,3,2,0,1,2,0,2,3])
                         records["floweringClumps"]+=1
     if woodland is not None and not woodland.is_empty:
+        if regional:
+            for patch in getattr(woodland,"geoms",(woodland,)):
+                # The regular woodland grid can skip small roadside canopy patches.
+                if not 12<=patch.area<=75:continue
+                viable=patch.buffer(-.75).difference(blocked)
+                if viable.is_empty:continue
+                site=viable.representative_point()
+                identifier=f"canopy/{site.x:.2f}/{site.y:.2f}"
+                if tree(site.x,site.y,{},"smallCanopyEstimates",identifier) and locations is not None:
+                    locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identifier,source="Mapped or surveyed canopy; trunk inferred"))
         forest=prep(woodland.difference(blocked.buffer(2)))
         left,bottom,right,top=woodland.bounds
-        for gx in np.arange(left+3,right,9.5):
-            for gz in np.arange(bottom+3,top,9.5):
-                x,z=gx+rng.uniform(-2.1,2.1),gz+rng.uniform(-2.1,2.1)
+        spacing=7.5 if regional else 9.5
+        start_x=math.floor(left/spacing)*spacing if regional else left+3
+        start_z=math.floor(bottom/spacing)*spacing if regional else bottom+3
+        for gx in np.arange(start_x,right,spacing):
+            for gz in np.arange(start_z,top,spacing):
+                r=local_random("woodland",gx,gz) if regional else rng
+                x,z=gx+r.uniform(-2.1,2.1),gz+r.uniform(-2.1,2.1)
                 if not forest.covers(Point(x,z)):continue
-                tag={"leaf_type":"needleleaved"} if climate in ("NZ","CA","NO","SE","FI") and rng.random()<.26 else {}
+                tag={"leaf_type":"needleleaved"} if climate in ("NZ","CA","NO","SE","FI") and r.random()<.26 else {}
                 if tree(x,z,tag,"woodlandEstimates") and locations is not None:
-                    locations.append(dict(x=round(x,3),z=round(z,3),source="Mapped woodland or ESA WorldCover; individual tree inferred"))
+                    record=dict(x=round(x,3),z=round(z,3),source="Mapped woodland or ESA WorldCover; individual tree inferred")
+                    if regional:
+                        record.update(id=f"woodland/{gx:.2f}/{gz:.2f}",source="Mapped or surveyed woodland; individual tree inferred")
+                    locations.append(record)
     # Short, clustered blades only on vegetated ground. No per-blade scripts or colliders.
+    if regional:
+        x0,z0,x1,z1=view.bounds
     tuft_spacing=max(3.4,math.sqrt(green.area/10000))
     for x in np.arange(x0+1,x1,tuft_spacing):
         for z in np.arange(z0+1,z1,tuft_spacing):

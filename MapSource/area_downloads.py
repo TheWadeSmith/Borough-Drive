@@ -87,7 +87,8 @@ def cached(path, days):
 
 
 def save_cache(path, data, info):
-    if not path:
+    budget = 160 * 1024 * 1024
+    if not path or len(data) >= budget:
         return
     tmp = None
     try:
@@ -100,12 +101,21 @@ def save_cache(path, data, info):
         os.replace(tmp, path)
         # Multiple players may share this cache. Published entries are immutable
         # during reads and writers use separate temporary files.
-        entries = sorted(((p.stat().st_mtime,p.stat().st_size,p) for p in path.parent.glob("*.cache")), reverse=True)
+        entries = []
+        for item in path.parent.glob("*.cache"):
+            try:
+                stat = item.stat()
+                entries.append((stat.st_mtime, stat.st_size, item))
+            except FileNotFoundError:
+                continue
         size = 0
-        for _, length, old in entries:
+        for _, length, old in sorted(entries, reverse=True):
             size += length
-            if size > 160*1024*1024:
-                old.unlink(missing_ok=True)
+            if size > budget:
+                try:
+                    old.unlink(missing_ok=True)
+                except PermissionError:
+                    continue
     except OSError:
         pass  # A read-only or full cache must not stop a build.
     finally:
@@ -117,6 +127,8 @@ def save_cache(path, data, info):
 
 
 def cache_entry(url):
+    if os.getenv("BOROUGH_AREA_CACHE_DISABLED") == "1":
+        return None
     folder = os.getenv("BOROUGH_AREA_CACHE")
     if not folder and os.getenv("LOCALAPPDATA"):
         folder = str(Path(os.environ["LOCALAPPDATA"])/"Borough Drive"/"AreaDownloads")

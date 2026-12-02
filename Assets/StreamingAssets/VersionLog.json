@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.10",
+      "title": "Create Area in the background",
+      "notes": [
+        "Open World while driving to create an area. Keep exploring while it builds, then stay where you are or open the new district from Saved Areas.",
+        "Generated Mid-Atlantic streets use regional brick rowhouses, porch-front homes and corner shops. Neighboring unpainted brick fronts can share a finish, with brickwork drawn at the same scale on walls and window reveals.",
+        "Generated streets have clearer curb edges and openings at crossings and driveways. Creek footbridges carry their walking paths over the water.",
+        "Mid-Atlantic planting uses land cover and street clearances to place woodland, yard trees and shrubs."
+      ]
+    },
+    {
       "version": "1.23.9",
       "title": "Officers can go down",
       "notes": [

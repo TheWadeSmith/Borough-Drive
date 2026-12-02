@@ -9,16 +9,17 @@ public sealed class PadTextEntry : MonoBehaviour
     public static bool Open=>current;
     string caption,value;
     int limit,key;
-    bool upper;
+    bool upper,path;
     Action<string> submit;
     GUIStyle title,copy,keyStyle,field;
     const int Columns=10;
     const string letters="1234567890qwertyuiopasdfghjkl'zxcvbnm-.,";
-    const int Count=45;
-    public static void Edit(GameObject owner,string label,string value,int limit,Action<string> done){
+    const string pathKeys=":\\/_%";
+    int BottomCount=>path?5+pathKeys.Length:5;
+    public static void Edit(GameObject owner,string label,string value,int limit,Action<string> done,bool path=false){
         if(current)return;
         current=owner.AddComponent<PadTextEntry>();
-        current.caption=label;current.value=value;current.limit=limit;current.submit=done;
+        current.caption=label;current.value=value;current.limit=limit;current.submit=done;current.path=path;
         BoroughPad.Consume();
     }
     void Finish(bool apply){
@@ -29,10 +30,10 @@ public sealed class PadTextEntry : MonoBehaviour
     void Erase(){if(value.Length>0)value=value.Substring(0,value.Length-1);}
     string KeyLabel(int i){
         if(i<letters.Length){string c=letters[i].ToString();return upper?c.ToUpperInvariant():c;}
-        return i switch {40=>"Shift",41=>"Space",42=>"Erase",43=>"Clear",_=>"Done"};
+        return i switch {40=>"Shift",41=>"Space",42=>"Erase",43=>"Clear",44=>"Done",_=>pathKeys[i-45].ToString()};
     }
     void SelectKey(int i){
-        if(i<40){Add(KeyLabel(i));return;}
+        if(i<40||i>=45){Add(KeyLabel(i));return;}
         switch(i){case 40:upper=!upper;break;case 41:Add(" ");break;case 42:Erase();break;case 43:value="";break;case 44:Finish(true);break;}
     }
     void Update(){
@@ -44,8 +45,8 @@ public sealed class PadTextEntry : MonoBehaviour
         if(p?.buttonNorth.wasPressedThisFrame==true)Add(" ");
         var d=BoroughPad.Step;
         int row=key/Columns,col=key%Columns;
-        if(d.y!=0){int next=(row-d.y+5)%5;key=next*Columns+(next==4?Mathf.Min(col,4):col);}
-        if(d.x!=0){int n=row==4?5:10;key=row*10+(col+d.x+n)%n;}
+        if(d.y!=0){int next=(row-d.y+5)%5;key=next*Columns+Mathf.Min(col,(next==4?BottomCount:Columns)-1);}
+        if(d.x!=0){int n=row==4?BottomCount:Columns;key=row*10+(col+d.x+n)%n;}
         if(BoroughPad.Confirm)SelectKey(key);
     }
     void OnGUI(){
@@ -67,8 +68,8 @@ public sealed class PadTextEntry : MonoBehaviour
         GlassPanel.Draw(new Rect(0,0,660,430),null,18);
         GUI.Label(new Rect(24,10,605,37),caption,title);
         value=GUI.TextField(new Rect(24,53,612,39),value,limit,field);
-        for(int i=0;i<Count;i++){
-            int row=i/Columns;float cell=row==4?120:60;
+        for(int i=0;i<4*Columns+BottomCount;i++){
+            int row=i/Columns;float cell=row==4?600f/BottomCount:60;
             Rect r=new(27+(i%Columns)*cell,106+row*48,cell-4,42);
             GlassPanel.Round(r,i==key?new Color(.21f,.49f,.60f,.92f):new Color(.28f,.42f,.52f,.50f),7);
             if(i==key)GlassPanel.Round(new Rect(r.x+6,r.yMax-4,r.width-12,2),GlassPanel.Gold,1);

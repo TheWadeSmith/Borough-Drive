@@ -22,6 +22,7 @@ public class DriveLocation
     [NonSerialized] public AssetBundle pack;
     [NonSerialized] internal string bundlePath;
     [NonSerialized] internal byte[] digest;
+    [NonSerialized] internal string savedRequestKey;
     [NonSerialized] internal bool sharedCopy;
     internal string SourcePath=>area?.path??bundlePath;
     internal bool Shareable=>area!=null||LocationCatalog.KnownBundle(digest);
@@ -35,6 +36,7 @@ public static class LocationCatalog
     static List<DriveLocation> list;
     public static string Folder=>Path.GetFullPath(Path.Combine(Application.dataPath,"..","Locations"));
     internal static string CheckUserFolder;
+    internal static int Revision {get;private set;}
     public static string UserFolder=>CheckUserFolder??Path.Combine(Application.persistentDataPath,"Locations");
     public static string DiscoveryNotice {get;private set;}
     public static IReadOnlyList<DriveLocation> All{
@@ -98,8 +100,31 @@ public static class LocationCatalog
             d.key=ContentKey(digest);d.digest=digest;d.bundlePath=file;d.pack=bundle;AddArea(d,shared);
         }catch{if(bundle)bundle.Unload(true);throw;}
     }
-    public static DriveLocation ReadArea(string file,byte[] verifiedDigest=null){
+    static void CheckAreaSize(string file){
         if(new FileInfo(file).Length>16L*1024*1024*1024)throw new InvalidDataException("Location package exceeds 16 GiB");
+    }
+    internal static byte[] AreaDigest(string file){
+        CheckAreaSize(file);
+        return FileDigest(file);
+    }
+    [Serializable] sealed class SavedRequest {public string reuseKey;}
+    internal static DriveLocation FindSavedRequest(string key){
+        if(string.IsNullOrEmpty(key))return null;
+        foreach(var location in All){
+            if(location.savedRequestKey==key&&IsUserArea(location)&&File.Exists(location.area.path))return location;
+        }
+        return null;
+    }
+    internal static byte PublishArea(DriveLocation location,string stage,DriveLocation replacement){
+        if(replacement!=null)return ReplaceArea(replacement,location,stage);
+        string path=Path.Combine(UserFolder,location.id+".borougharea");
+        File.Move(stage,path);
+        location.area.path=path;
+        try{return AddArea(location);}
+        catch{File.Move(path,stage);location.area.path=stage;throw;}
+    }
+    public static DriveLocation ReadArea(string file,byte[] verifiedDigest=null){
+        CheckAreaSize(file);
         using var archive=System.IO.Compression.ZipFile.OpenRead(file);
         // The largest town can include 16,384 geometry pages plus shared assets and source records.
         const int maxArchiveEntries=16384+128;
@@ -109,15 +134,26 @@ public static class LocationCatalog
         if(d==null||d.schema!=1||string.IsNullOrEmpty(d.id)||!System.Text.RegularExpressions.Regex.IsMatch(d.id,@"^[a-z][a-z0-9-]{1,47}$")||
             string.IsNullOrWhiteSpace(d.name)||d.name.Length>64||d.region==null||d.region.Length>100||
             d.columns<1||d.columns>5||d.rows<1||d.rows>5||d.perZone<1||d.perZone>100)throw new InvalidDataException("Invalid area manifest");
+        d.savedRequestKey=ReadSavedRequestKey(archive);
         d.digest=verifiedDigest??FileDigest(file);d.key=ContentKey(d.digest);
         d.area=new GeneratedArea(file);return d;
+    }
+    static string ReadSavedRequestKey(System.IO.Compression.ZipArchive archive){
+        if(archive.GetEntry("Sources/location.json")==null)return null;
+        try{
+            var request=JsonUtility.FromJson<SavedRequest>(System.Text.Encoding.UTF8.GetString(
+                GeneratedArea.Read(archive,"Sources/location.json",65536)));
+            return request?.reuseKey;
+        }catch(Exception error) when(error is IOException||error is InvalidDataException||error is ArgumentException){
+            return null;
+        }
     }
     public static byte RegisterArea(string file){
         return AddArea(ReadArea(file));
     }
     public static byte AddArea(DriveLocation d,bool shared=false){
         if(list.Count>=255||list.Exists(e=>(!shared&&!e.sharedCopy&&e.id==d.id)||e.key==d.key))throw new InvalidDataException("Duplicate area or district limit reached");
-        d.sharedCopy=shared;list.Add(d);return (byte)(list.Count-1);
+        d.sharedCopy=shared;list.Add(d);Revision++;return (byte)(list.Count-1);
     }
     public static bool IsUserArea(DriveLocation location){
         if(location?.area==null)return false;
@@ -131,13 +167,13 @@ public static class LocationCatalog
             throw new InvalidDataException("The saved location changed. Open Saved areas again.");
         File.Replace(stage,old.area.path,null);
         next.area.path=old.area.path;
-        list[index]=next;old.area.Release();
+        list[index]=next;Revision++;old.area.Release();
         return (byte)index;
     }
     public static void DeleteArea(DriveLocation old){
         if(!IsUserArea(old)||!list.Contains(old))throw new InvalidDataException("Choose a saved player area.");
         File.Delete(old.area.path);
-        list.Remove(old);old.area.Release();
+        list.Remove(old);Revision++;old.area.Release();
     }
     public static byte Next(byte id)=>(byte)((id+1)%All.Count);
     public static int ByKey(ulong key){for(int i=0;i<All.Count;i++)if(All[i].key==key)return i;return -1;}

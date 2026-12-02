@@ -115,6 +115,49 @@ def design(use, retail, tags, historic, lot, assessment, edges, doors, floors, h
     return record,plans
 
 
+BRICK_FIELD = "commonbrick"
+WOOD_SIDING = frozenset(("wood", "weatherboard", "clapboard", "siding", "vinyl"))
+
+
+def mid_atlantic_home(use, retail, surface, edges, height):
+    """Choose one ordinary frontage from footprint and street-face evidence."""
+    street = [edge for edge, (front, party) in edges.items()
+              if front and not party and math.dist(*edge) >= 3.8]
+    if not street or not 4.4 <= height <= 16:
+        return None
+    primary = max(street, key=lambda edge: math.dist(*edge))
+    width = math.dist(*primary)
+    if not 3.8 <= width <= 15:
+        return None
+    shared = any(party for _, party in edges.values())
+    if retail:
+        if surface not in ("", "brick") or height < 5.4:
+            return None
+        ax, az = (primary[1][i] - primary[0][i] for i in (0, 1))
+        corner = any(
+            min(math.dist(a, b) for a in primary for b in edge) <= .4
+            and abs(ax * (edge[1][1] - edge[0][1]) - az * (edge[1][0] - edge[0][0]))
+                >= .65 * width * math.dist(*edge)
+            for edge in street
+        )
+        if not corner:
+            return None
+        family = "brick corner shop-house"
+    elif use not in ("terrace", "townhouse", "row_house", "house", "residential", "detached", "semidetached_house"):
+        return None
+    elif shared and surface in ("", "brick") and width <= 9.6 and height >= 5.1:
+        family = "brick rowhouse"
+    elif not shared and (surface in WOOD_SIDING or not surface) and width >= 5.2 and height <= 10.7:
+        family = "clapboard porch house"
+    else:
+        return None
+    return dict(family=family, source="Mid-Atlantic footprint and street-face inference", confidence="inferred")
+
+
+def mid_atlantic_row(span, material):
+    return max(2, min(4, round(span / 2.2))), "transom", "box", "", material, False
+
+
 @lru_cache(maxsize=1)
 def profiles():
     return json.loads((Path(__file__).with_name("RegionalKits")/"elevation-parts.json").read_text())
