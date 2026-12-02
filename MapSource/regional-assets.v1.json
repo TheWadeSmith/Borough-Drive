@@ -1,5 +1,60 @@
 {
   "assets": {
+    "detail.broadleaf-crown-fork": {
+      "engineId": "broadleaf_crown_fork",
+      "files": [
+        "RegionalKits/ReviewedDecorations/meshes.json"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "source": "MapSource/planting.py:branch",
+        "sourceType": "project-authored"
+      },
+      "role": "near-broadleaf-branches",
+      "surfaceIds": [
+        "bark"
+      ],
+      "triangles": 30
+    },
+    "detail.chesapeake-shop-fascia": {
+      "engineId": "chesapeake_shop_fascia",
+      "files": [
+        "RegionalKits/ReviewedDecorations/meshes.json"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "source": "RegionalKits/Baltimore/meshes.json",
+        "sourceSHA256": "e3bffa86a731c6964afd27f0df2cf7cb20ba1d557c9b2ec1dc4753fbeeddb944",
+        "sourceType": "project-authored"
+      },
+      "role": "shop-fascia",
+      "surfaceIds": [
+        "chesapeaketrim"
+      ],
+      "triangles": 60
+    },
+    "detail.plain-mid-atlantic-shop-fascia": {
+      "engineId": "plain_mid_atlantic_shop_fascia",
+      "files": [
+        "RegionalKits/ReviewedDecorations/meshes.json"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "source": "Original plain Chesapeake storefront rail; inferred regional form",
+        "sourceType": "project-authored"
+      },
+      "role": "shop-fascia",
+      "surfaceIds": [
+        "chesapeaketrim"
+      ],
+      "triangles": 12
+    },
     "material.bevelsiding": {
       "engineId": "bevelsiding",
       "files": [
@@ -581,6 +636,7 @@
     "mid-atlantic.wood-wall": "material.bevelsiding"
   },
   "files": {
+    "RegionalKits/ReviewedDecorations/meshes.json": "6a51193a8c0257b5831083d05af17a9d16379ef0457e138d034e1701de0acddc",
     "RegionalKits/ReviewedProps/meshes.json": "d826d973f9826538b3c3639c00f932d730bba3be68006c4295286185af757212",
     "RegionalKits/SiteStructures/meshes.json": "99cc433be312282c9c3762fafef69c6329a1f5ea1f807e84c33d1589c1865684",
     "StreetFinishes/bevelsiding-color.png": "2826ee2fabc85c5f7105adb0256064e1f845d7b4b4f7559603e1a7629709d80b",
@@ -603,6 +659,6 @@
     "regional_commonbrick.py": "96d6c0ba7b772d79243ca870105fd41e71c8cafc0d3e9e1eb5c3182df4309e0b",
     "street_objects.py": "84d9a3c1b79780a7bb1648689e76859aefd3e2f09792811b12a1733e81b57afc"
   },
-  "revision": 2,
+  "revision": 3,
   "schema": 1
 }

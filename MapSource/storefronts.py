@@ -149,7 +149,8 @@ def collect(root,res,play,buildings,roads,node_tags,nodes,ways,all_polys,ground,
         if building[0]=="1050341484" and mark=="Q5911596":mark="indigo-water"
         sign=dict(x=round(p.x,3),z=round(p.y,3),y=round(ground.height(building[2].centroid.x,building[2].centroid.y)+(3.34 if name=="ACNB Bank" else 3.15),3),
                   nx=round(nx,6),nz=round(nz,6),w=round(width,3),building=building[0],edge=edge,
-                  tenant=name,tenantAddress=item.get("address",""),mark=mark,kind=t.get("tourism") or t.get("amenity") or t.get("shop","shop"))
+                  tenant=name,tenantAddress=item.get("address",""),sourceOsm=item["osm"],
+                  mark=mark,kind=t.get("tourism") or t.get("amenity") or t.get("shop","shop"))
         if building[0] in ("1050341484","278076359"):
             a,b=edge;span=math.dist(a,b);indigo=building[0]=="1050341484"
             along=.70 if indigo else .30;depth=1.30 if indigo else .19

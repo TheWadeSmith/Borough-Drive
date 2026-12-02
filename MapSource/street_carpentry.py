@@ -312,7 +312,7 @@ def byerly_upper(edge,top,group,face):
         kit.block(a,b,top-.10,top+.045,-.10,.45,trim)
     return len(axes)*2
 
-def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None):
+def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,reviewed_trim=None):
     kit=Elevation(edge,group,face);box=kit.block;span=kit.span
     top=min(3.58,height-.32); frame="ivoryenamel" if joinery=="pale divided" else "shopframe";glazing=((50,73,77),23)
     if span<4.3 or top<2.95:return False
@@ -360,7 +360,11 @@ def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None):
             box(start,end,top-1.00,top-.92,-.72,-.60,frame)
     box(0,span,top-.48,top-.14,-.91,.19,frame)
     box(0,span,top-.14,top+.04,-.15,.48,"weathertrim")
-    if library:library.fascia(kit,top-.19)
+    if reviewed_trim and door is not None and top >= 3.25:
+        from reviewed_art import SHOP_FASCIA_BACKING_DEPTH, emit_fascia
+        triangles,datum=reviewed_trim
+        emit_fascia(kit,datum,triangles,SHOP_FASCIA_BACKING_DEPTH)
+    elif library:library.fascia(kit,top-.19)
     else:kit.section("drip_cap",0,span,top,.28)
     if roof_trim and height>top+2.4:
         box(0,span,height-.29,height-.13,.01,.33,frame)
