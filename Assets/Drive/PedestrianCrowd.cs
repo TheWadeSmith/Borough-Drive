@@ -231,8 +231,8 @@ public class PedestrianCrowd : MonoBehaviour
     int ZoneAt(Vector3 pos)=>Mathf.Clamp((int)((pos.z+Session.Map.halfZ)/ZoneDepth),0,Rows-1)*Columns+
         Mathf.Clamp((int)((pos.x+Session.Map.halfX)/ZoneWidth),0,Columns-1);
     public int EjectedOutfit(int slot,Vector3 position)=>((neighborhoods==null?0:ZoneAt(position)*PerZone)+slot)%Outfits.Length;
-    public void ReleaseDriver(Vector3 position,float yaw,int outfit,Vector3 carPosition,bool fleeing=false){
-        if(Guest)return;
+    public CityWalker ReleaseDriver(Vector3 position,float yaw,int outfit,Vector3 carPosition,bool fleeing=false){
+        if(Guest)return null;
         int start=neighborhoods==null?0:ZoneAt(position)*PerZone;
         int end=neighborhoods==null?Count:start+PerZone;
         CityWalker best=null;float furthest=-1;
@@ -242,7 +242,8 @@ public class PedestrianCrowd : MonoBehaviour
             if(Session.Link.Peer)d=Mathf.Min(d,(p.transform.position-Session.Link.Peer.DriverPosition).sqrMagnitude);
             if(d>furthest){best=p;furthest=d;}
         }
-        if(best)best.ReturnFromCar(position,yaw,carPosition,fleeing);
+        if(best&&!best.ReturnFromCar(position,yaw,carPosition,fleeing))best=null;
+        return best;
     }
     public void RequestHit(int id){if(Guest)pendingHit=id;}
     public ushort ConsumeHit(){ushort b=(ushort)(pendingHit+1);pendingHit=-1;return b;}

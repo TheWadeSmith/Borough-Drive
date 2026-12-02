@@ -134,7 +134,7 @@ public sealed partial class DriverCareer
         c.lastSeen=at;c.lost=0;c.returnFireUntil=Time.time+2.2f;c.severity=3;c.identified=true;
         if(c.state==CareerHeat.Pursuit||c.state==CareerHeat.Backup)return;
         if(c.state==CareerHeat.Clear){c.id=++shift.serial;c.shotSerial=0;}
-        c.reason="Person shot";c.state=CareerHeat.Pursuit;c.phase=c.stationary=0;c.nextShot=Time.time;
+        c.reason=PersonShotReason;c.state=CareerHeat.Pursuit;c.phase=c.stationary=0;c.nextShot=Time.time;
         c.settled=c.cooperating=c.final=c.cruiserWreck=false;c.incident=at;
         c.Announce("Armed pursuit · Person shot · Stop to surrender","flight");
         shift.Account(key).offers.Clear();RequestEarlyExit(key);Save();
@@ -277,7 +277,8 @@ public sealed partial class DriverCareer
         }else if(c.lost>=6&&(Vector3.Distance(eyes,c.lastSeen)<30||c.lost>35)){
             c.state=CareerHeat.Search;DropUnit(key+"-backup");c.backupSlot=-1;c.phase=0;c.stationary=0;c.Announce("Search · Police lost contact","investigate");
         }else if(c.state==CareerHeat.Pursuit&&session.Traffic.FindPatrol(pos)>=0&&c.phase>=18&&c.severity>=2&&!shift.cases.Exists(other=>other!=c&&other.state>=CareerHeat.Signal)){
-            c.state=CareerHeat.Backup;c.backupSlot=session.Traffic.FindPatrol(pos);c.Announce("Pursuit · Backup responding","flight");
+            c.state=CareerHeat.Backup;c.backupSlot=session.Traffic.FindPatrol(pos);
+            c.Announce(c.reason==OfficerDownReason?"Officer down · Backup responding · Stop to surrender":"Pursuit · Backup responding","flight");
         }
         if(c.state==CareerHeat.Backup){
             if(session.Traffic.PatrolAvailable(c.backupSlot)){
@@ -288,8 +289,8 @@ public sealed partial class DriverCareer
         OfficerInPursuit(key,c,u,pos,speed,sight,dt);
         if(c.state==CareerHeat.Clear)return;
         // Fire only at confirmed flight or an armed suspect; a suspect who stops is approached instead.
-        bool flight=speed>1.2f,armed=c.reason=="Person shot"||Time.time<c.returnFireUntil;
-        c.officerArmed=c.state!=CareerHeat.Search&&(flight||armed);
+        bool flight=speed>1.2f;
+        c.officerArmed=c.state!=CareerHeat.Search&&(flight||Armed(c));
         float range=Vector3.Distance(eyes,pos);
         if(sight&&c.officerArmed&&range<(c.officerOut?40:52)&&Time.time>=c.nextShot&&(u!=null||c.officerOut)){
             c.nextShot=Time.time+1.8f;

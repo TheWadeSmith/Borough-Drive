@@ -110,6 +110,8 @@ public sealed partial class FootDriver
             if(h.collider.GetComponentInParent<CityWalker>() is CityWalker p){
                 int health=p.Health;p.FirearmImpact(ray,p.IsHead(h.collider)?CityWalker.MaxHealth:20);
                 if(p.Health<health)ConfirmPerson(fromPeer);
+            }else if(h.collider.TryGetComponent<OfficerTarget>(out var officer)){
+                if(officer.Shot(ray,h.point,20,fromPeer))ConfirmPerson(fromPeer);
             }else if(h.collider==(fromPeer?controller:session.Link.Peer?.FootCollider)&&Hurt(!fromPeer,20,ray*2))ConfirmPerson(fromPeer);
         }
     }
@@ -181,6 +183,8 @@ public sealed partial class FootDriver
             int before=walker.Health;walker.BlastImpact(offset,1-Mathf.Clamp01(offset.magnitude/CrowdBlastRadius));
             if(walker.Health<before)ConfirmPerson(fromPeer);
         }
+        // After the crowd, so the body an officer leaves behind is not struck twice by one blast.
+        session.GetComponent<DriverCareer>()?.BlastOfficers(center,CrowdBlastRadius,fromPeer);
         foreach(var collider in Physics.OverlapSphere(center,2.2f,(1<<0)|(1<<11),QueryTriggerInteraction.Ignore)){
             var car=collider.GetComponentInParent<VehicleWear>();
             if(car){

@@ -352,14 +352,17 @@ public partial class CityWalker : MonoBehaviour
         rig.StartRise();afterRoad=road;transform.position=point.position;groundOffset=at.y-point.position.y;
         State=Motion.GettingUp;headSensor.enabled=sensor.enabled=true;riseAt=Time.time;if(!road)Recoveries++;
     }
-    public void ReturnFromCar(Vector3 pos,float yaw,Vector3 carPosition,bool fleeing=false){
-        if(isRemote||!NavMesh.SamplePosition(pos,out var sample,2,PedestrianCrowd.ReturnMask))return;
+    public bool ReturnFromCar(Vector3 pos,float yaw,Vector3 carPosition,bool fleeing=false){
+        if(isRemote||!NavMesh.SamplePosition(pos,out var sample,2,PedestrianCrowd.ReturnMask))return false;
         ClearReaction(false);interest=carPosition;afterRecovery=fleeing||Id%4==0?Reaction.Flee:Reaction.Protest;
         transform.SetPositionAndRotation(sample.position,Quaternion.Euler(0,yaw,0));
         bool road=IsRoad(sample.position);State=road?Motion.Returning:Motion.Walking;
         EnableAgent(sample.position,road);nextDecision=Time.time;
         RefreshVisibility(crowd.Session.PlayerPosition);
+        return true;
     }
+    // Earlier injuries carried in from a body this walker takes over, such as a wounded officer.
+    public void CarryWounds(int damage){if(!isRemote&&State!=Motion.Dead)Health=(byte)Mathf.Clamp(MaxHealth-damage,1,Health);}
     void EnableAgent(Vector3 pos,bool road){
         bypassLeg=0;stalledFor=0;
         agent.areaMask=road?PedestrianCrowd.ReturnMask:PedestrianCrowd.WalkOnly;

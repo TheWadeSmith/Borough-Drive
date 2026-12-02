@@ -466,7 +466,7 @@ public sealed partial class FootDriver : MonoBehaviour
         }else if(target){
             if(impacts.Play(session,target,contact.point,contact.normal))
                 ContactFlash(contact.point+contact.normal*.018f,contact.normal);
-            if(!fromPeer&&(target.GetComponentInParent<CityWalker>()||(session.Link.Peer&&target==session.Link.Peer.FootCollider)))hitUntil=Time.time+.16f;
+            if(!fromPeer&&(target.GetComponentInParent<CityWalker>()||target.GetComponent<OfficerTarget>()||(session.Link.Peer&&target==session.Link.Peer.FootCollider)))hitUntil=Time.time+.16f;
         }
         // An empty ray has no impact. Its visible tracer only needs to reach the camera horizon.
         Vector3 end=ray.GetPoint(float.IsInfinity(best)?session.lens.farClipPlane:best);
@@ -493,6 +493,7 @@ public sealed partial class FootDriver : MonoBehaviour
             int health=npc.Health;npc.FirearmImpact(direction,npc.IsHead(target)?CityWalker.MaxHealth:StreetArsenal.Power(weapon));
             person=npc.Health<health;
         }
+        else if(target.TryGetComponent<OfficerTarget>(out var officer))person=officer.Shot(direction,contact.point,StreetArsenal.Power(weapon),fromPeer);
         if(person)ConfirmPerson(fromPeer);
     }
     void OnDestroy(){pathSteps.Dispose();if(rocketSurface)Destroy(rocketSurface);if(actor)Destroy(actor.gameObject);sharedCabin?.Dispose();if(trail)Destroy(trail);}
