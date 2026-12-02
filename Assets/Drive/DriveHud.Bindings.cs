@@ -29,7 +29,7 @@ public partial class DriveHud
                 Binding("Horn / lights","B / H","L3 / D-pad right");
                 Binding("Get out / take a driver’s seat","F",west);
                 Binding("Unstuck","U","Menu → Drive → Unstuck");
-                Binding("Spawn / tune a vehicle","Esc → Vehicle","Menu → Vehicle");
+                Binding("Spawn / tune a vehicle (Sandbox)","Esc → Vehicle","Menu → Vehicle");
                 break;
             case 1:
                 Binding("Walk / look","WASD / mouse","Left stick / right stick");
@@ -60,7 +60,7 @@ public partial class DriveHud
                 Binding("Minimize / expand HUD","F2","Hold D-pad left, or dispatch");
                 Binding("Surrender when stopped","K","Dispatch → Surrender");
                 Binding("View report / start morning","Dispatch → report","Choose row, press "+south);
-                Binding("Host Missions / Sandbox","Esc → World → Session mode","Menu → World → Session mode");
+                Binding("Campaign / Free play / Sandbox","Esc → World → Session mode","Menu → World → Session mode");
                 break;
             case 5:
                 Binding("Open / resume pause menu","Esc","Menu");

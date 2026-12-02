@@ -103,13 +103,22 @@ public partial class DriveHud : MonoBehaviour
             session.Feel.Play(CityFeel.Cue.Navigate);menuVoice.PlayOneShot(CityAssetSet.Current.navigate,.25f);
         }
         if(travelOpen&&(left||right)){PageTravel(left?-1:1);return;}
-        bool adjustable=Current==Page.Controls||Current==Page.Sound||Current==Page.Drive&&selected==5||Current==Page.Graphics||Current==Page.World&&selected<2||
+        bool adjustable=Current==Page.Controls||Current==Page.Sound||Current==Page.Drive&&selected==5||Current==Page.Graphics||Current==Page.World&&(selected<2||selected==5)||
             Current==Page.Vehicle&&!spawnMenu&&selected<(tuningOpen?CarTuning.Names.Length:2);
         if((left||right)&&adjustable){Activate(selected,left?-1:1);return;}
         if(k?.enterKey.wasPressedThisFrame==true||BoroughPad.Confirm){Activate(selected);BoroughPad.Consume();}
     }
     void PickTab(int next){if(session?.Link&&session.Link.InLobby)next=(int)Page.Multiplayer;if(tab!=next&&session!=null)session.Feel.Play(CityFeel.Cue.Navigate);if(travelOpen)CloseTravel();tab=next;selected=0;focusAddress=false;tuningOpen=false;spawnMenu=false;}
     void Say(string msg){notice=msg;noticeUntil=Time.unscaledTime+3;}
+    bool CheatsLocked=>GetComponent<DriverCareer>()?.CheatsLocked==true;
+    // Session mode cycles Sandbox → Free play → Campaign. The campaign is only offered on Downtown Frederick.
+    void CycleMode(DriverCareer career,int step){
+        int next=((int)career.Mode+step+3)%3;
+        if((CareerMode)next==CareerMode.Campaign&&!DriverCareer.CampaignArea(session.MapId)){
+            next=(next+step+3)%3;Say("Campaign plays on Downtown Frederick. Start it from the title, or travel there first.");
+        }
+        career.SetMode((CareerMode)next);
+    }
     void Activate(int i,int step=1)
     {
         session.Feel.Play(CityFeel.Cue.Confirm);
@@ -120,7 +129,7 @@ public partial class DriveHud : MonoBehaviour
             switch(i){
                 case 0:car.Pause(false);break;
                 case 1:if(!car.Away)car.SwitchCamera();break;
-                case 2:if(!car.Away){car.Repair();car.Pause(false);}break;
+                case 2:if(!car.Away){car.RoadsideRepair();car.Pause(false);}break;
                 case 3:car.Pause(false);session.Foot.Unstuck();break;
                 case 4:session.Foot.CycleSprint();break;
                 case 5:session.Feel.Cycle(step);break;
@@ -130,6 +139,11 @@ public partial class DriveHud : MonoBehaviour
             return;
         }
         if(Current==Page.Vehicle){
+            // Campaign and Free play keep paint and headlights; vehicle changes, tuning, assists and spawning are Sandbox-only.
+            if(CheatsLocked&&(spawnMenu||tuningOpen||i!=1&&i!=3)){
+                if(spawnMenu||tuningOpen){selected=spawnMenu?7:2;spawnMenu=tuningOpen=false;}
+                Say(GetComponent<DriverCareer>().CheatLockNote);return;
+            }
             if(spawnMenu){
                 if(i==DriveCar.Models.Length+CityFleet.AircraftNames.Length){spawnMenu=false;selected=7;}
                 else if(i>=DriveCar.Models.Length){var previous=session.Foot.Aircraft;string result=session.Foot.SpawnAircraft(i-DriveCar.Models.Length);Say(result);if(session.Foot.Aircraft!=previous){spawnMenu=false;car.Pause(false);}}
@@ -162,7 +176,7 @@ public partial class DriveHud : MonoBehaviour
                 case 2:if(GetComponent<DriverCareer>()?.Active!=true)extras.SetNight(!extras.Night);break;
                 case 3:extras.SetRamps(!extras.Ramps);break;
                 case 4:OpenTravel();break;
-                case 5:var career=GetComponent<DriverCareer>();if(career)career.SetMissionMode(!career.Active);break;
+                case 5:var career=GetComponent<DriverCareer>();if(career)CycleMode(career,step);break;
                 case 6:PickTab((int)Page.Sound);break;
             }
             return;

@@ -99,7 +99,7 @@ public class DistrictSession : MonoBehaviour
     public float PlayerHeading=>Foot&&Foot.Out?Foot.Heading:Car.transform.eulerAngles.y;
     public StreetFixtures Fixtures {get;private set;}
     public DistrictFurniture Furniture {get;private set;}
-    internal bool OpenCareer;
+    internal bool OpenCareer,OpenCampaign;
     public bool Ready {get;private set;}
     public bool Loading {get;private set;}
     public bool SharedTravel {get;private set;}
@@ -309,7 +309,7 @@ public class DistrictSession : MonoBehaviour
         Staged=false;SharedTravel=false;Car.Body.isKinematic=false;hud.enabled=true;
         Ready=true;Loading=false;Car.enabled=true;Car.Pause(false);
         var career=GetComponent<DriverCareer>();if(!career)career=gameObject.AddComponent<DriverCareer>();
-        if(OpenCareer){OpenCareer=false;career.OpenBoard();}
+        if(OpenCareer){OpenCareer=OpenCampaign=false;career.OpenBoard();}
         hud.Arrived(DistrictName);
         SnapCamera(true);
         if(multiplayer)hud.OpenMultiplayer();

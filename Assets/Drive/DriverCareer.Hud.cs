@@ -30,7 +30,7 @@ public sealed partial class DriverCareer
         var old=GUI.matrix;GUI.matrix=Matrix4x4.Scale(Vector3.one*scale);GUI.depth=-25;
         if(!Active&&ShortcutCanStart){
             var hint=new Rect(30,Screen.height/scale-247,235,30);
-            MarkerText(hint,"J   Start driver shift");
+            MarkerText(hint,"J   Start "+ModeName(shift.campaign?CareerMode.Campaign:CareerMode.FreePlay)+" shift");
         }else{
             var job=Following();
             if(job!=null&&(!job.scared||job.hasExitStop)){

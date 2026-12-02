@@ -11,6 +11,8 @@ public sealed class CarTuning
         "Service brakes on both axles","Spring rate with matched damping"
     };
     readonly int[] levels=new int[Names.Length];
+    // Campaign and Free play drive on stock until upgrades can be bought. The saved setup is kept for Sandbox.
+    public bool StockOnly;
     string profile;
 
     public void Load(int model){
@@ -18,7 +20,7 @@ public sealed class CarTuning
         for(int i=0;i<levels.Length;i++)
             levels[i]=Mathf.Clamp(PlayerPrefs.GetInt(profile+(Setting)i,Stock),0,Steps);
     }
-    public int Level(Setting setting)=>levels[(int)setting];
+    public int Level(Setting setting)=>StockOnly?Stock:levels[(int)setting];
     public float Factor(Setting setting)=>1f+(Level(setting)-Stock)*.1f;
     public string Display(Setting setting)=>Mathf.RoundToInt(Factor(setting)*100)+"%";
 

@@ -103,6 +103,7 @@ public class DriveCar : MonoBehaviour
         if(setting==TuneSetting.Suspension)ApplyTunedSprings();
     }
     public void ResetTuning(){Tuning.Reset();ApplyTunedSprings();}
+    public void SetStockTuning(bool stock){Tuning.StockOnly=stock;ApplyTunedSprings();}
     void ApplyTunedSprings(){
         float rate=Tuning.Factor(TuneSetting.Suspension)*Springs[ModelType]*(Masses[ModelType]/1450f);
         var spring=new JointSpring{spring=37000f*rate,damper=4750f*Mathf.Sqrt(rate),targetPosition=.52f};
@@ -274,6 +275,9 @@ public class DriveCar : MonoBehaviour
         Condition=100;LastDamage=0;DamageTime=-100;Spatter.Apply(0);
         Wear.SetState(0);Repairs++;Feel?.Play(CityFeel.Cue.Repair);
     }
+    // The one player-requested repair: R / North and the pause menu's "Repair in place". Free for now.
+    // Phase 3 charges roadside repair here in Campaign and Free play (CareerEconomy.RepairPerPoint, RoadsideMult).
+    public void RoadsideRepair()=>Repair();
     public void CloseMap(){MapOpen=false;}
     public void Pause(bool pause){Paused=pause;Time.timeScale=pause&&!Online?0:1;AudioListener.pause=pause;if(pause){EndMouseLook();gas=0;brake=0;steering=0;handbrake=Online;}}
     public void SwitchCamera(){View=(View+1)%3;LookYaw=LookPitch=0;cockpit.root.gameObject.SetActive(!Away&&View==1);}
@@ -315,7 +319,7 @@ public class DriveCar : MonoBehaviour
         else if(togglePause)Pause(!Paused);
         if(Paused || Away || MapOpen){Honking=false;horn.Set(false);if(Away)sound.Mix(0,0,0,false,true);return;}
         Honking=kb?.bKey.isPressed==true||pad?.leftStickButton.isPressed==true;horn.Set(Honking);
-        if((kb?.rKey.wasPressedThisFrame??false)||(pad?.buttonNorth.wasPressedThisFrame??false))Repair();
+        if((kb?.rKey.wasPressedThisFrame??false)||(pad?.buttonNorth.wasPressedThisFrame??false))RoadsideRepair();
         if((kb?.cKey.wasPressedThisFrame??false)||(pad?.buttonEast.wasPressedThisFrame??false))SwitchCamera();
         float keys=(kb?.dKey.isPressed==true?1:0)-(kb?.aKey.isPressed==true?1:0);
         steering=keys!=0?keys:padTurn;

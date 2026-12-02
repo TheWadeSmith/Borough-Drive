@@ -12,11 +12,12 @@ public sealed partial class CareerPlayCheck
     IEnumerator PressModeKey(Key key){
         Press(key);yield return null;yield return null;Press();yield return null;yield return null;
     }
-    IEnumerator ModeMenu(){
+    // World → Session mode: Enter steps to the next mode (Sandbox → Free play → Campaign), Left steps back.
+    IEnumerator ModeMenu(CareerMode target){
         s.GetComponent<DriveHud>().OpenMultiplayer();yield return Wait(.15f);
         for(int i=0;i<6;i++)yield return PressModeKey(Key.Tab);
         for(int i=0;i<5;i++)yield return PressModeKey(Key.DownArrow);
-        yield return PressModeKey(Key.Enter);
+        yield return PressModeKey(((int)c.Mode+1)%3==(int)target?Key.Enter:Key.LeftArrow);
     }
     IEnumerator SessionModes(){
         bool ok=true;
@@ -32,7 +33,8 @@ public sealed partial class CareerPlayCheck
             if(c.Mine.jobs.Count!=1){End(false,"guest job");yield break;}
             int id=c.Mine.jobs[0].id;
             yield return Until(()=>!c.Active,20);
-            yield return ModeMenu();yield return Wait(.35f);
+            // The guest asks for Free play; the host's Sandbox must stand.
+            yield return ModeMenu(CareerMode.FreePlay);yield return Wait(.35f);
             yield return ScreenPhoto(Path.Combine(dir,role+"-world.jpg"));s.Car.Pause(false);
             c.Act("board");c.Act("handoff",id);yield return PressModeKey(Key.J);yield return Wait(.6f);
             ok&=!c.Active&&!DriverCareer.MenuVisible&&c.Mine.jobs.Count==1;
@@ -47,7 +49,7 @@ public sealed partial class CareerPlayCheck
         }
         yield return Until(()=>File.Exists(Flag("attempt")),18);
         ok&=File.Exists(Flag("attempt"))&&!c.Active;
-        yield return ModeMenu();yield return ScreenPhoto(Path.Combine(dir,role+"-missions.jpg"));s.Car.Pause(false);
+        yield return ModeMenu(CareerMode.FreePlay);yield return ScreenPhoto(Path.Combine(dir,role+"-missions.jpg"));s.Car.Pause(false);
         if(!c.Active||c.Mine.offers.Count==0){End(false,"host enabled missions via World");yield break;}
         c.Act("accept",c.Mine.offers[0].id);
         yield return Until(()=>c.guest!=null&&c.shift.Account(c.guest).jobs.Count==1,15);
@@ -55,7 +57,7 @@ public sealed partial class CareerPlayCheck
         var guestAccount=c.shift.Account(c.guest);
         var hostJob=c.Mine.jobs[0];var guestJob=guestAccount.jobs[0];
         int balance=c.Mine.balance,guestBalance=guestAccount.balance;
-        yield return ModeMenu();yield return ScreenPhoto(Path.Combine(dir,role+"-sandbox.jpg"));s.Car.Pause(false);
+        yield return ModeMenu(CareerMode.Sandbox);yield return ScreenPhoto(Path.Combine(dir,role+"-sandbox.jpg"));s.Car.Pause(false);
         float minutes=c.shift.minutes,clock1=hostJob.elapsed,clock2=guestJob.elapsed;
         yield return Until(()=>File.Exists(Flag("locked")),20);
         bool frozen=minutes==c.shift.minutes&&clock1==hostJob.elapsed&&clock2==guestJob.elapsed;
@@ -63,7 +65,7 @@ public sealed partial class CareerPlayCheck
         ok&=File.Exists(Flag("locked"))&&!c.Active&&frozen&&clear;
         c.SetManualGps(hostJob.pickup.curb);yield return Wait(.6f);ok&=c.GpsGoal.HasValue;
         Record($"Sandbox clocks unchanged {frozen}: host {clock1:F2}s, guest {clock2:F2}s, shift minute {minutes:F2}. Mission GPS and patrol cleared {clear}. Manual GPS {c.GpsGoal.HasValue}.");
-        yield return ModeMenu();s.Car.Pause(false);yield return Wait(.8f);
+        yield return ModeMenu(CareerMode.FreePlay);s.Car.Pause(false);yield return Wait(.8f);
         yield return Until(()=>File.Exists(Flag("finished")),12);
         bool resumed=c.Active&&c.Mine.jobs.Contains(hostJob)&&guestAccount.jobs.Contains(guestJob)&&hostJob.elapsed>clock1&&guestJob.elapsed>clock2;
         bool balances=c.Mine.balance==balance&&guestAccount.balance==guestBalance;

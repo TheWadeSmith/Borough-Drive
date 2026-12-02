@@ -13,7 +13,7 @@ using UnityEngine;
     public int baseCents;
     public float Eligible=>Mathf.Max(0,elapsed-allowance);
     public CareerStreets.Stop Target=>scared&&hasExitStop?exitStop:aboard?drop:pickup;
-    public int Bonus=>Mathf.RoundToInt(baseCents*.6f*Mathf.Clamp01(1-Eligible/estimate));
+    public int Bonus=>Mathf.RoundToInt(baseCents*CareerEconomy.SpeedBonusMax*Mathf.Clamp01(1-Eligible/estimate));
 }
 [Serializable] public class CareerEntry
 {
@@ -26,16 +26,19 @@ using UnityEngine;
 {
     public string key;
     public int balance,opening;
+    // Stored from Phase 1 so tiers can unlock later. Older saves load with 0.
+    public int reputation;
+    public int Tier=>CareerEconomy.Tier(reputation);
     public string parkedDistrict;public Vector3 parkedAt;public float parkedHeading;
     public List<CareerEntry> entries=new();
     public List<CareerJob> jobs=new(),offers=new();
     public List<int> reviews=new();
     public string priorReport="",message="";
     public int messageSerial;
-    public float Rating {get{if(reviews.Count==0)return 4;float sum=0;foreach(int v in reviews)sum+=v;return sum/reviews.Count;}}
+    public float Rating {get{if(reviews.Count==0)return CareerEconomy.StartRating;float sum=0;foreach(int v in reviews)sum+=v;return sum/reviews.Count;}}
     public void Post(CareerEntry e){
         entries.Add(e);balance+=e.Net;
-        if(e.stars>0){reviews.Add(e.stars);if(reviews.Count>6)reviews.RemoveAt(0);}
+        if(e.stars>0){reviews.Add(e.stars);if(reviews.Count>CareerEconomy.ReviewWindow)reviews.RemoveAt(0);}
         Note(e.reason);
     }
     public void Note(string msg){message=msg;messageSerial++;}
@@ -72,13 +75,15 @@ public enum CareerHeat { Clear,Investigate,Signal,Roadside,Pursuit,Backup,Search
 [Serializable] public class CareerShift
 {
     public bool active,closed;
+    // Which save slot this shift belongs to. Saves from before 1.23.6 have no flag and load as Free play.
+    public bool campaign;
     public int day=1,serial=1;
     public float minutes=540;
     public List<CareerAccount> accounts=new();
     public List<CareerCase> cases=new();
     public CareerAccount Account(string key){
         var p=accounts.Find(a=>a.key==key);
-        if(p==null){p=new CareerAccount{key=key};accounts.Add(p);}return p;
+        if(p==null){int start=campaign?CareerEconomy.StartBalance:0;p=new CareerAccount{key=key,balance=start,opening=start};accounts.Add(p);}return p;
     }
     public CareerCase Case(string key){
         var p=cases.Find(a=>a.target==key);
