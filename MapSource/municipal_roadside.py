@@ -8,12 +8,13 @@ from zlib import crc32
 
 from shapely import make_valid
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import unary_union
+from shapely.ops import nearest_points, substring, unary_union
+from shapely.strtree import STRtree
 
-from carriageways import measured_width
+from carriageways import measured_width, road_strip
 from mapped_barriers import Barrier, lines, motorway_material
 from street_carpentry import Elevation
-from motorway_roadside import MotorwayRoadside, guardrail, jersey, spans
+from motorway_roadside import MOTORWAYS, MotorwayRoadside, guardrail, jersey, requested_barrier, spans, tangent
 
 PAGE_LIMIT = 2048
 AREA_LIMIT = 120000
@@ -75,10 +76,11 @@ class Slab:
         self.vertices = []
         self.indices = []
 
-    def face(self, points, color, mode, indices):
+    def face(self, points, color, mode, indices, *, height=None):
+        height = self.height if height is None else height
         offset = len(self.vertices)
         for x, y, z in points:
-            self.vertices.append((x, y + float(self.height(x, z)), z, *color, mode))
+            self.vertices.append((x, y + float(height(x, z)), z, *color, mode))
         self.indices.extend(offset + index for index in indices)
 
     def write(self, output):
@@ -87,6 +89,97 @@ class Slab:
             output.write(struct.pack("<3f4B", *vertex))
         if self.indices:
             output.write(struct.pack(f"<{len(self.indices)}I", *self.indices))
+
+
+DECK_GUARD_WIDTH = .60
+
+
+def concrete_deck_index(ways, nodes, district):
+    """Gather separately mapped, elevated concrete vehicle rails."""
+    by_layer = {}
+    for key, (tags, refs) in sorted(ways.items()):
+        layer = tags.get("layer", "")
+        if (tags.get("barrier") not in ("guard_rail", "jersey_barrier") or tags.get("material") != "concrete"
+                or not layer.isdecimal() or int(layer) < 1 or len(refs) < 2
+                or tags.get("tunnel") not in (None, "", "no") or any(ref not in nodes for ref in refs)):
+            continue
+        line = LineString([nodes[ref] for ref in refs])
+        if not line.is_ring and line.intersects(district):
+            by_layer.setdefault(layer, []).append((key, line))
+    return {layer:(rows, STRtree([line for _,line in rows])) for layer,rows in by_layer.items()}
+
+
+def fitted_deck_guards(road, side, shoulder, rim, ownership, neighbors, concrete):
+    """Upgrade verified same-layer parapet runs, with the full base seated on the deck."""
+    layer = road.tags.get("layer", "1")
+    policy=requested_barrier(road.tags,"left" if side==1 else "right",explicit_material_only=True)
+    if policy is False or policy and policy[0]!="jersey_barrier":
+        return [], LineString()
+    if (road.kind != "bridge" or road.tags.get("highway") not in MOTORWAYS or layer not in concrete
+            or road.line.length < 12 or shoulder < .82):
+        return [], LineString()
+    rows, lookup = concrete[layer]
+    matches = lookup.query(rim, predicate="dwithin", distance=.25)
+    if len(matches) == 0:
+        return [], LineString()
+    half = DECK_GUARD_WIDTH / 2
+    # Leave the running lanes, approaches, page edges and competing decks clear.
+    supported = ownership.buffer(-half-CLEARANCE).intersection(road.footprint.buffer(-half-.02))
+    lanes = road_strip(road.line, road.width/2, road.width/2)
+    other = unary_union([r.footprint for r in neighbors if r.key!=road.key and r.kind=="bridge"
+                           and r.tags.get("layer","1")==layer and r.footprint.intersects(road.footprint)])
+    safe = supported.difference(unary_union([lanes,other]).buffer(half+.12))
+    alignment = substring(road.line, 2, road.line.length-2).offset_curve(side*(road.width/2+shoulder-half-.04))
+    replace = []
+    result = []
+    for i in sorted(matches):
+        key, survey = rows[i]
+        evidence = rim.intersection(survey.buffer(.25,cap_style="flat"))
+        for edge in lines(evidence):
+            if edge.length < 8:
+                continue
+            # A coincident length at the rim establishes alignment. The short
+            # inward offset seats the concrete base on the existing deck.
+            seat = alignment.intersection(edge.buffer(half+.10,cap_style="flat")).intersection(safe)
+            bodies = tuple(line for line in lines(seat) if line.length >= 8)
+            if not bodies:
+                continue
+            result.append(Barrier(f"municipal/{key}/bridge/{road.key}", "jersey_barrier", survey,
+                                  bodies, (), DECK_GUARD_WIDTH, .88, "concrete", True))
+            replace.extend(edge.intersection(line.buffer(half+.10,cap_style="flat")) for line in bodies)
+            safe=safe.difference(unary_union([line.buffer(DECK_GUARD_WIDTH+.05) for line in bodies]))
+    return result, unary_union(replace) if replace else LineString()
+
+
+def deck_guard_returns(guards, replaced):
+    """Close the two lateral offsets from the old rim into a fitted guard."""
+    body=unary_union([line for guard in guards for line in guard.lines])
+    for edge in lines(replaced):
+        for a in (edge.coords[0],edge.coords[-1]):
+            rim=Point(a)
+            b=nearest_points(body,rim)[0]
+            if .05<rim.distance(b)<.65:
+                yield LineString([rim,b])
+
+
+def _motorway_wall(source, axes):
+    for _, tags, line, width, _ in axes:
+        if tags.get("highway") not in MOTORWAYS or tags.get("bridge") not in (None,"","no"):
+            continue
+        near = source.intersection(line.buffer(width/2+4,cap_style="flat"))
+        for piece in lines(near):
+            if piece.length < 12:
+                continue
+            point = piece.interpolate(.5,normalized=True)
+            wall = tangent(piece,piece.length/2)
+            axis = tangent(line,line.project(point))
+            if not wall or not axis or abs(wall[0]*axis[0]+wall[1]*axis[1])<.94:
+                continue
+            origin=line.interpolate(line.project(point))
+            cross=axis[0]*(point.y-origin.y)-axis[1]*(point.x-origin.x)
+            policy=requested_barrier(tags,"left" if cross>=0 else "right",explicit_material_only=True)
+            if policy is None or policy and policy[0] in ("wall","jersey_barrier"):
+                yield piece
 
 
 def _planting_area(geometry):
@@ -161,31 +254,55 @@ class RoadsideArchive:
         self.total=0
         self.pages=set()
 
-    def page(self, index, mask, outer, road: PageRoads, walks, water, buildings, cover, scrub, mapped=()):
+    def page(self, index, mask, outer, road: PageRoads, walks, water, buildings, cover, scrub, mapped=(), *, deck_guards=()):
         # Inference is constrained to this section's paved coverage. Clip each
         # complete physical footprint at the disjoint outer/core and tile edges.
         plan=MotorwayRoadside(road.axes,road.links,road.nodes,road.entrances,mask.buffer(12),
                               road.pavement,walks,water,buildings,road.decks,SimpleNamespace(height=road.height))
-        if plan.near.is_empty and plan.structure_mask.is_empty:
+        if plan.near.is_empty and plan.structure_mask.is_empty and not deck_guards:
             return
-        if not plan.near.is_empty:
-            verge=plan.near.buffer(25)
-            inferences=plan.infer(mapped)
-        else:
-            verge=Polygon()
-            inferences=[]
-        rows=[]
-        for barrier in (*mapped,*inferences):
+        verge = plan.near.buffer(25) if not plan.near.is_empty else Polygon()
+        owned = mask.intersection(outer)
+        hard = unary_union([road.pavement,walks,water,buildings])
+        conflicts = unary_union([road.pavement,walks,water,buildings,plan.structure_mask])
+
+        def fit(barrier, *, concrete_wall=False):
             if not plan.near.intersects(barrier.source):
-                continue
-            width=barrier.width
+                return None
+            width = barrier.width
             # Use a round inset, so curved alignments and side slopes also fit.
-            legal=mask.intersection(outer).buffer(-(width/2+CLEARANCE))
-            mask_conflicts=unary_union([road.pavement,walks,water,buildings,plan.structure_mask]).buffer(width/2+CLEARANCE)
-            segments=tuple(line for candidate in barrier.lines for line in
-                           lines(candidate.intersection(legal).difference(mask_conflicts)) if line.length>=.8)
-            if segments:
-                rows.append(Barrier(barrier.key,barrier.kind,barrier.source,segments,(),width,barrier.height,barrier.style,True))
+            legal = owned.buffer(-(width/2+CLEARANCE))
+            mask_conflicts = conflicts.buffer(width/2+CLEARANCE)
+            candidates = barrier.lines
+            if concrete_wall:
+                candidates = lines(unary_union(list(_motorway_wall(barrier.source,road.axes))))
+                surveyed_rail = unary_union([line.buffer(row.width/2+width/2+.10) for row in mapped
+                                            if row.kind=="guard_rail" for line in row.lines])
+                mask_conflicts = mask_conflicts.union(surveyed_rail)
+            segments = tuple(line for candidate in candidates for line in
+                             lines(candidate.intersection(legal).difference(mask_conflicts)) if line.length>=.8)
+            if not segments:
+                return None
+            return Barrier(barrier.key,barrier.kind,barrier.source,segments,(),width,barrier.height,barrier.style,True)
+
+        rows = []
+        reserved = []
+        for barrier in mapped:
+            concrete_wall = barrier.kind == "wall" and barrier.style == "concrete"
+            fitted = fit(barrier, concrete_wall=concrete_wall)
+            if fitted is not None:
+                rows.append(fitted)
+            # A raw wall can be rejected or clipped. Only its emitted segments
+            # supersede inferred rails; other surveyed barriers keep their policy.
+            if not concrete_wall:
+                reserved.append(barrier)
+            elif fitted is not None:
+                reserved.append(fitted)
+        if not plan.near.is_empty:
+            for barrier in plan.infer(reserved):
+                fitted = fit(barrier)
+                if fitted is not None:
+                    rows.append(fitted)
         grade=lru_cache(maxsize=8192)(road.height)
         solids, rails, plants=Slab(grade),Slab(grade),Slab(grade)
         owners=[]
@@ -206,7 +323,12 @@ class RoadsideArchive:
                         kit=Elevation((start,end),group,face)
                         kit.closed_blocks=True
                         kit.block(0,kit.span,.03,barrier.height,-barrier.width/2,barrier.width/2,(gray,0))
-        hard=unary_union([road.pavement,walks,water,buildings])
+        for barrier, deck_height in deck_guards:
+            def bridge_face(batch,points,_uv,color,mode,indices):
+                # The road top is 25 mm below road_at. The profile starts
+                # 30 mm above this callback, so the base sits on that top.
+                batch[0].face(points,color,mode,indices,height=lambda x,z:deck_height(x,z)-.055)
+            jersey(barrier,group,bridge_face,[])
         for shape in _sheltered_shapes(mask,verge,hard,outer,cover,scrub,plan):
             _plant(plants,shape)
         if not any(value.indices for value in (solids,rails,plants)):
@@ -246,9 +368,10 @@ class RoadsideArchive:
 
 def mapped_barrier(key, tags, shape):
     kind=tags.get("barrier")
-    if kind not in ("jersey_barrier", "guard_rail"):
+    concrete_wall = kind=="wall" and tags.get("material")=="concrete" and not tags.get("wall")
+    if kind not in ("jersey_barrier", "guard_rail") and not concrete_wall:
         return []
-    material_kind,style=motorway_material(kind,tags)
+    material_kind,style=("wall","concrete") if concrete_wall else motorway_material(kind,tags)
     width,height={"jersey_barrier":(.60,.88),"guard_rail":(.32,.76),"wall":(.38,.85)}[material_kind]
     width=max(.15,min(1.5,measured_width(tags.get("width")) or width))
     height=max(.35,min(2.0,measured_width(tags.get("height")) or height))
@@ -259,7 +382,9 @@ def mapped_rows(ways, nodes, district):
     """Use mapped barrier lines where the authority supplies source geometry."""
     result=[]
     for key, (tags, refs) in sorted(ways.items()):
-        if (tags.get("barrier") not in ("jersey_barrier","guard_rail") or len(refs)<2
+        concrete_wall = tags.get("barrier")=="wall" and tags.get("material")=="concrete" and not tags.get("wall")
+        if (tags.get("barrier") not in ("jersey_barrier","guard_rail") and not concrete_wall
+                or len(refs)<2
                 or tags.get("layer","0") not in ("","0") or tags.get("location")=="underground"
                 or tags.get("bridge") not in (None,"","no")
                 or tags.get("tunnel") not in (None,"","no")

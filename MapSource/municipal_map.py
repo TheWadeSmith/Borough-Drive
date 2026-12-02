@@ -522,7 +522,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
     meta,template,pages=municipal_tiles(perimeter,core,lon,lat,sx,sz)
     from carriageways import concrete_road
     from grade_separation import BRIDGE_SOFFIT_DEPTH
-    from municipal_roadside import PageRoads, RoadsideArchive, mapped_rows
+    from municipal_roadside import PageRoads, RoadsideArchive, mapped_rows, concrete_deck_index, fitted_deck_guards, deck_guard_returns
     from municipal_roads import sample_page
     from road_grades import ROAD_HEADROOM
     from route_rules import Restrictions
@@ -542,6 +542,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
     roadside_archive=RoadsideArchive(directory)
     barriers=mapped_rows(road_ways,road_nodes,grade.outer_identity) if grade.shown else []
     barrier_index=shapely.STRtree([row.source for row in barriers])
+    concrete_decks=concrete_deck_index(road_ways,road_nodes,grade.outer_identity) if grade.shown else {}
     openings=[((float(n.get("lon"))-lon)*sx,(float(n.get("lat"))-lat)*sz,
                {p.get("k"):p.get("v") for p in n.findall("tag")})
               for n in road_osm.iter("node") if any(t.get("k") in ("entrance","barrier") for t in n.findall("tag"))] if road_osm is not None else []
@@ -566,7 +567,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         except ServiceError as error:
             raise ValueError(f"{name} section {idx+1} of {len(pages)} could not be downloaded. Retry Whole City to reuse the completed downloads. {error}") from error
         groups=[Mesh() for _ in range(10)];roads=[]
-        concrete_ranges=[];fallback_pavement=[]
+        concrete_ranges=[];fallback_pavement=[];deck_guards=[]
         paint_roads=[];road_ends={};nominal_walks=[];roadside_walks=[];walk_axes=[]
         shells=[];architecture={};road_query=[];road_surfaces=[];protected=[];land_use=[]
 
@@ -674,9 +675,22 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                     return max(floor+.14,grade_height(x,z))
                 for side,shoulder in zip((1,-1),road_shoulders.get(key,(0,0))):
                     rim=road.line.offset_curve(side*(width/2+shoulder)).intersection(raw_mask)
-                    for edge in parts(rim,"LineString"):
+                    fitted, replaced=fitted_deck_guards(road,side,shoulder,rim,raw_mask.intersection(grade.outer_identity),
+                                                         page_roads,concrete_decks)
+                    if fitted:
+                        deck_height=lambda x,z,road_key=key:road_at(road_key,x,z)
+                        deck_guards.extend((barrier,deck_height) for barrier in fitted)
+                    for edge in parts(rim.difference(replaced.buffer(.001,cap_style="flat")) if fitted else rim,"LineString"):
                         groups[WALL].road_edge(edge.segmentize(3),
                             lambda x,z:road_at(key,x,z)-BRIDGE_SOFFIT_DEPTH,edge_top)
+                    for edge in parts(replaced,"LineString"):
+                        groups[WALL].road_edge(edge.segmentize(3),
+                            lambda x,z:road_at(key,x,z)-BRIDGE_SOFFIT_DEPTH,
+                            lambda x,z:road_at(key,x,z)-.025)
+                    if fitted:
+                        for edge in deck_guard_returns(fitted,replaced):
+                            groups[WALL].road_edge(edge,
+                                lambda x,z:road_at(key,x,z)-.025,edge_top)
             for line in parts(road.line.intersection(raw_mask),"LineString"):
                 if line.length<.25:
                     continue
@@ -862,7 +876,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             scrub=shapely.union_all([g for props,g in features("landcover")
                                     if props.get("class")=="scrub" or props.get("subclass")=="scrub"])
             roadside_archive.page(idx,raw_mask,grade.outer_identity,page_context,paths,wet,shapely.union_all([p for _,_,p in shells]),
-                          shapely.union_all(woody_cover),scrub,mapped=reviewed_barriers)
+                          shapely.union_all(woody_cover),scrub,mapped=reviewed_barriers,deck_guards=deck_guards)
         with (directory/f"{idx}.bin").open("wb") as f:
             f.write(b"TWN4")
             for group in groups:group.write(f)

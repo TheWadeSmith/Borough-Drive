@@ -20,18 +20,26 @@ ABSENT = {"no", "false", "0", "none", "absent"}
 YES = {"yes", "true", "1", "designated"}
 
 
-def requested_barrier(tags, side):
-    """Return (kind, material), False for mapped absence, or None for unspecified."""
+def requested_barrier(tags, side, *, explicit_material_only=False):
+    """Resolve a side directive. Return False for mapped absence or None for no policy."""
     general = tags.get("guard_rail", "").lower().strip()
-    side_value = tags.get("guard_rail:" + side)
+    side_key = "guard_rail:" + side
+    side_value = tags.get(side_key)
     if side_value is None and general in ABSENT:
         return False
-    value = side_value.lower().strip() if side_value is not None else "yes" if general in (side, "both") else ""
+    if side_value is not None:
+        value = side_value.lower().strip()
+    elif general in (side, "both") or (explicit_material_only and general in YES):
+        value = "yes"
+    else:
+        return None
     if value in ABSENT:
         return False
     if not value:
         return None
-    material = (tags.get("guard_rail:" + side + ":material") or tags.get("guard_rail:material")) if value in YES else value
+    material = (tags.get(side_key + ":material") or tags.get("guard_rail:material")) if value in YES else value
+    if explicit_material_only and not (material or "").strip():
+        return None
     return motorway_material("guard_rail", {"material": material or ""})
 
 
