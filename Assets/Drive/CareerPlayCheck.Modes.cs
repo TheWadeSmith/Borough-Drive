@@ -132,8 +132,24 @@ public sealed partial class CareerPlayCheck
         bool ok=c.Mode==CareerMode.Sandbox;var car=s.Car;
         car.ResetTuning();car.AdjustTuning(CarTuning.Setting.EngineTorque,2);car.SuperSpeed=car.SuperHandling=true;car.SetImmunity(true);
         Record($"Sandbox setup: torque level {car.Tuning.Level(CarTuning.Setting.EngineTorque)}, super speed {car.SuperSpeed}, handling {car.SuperHandling}, no damage {car.Immune}");
+        const int swapped=5;
         foreach(var mode in new[]{CareerMode.FreePlay,CareerMode.Campaign}){
+            // Loopholes: enter the mode as the pilot of a spawned aircraft in a swapped model; the mode must hand back the career car.
+            c.SetMode(CareerMode.Sandbox);yield return Wait(.4f);
+            car.SetModel(swapped,false);string spawn=s.Foot.SpawnAircraft(0);yield return Wait(.4f);
+            if(s.Foot.Aircraft!=null){
+                s.Foot.Interact();yield return Wait(1.6f);s.Foot.MapTeleport(CareerStreets.Flat(s.Foot.Aircraft.Door),out _);yield return Wait(.4f);
+                s.Foot.Interact();yield return Wait(.6f);
+            }
+            var before=$"model {DriveCar.Models[car.ModelType]}, {s.Foot.Mode}, aircraft {s.Foot.Aircraft!=null} ({spawn})";
             c.SetMode(mode);yield return Wait(.6f);
+            bool handedBack=car.ModelType==CareerEconomy.CareerCarModel&&s.Foot.Mode==DriverMode.Driving&&s.Foot.Aircraft==null;
+            Record($"{DriverCareer.ModeName(mode)} entered from {before}: now {DriveCar.Models[car.ModelType]}, {s.Foot.Mode}, aircraft {s.Foot.Aircraft!=null}  {(handedBack?"ok":"FAIL")}");
+            ok&=handedBack;
+            SetHudField("travelOpen",false);HudActivate(2,4);yield return null;bool travel=(bool)HudField("travelOpen");
+            bool travelOk=mode==CareerMode.Campaign?!travel&&Notice.Contains("Free play"):travel;
+            Record($"{DriverCareer.ModeName(mode)}  travel menu {(travel?"opens":"refused")}{(travel?"":"  · \""+Notice+"\"")}  {(travelOk?"ok":"FAIL")}");
+            ok&=travelOk;SetHudField("travelOpen",false);
             bool stripped=c.Mode==mode&&c.CheatsLocked&&car.Tuning.Level(CarTuning.Setting.EngineTorque)==CarTuning.Stock&&
                 SavedLevel(CarTuning.Setting.EngineTorque)==4&&!car.SuperSpeed&&!car.SuperHandling&&!car.Immune;
             Record($"{DriverCareer.ModeName(mode)}: locked {c.CheatsLocked}, torque runs at {car.Tuning.Display(CarTuning.Setting.EngineTorque)} (saved level {SavedLevel(CarTuning.Setting.EngineTorque)}), assists off {!car.SuperSpeed&&!car.SuperHandling&&!car.Immune}  {(stripped?"ok":"FAIL")}");
@@ -144,8 +160,8 @@ public sealed partial class CareerPlayCheck
             Record($"{DriverCareer.ModeName(mode)}: a direct super speed set {(car.SuperSpeed?"stays on (UI-only lock)":"is cleared")}");car.SuperSpeed=false;
         }
         c.SetMode(CareerMode.Sandbox);yield return Wait(.6f);
-        bool restored=c.Mode==CareerMode.Sandbox&&!c.CheatsLocked&&car.Tuning.Level(CarTuning.Setting.EngineTorque)==4;
-        Record($"Sandbox again: locked {c.CheatsLocked}, torque back to {car.Tuning.Display(CarTuning.Setting.EngineTorque)}  {(restored?"ok":"FAIL")}");
+        bool restored=c.Mode==CareerMode.Sandbox&&!c.CheatsLocked&&car.Tuning.Level(CarTuning.Setting.EngineTorque)==4&&car.ModelType==swapped;
+        Record($"Sandbox again: locked {c.CheatsLocked}, torque back to {car.Tuning.Display(CarTuning.Setting.EngineTorque)}, model back to {DriveCar.Models[car.ModelType]}  {(restored?"ok":"FAIL")}");
         ok&=restored;
         var open=Attempts("Sandbox",false);while(open.MoveNext())if(open.Current is bool b)ok&=b;else yield return open.Current;
         var mend=Repair("Sandbox");while(mend.MoveNext())if(mend.Current is bool b)ok&=b;else yield return mend.Current;

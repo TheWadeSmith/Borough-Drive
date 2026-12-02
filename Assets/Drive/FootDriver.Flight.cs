@@ -27,6 +27,12 @@ public sealed partial class FootDriver {
         actor.SetParent(Aircraft.hull,false);actor.localPosition=Aircraft.PilotSeat;actor.localRotation=Quaternion.identity;
         orbitYaw=orbitPitch=0;lastOrbit=0;rig.Boarding(1,0);rig.Visible(true);return true;
     }
+    // Campaign and Free play have no aircraft: a pilot is put back in the car and the aircraft is removed.
+    internal void DismissAircraft(){
+        if(Aircraft==null)return;
+        if(Mode==DriverMode.Flying)ResetToCar();
+        Aircraft.Dispose();Aircraft=null;
+    }
     static readonly float[] ExitDistances={1.8f,2.4f,3.2f,4.2f};
     static readonly float[] ExitSides={-1,1};
     bool ExitAircraft(){

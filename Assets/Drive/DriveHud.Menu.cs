@@ -66,10 +66,11 @@ public partial class DriveHud
             Stepper(1,new Rect(left,top+65,sw,58),"NPC cars",session.Traffic.ActiveCount+" active / "+session.Traffic.Target+" target",PopulationScale.Label(session.Traffic.Density),session.Traffic.Density,PopulationScale.TrafficMax,guest);
             Row(2,new Rect(left,top+135,sw,40),"Night lighting",GetComponent<DriverCareer>()?.Active==true?"Career clock":Toggle(world.Night),guest);
             Row(3,new Rect(left,top+181,sw,40),"Jump ramps",Toggle(world.Ramps),guest);
-            Row(4,new Rect(left,top+227,sw,40),"Travel together",net.IsHost&&net.FriendChoice.HasValue?"Friend suggested a district":"Choose destination");
+            Row(4,new Rect(left,top+227,sw,40),"Travel together",mode==CareerMode.Campaign?"Frederick only  ·  Campaign":net.IsHost&&net.FriendChoice.HasValue?"Friend suggested a district":"Choose destination",mode==CareerMode.Campaign);
             Row(5,new Rect(left,top+273,sw,40),"Session mode","‹  "+DriverCareer.ModeName(mode)+"  ›",guest);
             Row(6,new Rect(left,top+319,sw,40),"Sound settings","Adjust volumes");
-            hint=selected==5?(guest?"The host chooses the session mode.":mode==CareerMode.Campaign?"Campaign: chapters on Downtown Frederick, its own save. Cheats are off.":
+            hint=selected==4&&mode==CareerMode.Campaign?"Campaign stays in Downtown Frederick. Switch to Free play to explore other areas.":
+                selected==5?(guest?"The host chooses the session mode.":mode==CareerMode.Campaign?"Campaign: chapters on Downtown Frederick, its own save. Cheats are off.":
                 mode==CareerMode.FreePlay?"Free play: jobs and pay on any area, its own save. Cheats are off.":"Sandbox: no jobs or pay, every cheat available. Pauses jobs and the shift clock for everyone."):
                 guest?"Suggest a destination in Travel together. The host starts the trip.":"Population changes take effect on both players’ streets.";
         }else if(Current==Page.Drive){

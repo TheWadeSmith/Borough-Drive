@@ -17,6 +17,8 @@ public static class CareerEconomy
 
     // Campaign start (Phase 1). Free play keeps its existing balance; a new Free play account starts at 0.
     public const int StartBalance=15000;
+    // The car Campaign and Free play drive until the dealer ships: the Sedan, the game's default car (DriveCar.SportModel).
+    public const int CareerCarModel=0;
 
     public static int FoodPay(float metres)=>UnityEngine.Mathf.RoundToInt(FoodBase+metres*FoodPerMetre);
     public static int RidePay(float metres)=>UnityEngine.Mathf.RoundToInt(RideBase+metres*RidePerMetre);

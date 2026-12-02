@@ -338,13 +338,20 @@ public sealed partial class DriverCareer : MonoBehaviour
         if(lastReceipt!=Mine.messageSerial){lastReceipt=Mine.messageSerial;receiptUntil=Time.unscaledTime+8;if(Mine.message.StartsWith("Passenger aboard")||Mine.message.StartsWith("Food collected"))Play("pickup",1);else if(Mine.message.Contains("★"))Play("delivered",1);else if(Mine.message.StartsWith("Passenger ·"))StartCoroutine(RiderLine(Mine.message.Contains("safe curb")?"exit":"thanks"));}
         if(!remote&&Time.unscaledTime>=nextSave){nextSave=Time.unscaledTime+12;Save();}
     }
-    bool cheatLockApplied;
-    // Entering Campaign or Free play drops every assist and runs the car on stock tuning; Sandbox restores the saved setup.
+    bool cheatLockApplied;int sandboxModel=-1;
+    // Entering Campaign or Free play drops every assist, leaves any aircraft and puts the player back in the career car on stock
+    // tuning. Sandbox restores the car model and the saved setup.
     void ApplyCheatLock(){
         bool locked=CheatsLocked;if(locked==cheatLockApplied)return;cheatLockApplied=locked;
-        var car=session.Car;car.SetStockTuning(locked);
-        if(locked){car.SuperSpeed=car.SuperHandling=false;car.SetImmunity(false);}
+        var car=session.Car;
+        if(locked){
+            car.SuperSpeed=car.SuperHandling=false;car.SetImmunity(false);session.Foot.DismissAircraft();
+            if(car.ModelType!=CareerEconomy.CareerCarModel){sandboxModel=car.ModelType;car.SetModel(CareerEconomy.CareerCarModel,false);}
+        }else if(sandboxModel>=0){car.SetModel(sandboxModel,false);sandboxModel=-1;}
+        car.SetStockTuning(locked);
     }
+    internal string CampaignTravelNote=>Guest?"The host's Campaign stays in Downtown Frederick.":
+        "Campaign stays in Downtown Frederick. Switch to Free play in Esc → World → Session mode to explore other areas.";
     void AcceptAt(int i){if(i<Mine.offers.Count){Act("accept",Mine.offers[i].id);board=false;}}
     void DoNearest(){
         var selected=NearestJob();if(selected!=null)Act("handoff",selected.id);

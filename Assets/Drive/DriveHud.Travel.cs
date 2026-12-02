@@ -12,7 +12,13 @@ public partial class DriveHud
         Say(message);arrivalName=message;arrivalUntil=Time.unscaledTime+4;
     }
 
+    // Campaign is written for Downtown Frederick, so its host cannot travel; Free play and Sandbox can.
+    bool CampaignHoldsTravel(){
+        if(GetComponent<DriverCareer>()?.Mode!=CareerMode.Campaign)return false;
+        Say(GetComponent<DriverCareer>().CampaignTravelNote);return true;
+    }
     void OpenTravel(){
+        if(CampaignHoldsTravel())return;
         var link=session.Link;
         ulong? preferred=link.IsHost?link.FriendChoice:link.IsGuest?link.TravelChoice:null;
         int id=preferred.HasValue?LocationCatalog.ByKey(preferred.Value):-1;
@@ -56,6 +62,7 @@ public partial class DriveHud
             Say(Availability(destination));return;
         }
         CloseTravel();
+        if(CampaignHoldsTravel())return;
         session.ChangeMap((byte)travelChoice,session.Visit+1);
     }
 
