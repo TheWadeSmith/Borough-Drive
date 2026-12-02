@@ -69,7 +69,6 @@ public sealed partial class DriveTitle : MonoBehaviour
     void CycleMap(int direction){
         menuVoice.PlayOneShot(CityAssetSet.Current.navigate,.25f);
         int count=LocationCatalog.All.Count;
-        if(prepared!=null)DiscardPrepared();
         LocationCatalog.All[mapId].area?.ReleasePreview();
         mapId=(byte)((mapId+direction+count)%count);
         SetPhotograph();
@@ -77,6 +76,11 @@ public sealed partial class DriveTitle : MonoBehaviour
 
     void Update()
     {
+        if(overlayHud){
+            if(!session.Ready||!session.Car.Paused){BackFromBuilder();return;}
+            if(!PadTextEntry.Open&&!BoroughPad.Blocked){NavigateForm();if(creating)UpdateBuilder();}
+            return;
+        }
         if(session.Ready){
             session.lens.cullingMask=worldMask;
             session.lens.clearFlags=clearFlags;
@@ -123,6 +127,7 @@ public sealed partial class DriveTitle : MonoBehaviour
     }
     void OnGUI()
     {
+        if(overlayHud){DrawAreaOverlay();return;}
         if(session==null||session.Ready)return;
         type??=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleLeft,wordWrap=false,padding=new RectOffset(),margin=new RectOffset()};
         var screen=new Rect(0,0,Screen.width,Screen.height);
@@ -182,5 +187,5 @@ public sealed partial class DriveTitle : MonoBehaviour
         else if(!session.Loading&&selected==4)Label(new Rect(x,h-80,w-2*x,26),CareerHint,15,GlassPanel.Seafoam);
         GUI.matrix=old;
     }
-    void OnDestroy(){if(menuVoice)Destroy(menuVoice);glass.Dispose();DiscardPrepared();CloseBuilder();if(shade)Destroy(shade);}
+    void OnDestroy(){if(menuVoice)Destroy(menuVoice);glass.Dispose();CloseBuilder();if(overlayHud)overlayHud.AreaOverlayClosed(this);if(shade)Destroy(shade);}
 }

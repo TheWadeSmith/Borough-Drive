@@ -10,11 +10,12 @@ using Debug=UnityEngine.Debug;
 public sealed partial class DriveTitle
 {
     [Serializable] sealed class Request {
-        public string id,name,region,municipality,countryCode;
+        public string id,name,region,municipality,countryCode,reuseKey;
         public double latitude,longitude;
         public int width,depth,perZone;
         public bool quickBuild,localPhotosOnly,wholeTown;
         public Vector2[] boundary;
+        public Request Copy()=>(Request)MemberwiseClone();
     }
     string areaName="",regionName="",latitude="",longitude="";
     readonly AreaPlaceSearch places=new();
@@ -23,12 +24,19 @@ public sealed partial class DriveTitle
     bool showMatches,manualCenter,wholeTown;
     int highlight;
     string municipality;
-    Request outlineFrame;
-    bool quickBuild, localPhotosOnly, library, confirmDelete;
+    Request outlineFrame,recalledRequest;
+    bool quickBuild=true, localPhotosOnly, library, confirmDelete;
+    bool ReuseSources=>reuseSourcesOverride??(PlayerPrefs.GetInt("Borough.Area.ReuseSources",1)==1);
+    AreaBuildJob areaJob;
+    AreaBuildJob Job=>areaJob?areaJob:areaJob=AreaBuildJob.For(session);
+    bool JobBusy=>areaJob&&areaJob.Busy;
+    DriveHud overlayHud;
+    string areaTravelNotice;
+    internal bool AreaOverlayOpen=>overlayHud&&creating;
     static string SurveyPhotoFolder=>Environment.GetEnvironmentVariable("BOROUGH_SURVEY_PHOTOS")??Path.Combine(Application.persistentDataPath,"Survey Photos");
     int savedIndex;
     DriveLocation editing;
-    string width="640",depth="640",population="60",feedback="",jobDir,finishedPath;
+    string width="640",depth="640",population="60",feedback="",finishedPath;
     static readonly int[] sizes={360,640,1000,1500};
     const int WholeCityCoreSize=2400;
     const int MaxAreaSide=5000;
@@ -39,19 +47,15 @@ public sealed partial class DriveTitle
         wholeTown=index==sizes.Length;
         width=depth=(wholeTown?WholeCityCoreSize:sizes[index]).ToString();feedback="";
     }
-    readonly object workerLock=new object();
     AreaBuildProgress buildProgress;
     Vector2 buildLogScroll;
-    bool followLog,verifying;
-    Process worker;
-    bool creating;
-    GeneratedArea prepared;
+    bool followLog,creating;
     GUIStyle fieldStyle,buttonStyle,bodyStyle;
 
     // A recorded request can seed the same editable form in a player smoke run.
     internal void FillAreaForm(string json){
         var request=JsonUtility.FromJson<Request>(json);
-        RememberOutline(request);
+        recalledRequest=request;RememberOutline(request);
         places.Dispose();chosen=null;manualCenter=true;showMatches=false;
         municipality=request.municipality;wholeTown=request.wholeTown;quickBuild=request.quickBuild;localPhotosOnly=request.localPhotosOnly;areaName=request.name;regionName=request.region;
         latitude=request.latitude.ToString("R",CultureInfo.InvariantCulture);
@@ -59,13 +63,13 @@ public sealed partial class DriveTitle
         width=request.width.ToString();depth=request.depth.ToString();population=request.perZone.ToString();
     }
     void OpenBuilder(){
-        buildProgress=null;verifying=false;
-        DiscardPrepared();library=false;editing=null;confirmDelete=false;creating=true;feedback="";finishedPath=null;
+        buildProgress=null;cacheSettings=false;reuseSourcesOverride=null;cacheRootOverride=null;library=false;editing=null;confirmDelete=false;creating=true;feedback="";finishedPath=null;
+        if(Job.Progress!=null&&(JobBusy||Job.Unread)){ShowAreaActivity();return;}
         if(chosen==null&&!manualCenter){places.Search(queryText);showMatches=true;highlight=0;}
     }
     void ChoosePlace(int index){
         if(index<0||index>=places.results.Count)return;
-        chosen=places.results[index];municipality=chosen.municipality;places.Dispose();queryText=chosen.name;
+        recalledRequest=null;chosen=places.results[index];municipality=chosen.municipality;places.Dispose();queryText=chosen.name;
         areaName=LimitName(chosen.name,60);
         regionName=LimitName(chosen.region,80);
         latitude=chosen.lat.ToString("R",CultureInfo.InvariantCulture);
@@ -86,14 +90,6 @@ public sealed partial class DriveTitle
         }
         return name.Substring(0,end);
     }
-    void DiscardPrepared(){
-        if(prepared!=null&&(!session||!session.Ready||session.Location.area!=prepared))prepared.Release();
-        prepared=null;
-    }
-    void SetStatus(object sender,DataReceivedEventArgs e){
-        if(string.IsNullOrWhiteSpace(e.Data))return;
-        lock(workerLock){if(ReferenceEquals(worker,sender))buildProgress?.Receive(e.Data.Trim());}
-    }
     static string ToolFolder(){
 #if UNITY_EDITOR
         return Path.GetFullPath(Path.Combine(Application.dataPath,"..","Library","AreaBuilder"));
@@ -101,11 +97,14 @@ public sealed partial class DriveTitle
         return Path.GetFullPath(Path.Combine(Application.dataPath,"..","AreaBuilder"));
 #endif
     }
-    static void KeepRegisteredFacades(DriveLocation old,Request config,string job){
-        if(old?.area==null||!old.area.TryGeoOrigin(out var lat,out var lon)||
-            Math.Abs(config.latitude-lat)>1e-9||Math.Abs(config.longitude-lon)>1e-9)return;
-        using var zip=System.IO.Compression.ZipFile.OpenRead(old.area.path);
+    static void KeepRegisteredFacades(string archive,Request config,string job){
+        using var zip=System.IO.Compression.ZipFile.OpenRead(archive);
         if(zip.GetEntry("Sources/facade-photos.json")==null)return;
+        const string request="Sources/location.json";
+        if(zip.GetEntry(request)==null)return;
+        var old=JsonUtility.FromJson<Request>(System.Text.Encoding.UTF8.GetString(GeneratedArea.Read(zip,request,65536)));
+        if(old==null||old.width<=0||old.depth<=0||Math.Abs(config.latitude-old.latitude)>1e-9||
+            Math.Abs(config.longitude-old.longitude)>1e-9)return;
         var photos=GeneratedArea.Read(zip,"Sources/facade-photos.json",24*1024*1024);
         var map=JsonUtility.FromJson<DistrictData>(System.Text.Encoding.UTF8.GetString(GeneratedArea.Read(zip,"Streets.json",GeneratedArea.StreetDataLimit)));
         var dir=Directory.CreateDirectory(Path.Combine(job,"Source"));
@@ -123,7 +122,7 @@ public sealed partial class DriveTitle
     }
 
     void Generate(){
-        if(worker!=null)return;
+        if(JobBusy){ShowAreaActivity();return;}
         if(!manualCenter&&chosen==null){feedback="Select a place to center the district.";return;}
         if(string.IsNullOrWhiteSpace(areaName)){feedback="Enter a name for this district.";return;}
         if(!double.TryParse(latitude,NumberStyles.Float,CultureInfo.InvariantCulture,out var lat)||
@@ -137,76 +136,93 @@ public sealed partial class DriveTitle
         string slug=Regex.Replace(areaName.Trim().ToLowerInvariant(),"[^a-z0-9]+","-").Trim('-');
         if(slug.Length>26)slug=slug.Substring(0,26);
         string id="area-"+slug+"-"+Guid.NewGuid().ToString("N").Substring(0,10);
-        var config=new Request{countryCode=manualCenter?null:chosen?.countryCode,id=editing?.id??id,quickBuild=quickBuild,wholeTown=wholeTown,localPhotosOnly=localPhotosOnly,municipality=municipality,name=areaName.Trim(),region=string.IsNullOrWhiteSpace(regionName)?"Custom district":regionName.Trim(),latitude=lat,longitude=lon,width=sx,depth=sz,perZone=pop};
+        string country=manualCenter
+            ?recalledRequest!=null&&Math.Abs(recalledRequest.latitude-lat)<1e-9&&Math.Abs(recalledRequest.longitude-lon)<1e-9?recalledRequest.countryCode:null
+            :chosen?.countryCode;
+        var config=new Request{countryCode=country,id=editing?.id??id,quickBuild=quickBuild,wholeTown=wholeTown,localPhotosOnly=localPhotosOnly,municipality=municipality,name=areaName.Trim(),region=string.IsNullOrWhiteSpace(regionName)?"Custom district":regionName.Trim(),latitude=lat,longitude=lon,width=sx,depth=sz,perZone=pop};
         config.boundary=reviewing&&outlineEdited?editedOutline:SameOutlineFrame(outlineFrame,config)?areaOutline:null;
         if(!BoundaryReady){StartPreview(config);return;}
         RememberOutline(config);
         ClearPreview();
         try{
-            string tools=ToolFolder(),exe=Path.Combine(tools,"Runtime","python.exe");
-            if(!File.Exists(exe))throw new FileNotFoundException("AreaBuilder is missing. Extract the full Windows game ZIP.");
-            Directory.CreateDirectory(LocationCatalog.UserFolder);
-            jobDir=Path.Combine(LocationCatalog.UserFolder,".building",Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(jobDir);string cfg=Path.Combine(jobDir,"request.json");
-            File.WriteAllText(cfg,JsonUtility.ToJson(config));
-            KeepRegisteredFacades(editing,config,jobDir);
-            var start=new ProcessStartInfo(exe,"-B -X utf8 -u \""+Path.Combine(tools,"MapSource","create_location.py")+"\" \""+cfg+"\""){
-                WorkingDirectory=tools,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
-                StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8};
-            start.EnvironmentVariables["BOROUGH_AREA_JOB"]=jobDir;
-            start.EnvironmentVariables["BOROUGH_SURVEY_PHOTOS"]=SurveyPhotoFolder;
-            start.EnvironmentVariables["BOROUGH_PHOTO_SOURCES"]=localPhotosOnly?"local":"all";
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
-            if(string.IsNullOrEmpty(start.EnvironmentVariables["MAPILLARY_ACCESS_TOKEN"])){
-                string key=Environment.GetEnvironmentVariable("MAPILLARY_ACCESS_TOKEN",EnvironmentVariableTarget.User);
-                if(!string.IsNullOrEmpty(key))start.EnvironmentVariables["MAPILLARY_ACCESS_TOKEN"]=key;
-            }
-#endif
-            lock(workerLock)buildProgress=new AreaBuildProgress(quickBuild,sx,sz,wholeTown);
-            followLog=true;verifying=false;buildLogScroll=Vector2.zero;
-            feedback="";worker=new Process{StartInfo=start};worker.OutputDataReceived+=SetStatus;worker.ErrorDataReceived+=SetStatus;
-            worker.Start();worker.BeginOutputReadLine();worker.BeginErrorReadLine();
-        }catch(Exception ex){feedback=ex.Message;buildProgress?.End(false,feedback);CloseBuilder();}
+            SubmitAreaRequest(config,editing,ReuseSources,CacheRoot);
+        }catch(Exception error){feedback=error.Message;}
+    }
+    void SubmitAreaRequest(Request request,DriveLocation target,bool reuse,string cacheRoot){
+        string tools=ToolFolder();
+        request.reuseKey=AreaRequestKey(request,tools);
+        string oldArchive=target?.area?.path;
+        Job.StartBuild(tools,JsonUtility.ToJson(request),target,request.name,request.quickBuild,request.width,request.depth,request.wholeTown,
+            request.localPhotosOnly,reuse,request.reuseKey,cacheRoot,SurveyPhotoFolder,
+            oldArchive==null?null:dir=>KeepRegisteredFacades(oldArchive,request,dir));
+        ShowAreaActivity();
+    }
+    void EditFailedArea(){
+        if(string.IsNullOrEmpty(Job.RequestJson))return;
+        FillAreaForm(Job.RequestJson);editing=Job.RequestTarget;
+        reuseSourcesOverride=Job.RequestReuseSources;cacheRootOverride=Job.RequestCacheRoot;
+        Job.Acknowledge();buildProgress=null;finishedPath=null;feedback="";areaTravelNotice=null;
+    }
+    void RetryFailedArea(){
+        if(JobBusy||string.IsNullOrEmpty(Job.RequestJson))return;
+        try{
+            string json=Job.RequestJson;
+            SubmitAreaRequest(JsonUtility.FromJson<Request>(json),Job.RequestTarget,Job.RequestReuseSources,Job.RequestCacheRoot);
+            areaTravelNotice=null;
+        }catch(Exception error){areaTravelNotice=error.Message;}
+    }
+    void ShowAreaActivity(){
+        buildProgress=Job.Progress;finishedPath=null;feedback="";library=false;followLog=true;buildLogScroll=Vector2.zero;
+        SyncAreaActivity();
+    }
+    void SyncAreaActivity(){
+        if(buildProgress==null||!ReferenceEquals(buildProgress,Job.Progress)||JobBusy)return;
+        feedback=Job.Message;
+        if(Job.Result==null||finishedPath!=null)return;
+        finishedPath=Job.Result.SourcePath;
+        int index=LocationCatalog.ByKey(Job.Result.key);
+        if(index>=0&&!overlayHud){mapId=(byte)index;selected=0;SetPhotograph();}
+    }
+    void OpenBuiltArea(DriveLocation result){
+        if(result==null)return;
+        int index=LocationCatalog.ByKey(result.key);
+        if(index<0){feedback="This area is no longer saved.";return;}
+        if(overlayHud){
+            if(overlayHud.RequestAreaDestination(result.key,out areaTravelNotice)){if(ReferenceEquals(Job.Result,result))Job.Acknowledge();BackFromBuilder();}
+            return;
+        }
+        mapId=(byte)index;if(ReferenceEquals(Job.Result,result))Job.Acknowledge();BackFromBuilder();session.Begin(false,mapId);
+    }
+    void DrawAreaOverlay(){
+        if(!creating||!session.Ready||!session.Car.Paused)return;
+        type??=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleLeft,padding=new RectOffset(),margin=new RectOffset()};
+        float scale=Mathf.Max(.15f,Mathf.Min(Screen.width/1280f,Screen.height/720f));
+        float w=Screen.width/scale,h=Screen.height/scale,x=(w-611)*.5f;
+        var matrix=GUI.matrix;GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
+        BeginForm();DrawBuilder(x,w,h);EndForm();
+        if(!string.IsNullOrEmpty(areaTravelNotice))
+            Label(new Rect(x,h-42,611,28),areaTravelNotice,17,Amber);
+        GUI.matrix=matrix;
+    }
+    internal void InitializeAreaOverlay(DistrictSession owner,DriveHud hud,bool saved){
+        session=owner;overlayHud=hud;mapId=owner.MapId;
+        condensed=Resources.Load<Font>("Display");regular=Resources.Load<Font>("Interface");
+        creating=true;
+        if(saved)OpenLibrary();
+        else if(Job.Progress!=null&&(Job.Busy||Job.Unread))ShowAreaActivity();
+        else OpenBuilder();
     }
     void UpdateBuilder(){
+        if(cacheSettings){
+            if(Keyboard.current?.escapeKey.wasPressedThisFrame==true)cacheSettings=false;
+            return;
+        }
         if(reviewing){UpdatePreview();return;}
         if(library){UpdateLibrary();return;}
-        if(worker!=null&&worker.HasExited){
-            worker.WaitForExit();int code=worker.ExitCode;
-            if(code==0&&!verifying){verifying=true;lock(workerLock)buildProgress.Advance(99,"Verifying the area and preparing navigation");return;}
-            worker.Dispose();worker=null;verifying=false;
-            try{
-                if(code!=0){feedback=buildProgress.Diagnostic??"Area builder exited with code "+code;buildProgress.End(false,feedback);Debug.LogWarning(feedback);return;}
-                string stage=Path.Combine(jobDir,"ready.borougharea");
-                var pending=LocationCatalog.ReadArea(stage);
-                pending.area.Prepare();prepared=pending.area;
-                var layout=JsonUtility.FromJson<DistrictData>(pending.Load<TextAsset>("Streets").text);
-                var lanes=JsonUtility.FromJson<CircuitSet>(pending.Load<TextAsset>("TrafficRoutes").text);
-                string path=Path.Combine(LocationCatalog.UserFolder,pending.id+".borougharea");
-                if(editing!=null){
-                    path=editing.area.path;
-                    mapId=LocationCatalog.ReplaceArea(editing,pending,stage);
-                    editing=null;
-                }else{
-                    File.Move(stage,path);
-                    pending.area.path=path;
-                    try{mapId=LocationCatalog.AddArea(pending);}
-                    catch{File.Move(path,stage);throw;}
-                }
-                SetPhotograph();selected=0;finishedPath=path;
-                feedback=layout.spawnStreet+" · "+(layout.town?.name!=null?layout.town.name+" · "+layout.town.pages.Length+" town sections":width+" × "+depth+" m")+" · "+
-                    lanes.routes.Length+" driving circuits · "+pending.columns*pending.rows+" zones";
-                if(pending.surveyCoverage!=null&&pending.surveyCoverage.buildings>0)
-                    feedback+="\n"+pending.surveyCoverage.Summary;
-                if(pending.landmarkModels+pending.landmarkReview>0)
-                    feedback+="\n"+pending.landmarkModels+" landmark models · "+pending.landmarkReview+" mapped sites awaiting review";
-                followLog=true;buildProgress.End(true,feedback);Debug.Log("AREA_READY "+pending.id+" "+path);
-            }catch(Exception ex){DiscardPrepared();feedback="Could not prepare this area · "+ex.Message;buildProgress.End(false,feedback);Debug.LogWarning(feedback);}
-            finally{CleanJob();}
-        }
+        SyncAreaActivity();
         var keys=Keyboard.current;
-        if(worker==null&&(keys?.tabKey.wasPressedThisFrame==true||Gamepad.current?.selectButton.wasPressedThisFrame==true)){OpenLibrary();return;}
-        if(worker==null&&finishedPath==null){
+        if(!JobBusy&&(keys?.tabKey.wasPressedThisFrame==true||Gamepad.current?.selectButton.wasPressedThisFrame==true)){OpenLibrary();return;}
+        if(!JobBusy&&finishedPath==null){
             places.Tick();
             var pad=Gamepad.current;
             if(showMatches&&!manualCenter){
@@ -222,31 +238,23 @@ public sealed partial class DriveTitle
             bool previous=Gamepad.current?.leftShoulder.wasPressedThisFrame==true||keys?.leftBracketKey.wasPressedThisFrame==true;
             if(next||previous)SetSize((Mathf.Max(0,SizePreset)+(next?1:sizeLabels.Length-1))%sizeLabels.Length);
         }
-        if(worker==null&&(
+        if(!JobBusy&&(
             keys?.enterKey.wasPressedThisFrame==true&&(finishedPath!=null||keys.ctrlKey.isPressed))){
-            if(finishedPath!=null){BackFromBuilder();session.Begin(false,mapId);}
+            if(finishedPath!=null)OpenBuiltArea(Job.Result);
             else Generate();
         }
         if(Keyboard.current?.escapeKey.wasPressedThisFrame==true)BackFromBuilder();
     }
-    void CleanJob(){
-        if(jobDir==null)return;
-        try{if(Directory.Exists(jobDir))Directory.Delete(jobDir,true);}
-        catch(IOException ex){Debug.LogWarning("Could not clear area staging · "+ex.Message);}
-        catch(UnauthorizedAccessException ex){Debug.LogWarning(ex.Message);}
-        jobDir=null;
+    void CloseBuilder(){ClearPreview();places.Dispose();}
+    void BackFromBuilder(){
+        CloseBuilder();creating=false;
+        if(overlayHud)Destroy(gameObject);
     }
-    void CloseBuilder(){
-        ClearPreview();
-        places.Dispose();
-        if(worker!=null){
-            try{if(!worker.HasExited){worker.Kill();worker.WaitForExit(2500);}}
-            catch(InvalidOperationException){}
-            finally{worker.Dispose();worker=null;}
-        }
-        CleanJob();
+    void KeepDriving(){
+        Job.Acknowledge();
+        if(overlayHud&&session.Car)session.Car.Pause(false);
+        BackFromBuilder();
     }
-    void BackFromBuilder(){CloseBuilder();creating=false;}
     void OpenAreaFolder(){
         try{
             Directory.CreateDirectory(LocationCatalog.UserFolder);
@@ -262,15 +270,16 @@ public sealed partial class DriveTitle
         float y=(h-584)*.5f;
         if(library){DrawLibrary(x,y);return;}
         Card(new Rect(x-22,y-10,668,600));
+        if(cacheSettings){DrawAreaCache(x,y);return;}
         if(reviewing){DrawBoundary(x,y);return;}
-        if(buildProgress!=null&&(worker!=null||finishedPath!=null||buildProgress.Failed)){
+        if(buildProgress!=null&&(JobBusy||finishedPath!=null||buildProgress.Failed)){
             DrawBuildActivity(x,y);return;
         }
         Label(new Rect(x,y+8,610,52),editing==null?"CREATE AREA":"RERENDER AREA",45,Cream,true);
         var manageRect=new Rect(x+452,y+19,158,33);
-        if(worker==null&&FormButton(manageRect,"Saved areas",buttonStyle))OpenLibrary();
+        if(!JobBusy&&FormButton(manageRect,"Saved areas",buttonStyle))OpenLibrary();
         GUI.Label(new Rect(x,y+60,615,33),"Find a street, landmark or neighborhood, or enter its coordinates.",bodyStyle);
-        bool editable=worker==null&&finishedPath==null;GUI.enabled=editable;
+        bool editable=!JobBusy&&finishedPath==null;GUI.enabled=editable;
         void Field(string caption,ref string value,float left,float top,float sw,int length){
             Label(new Rect(left,top,sw,25),caption,17,Cream,true);
             var input=new Rect(left,top+27,sw,39);GlassPanel.Round(input,new Color(.44f,.67f,.80f,.19f),9);
@@ -353,7 +362,8 @@ public sealed partial class DriveTitle
             }
         }
         if(!showMatches||!editable)GUI.Label(new Rect(x,y+415,610,65),msg,bodyStyle);
-        if(!manualCenter&&editable)Label(new Rect(x,y+548,611,22),"Place search · Photon / OpenStreetMap and Frederick County GIS",14,GlassPanel.Seafoam);
+        if(!manualCenter&&editable)Label(new Rect(x,y+548,332,22),"Place search · Photon / OpenStreetMap and Frederick County GIS",13,GlassPanel.Seafoam);
+        if(editable&&FormButton(new Rect(x+388,y+543,223,32),"Cache settings",buttonStyle))OpenAreaCache();
         bool Button(Rect r,string label,GUIStyle _){
             bool primary=label=="Drive now"||label=="Review boundary";
             GlassPanel.Round(r,primary?new Color(.17f,.43f,.53f,.86f):new Color(.40f,.68f,.76f,r.Contains(Event.current.mousePosition)?.25f:.14f),12);
@@ -361,7 +371,7 @@ public sealed partial class DriveTitle
             Label(r,label,21,primary?GlassPanel.Paper:Cream,true);type.alignment=previous;
             return FormButton(r,GUIContent.none,GUIStyle.none);
         }
-        if(worker==null){
+        if(!JobBusy){
             if(finishedPath!=null){
                 if(Button(new Rect(x,y+487,185,52),"Drive now",buttonStyle)){BackFromBuilder();session.Begin(false,mapId);}
             }else{
@@ -371,7 +381,7 @@ public sealed partial class DriveTitle
             }
             if(Button(new Rect(x+197,y+487,214,52),"Open areas folder",buttonStyle))OpenAreaFolder();
         }
-        if(Button(new Rect(x+432,y+487,179,52),worker==null?"Back to menu":"Cancel build",buttonStyle))BackFromBuilder();
+        if(Button(new Rect(x+432,y+487,179,52),!JobBusy?"Back to menu":"Cancel build",buttonStyle))BackFromBuilder();
     }
 }
 

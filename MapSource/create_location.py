@@ -343,6 +343,15 @@ if __name__=="__main__":
     ap=argparse.ArgumentParser();ap.add_argument("config",type=Path)
     try:run(json.loads(ap.parse_args().config.read_text(encoding="utf-8-sig")))
     except Exception as error:
+        trace_log=os.environ.get("BOROUGH_AREA_TRACEBACK_LOG")
+        if trace_log:
+            import traceback
+            traceback.print_exc(file=sys.stderr)
+            try:
+                with open(trace_log,"a",encoding="utf-8") as log:
+                    traceback.print_exc(file=log)
+            except OSError as log_error:
+                print("Could not save area traceback: "+str(log_error),file=sys.stderr)
         print("Area creation failed: "+str(error),file=sys.stderr,flush=True)
         sys.exit(1)
 

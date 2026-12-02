@@ -8,7 +8,7 @@ public sealed partial class DriveTitle
     string formScreen;
     bool pressForm;
     readonly Dictionary<string,string> edited=new();
-    string FormScreen=>library?(confirmDelete?"delete":"library"):reviewing?"boundary":buildProgress!=null&&(worker!=null||finishedPath!=null||buildProgress.Failed)?"activity":showMatches&&!manualCenter?"places":manualCenter?"coordinates":"search";
+    string FormScreen=>cacheSettings?"cache":library?(confirmDelete?"delete":"library"):reviewing?"boundary":buildProgress!=null&&(JobBusy||finishedPath!=null||buildProgress.Failed)?"activity":showMatches&&!manualCenter?"places":manualCenter?"coordinates":"search";
     void BeginForm(){
         if(formScreen!=FormScreen){formScreen=FormScreen;formFocus=0;pressForm=false;}
         formIndex=0;
@@ -30,9 +30,9 @@ public sealed partial class DriveTitle
         bool selected=FocusControl(rect);
         return GUI.Button(rect,label,style)||selected;
     }
-    string FormField(Rect rect,string label,string value,int limit,GUIStyle style){
+    string FormField(Rect rect,string label,string value,int limit,GUIStyle style,bool path=false){
         if(edited.TryGetValue(label,out var result)){edited.Remove(label);value=result;}
-        if(FocusControl(rect))PadTextEntry.Edit(gameObject,label,value,limit,v=>edited[label]=v);
+        if(FocusControl(rect))PadTextEntry.Edit(gameObject,label,value,limit,v=>edited[label]=v,path);
         return GUI.TextField(rect,value,limit,style);
     }
     void NavigateForm(){
@@ -40,7 +40,8 @@ public sealed partial class DriveTitle
         var p=BoroughPad.Device;
         if(p==null||NavigateOutline(p))return;
         if(BoroughPad.Back){
-            if(library&&confirmDelete){confirmDelete=false;feedback="";}
+            if(cacheSettings)cacheSettings=false;
+            else if(library&&confirmDelete){confirmDelete=false;feedback="";}
             else if(library)OpenBuilder();
             else if(reviewing)ClearPreview();
             else if(showMatches){showMatches=false;places.Dispose();}

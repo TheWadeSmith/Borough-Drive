@@ -108,7 +108,7 @@ def basement(kit, edge, step, data):
             start += .88
 
 
-def build(edge, height, door, run, survey, group, face):
+def build(edge, height, door, run, survey, group, face, entry_footprints=None):
     kit = Elevation(edge,group,face)
     data = survey["openingSchedule"]
     # The surveyed-paint modes preserve pigment and surface grain without shader-generated windows.
@@ -126,7 +126,10 @@ def build(edge, height, door, run, survey, group, face):
     clearance.reserve(edge,"entry surround",door_left-.19,door_right+.19,.10,door_top+.18)
     clearance.reserve(edge,"cornice",0,kit.span,step+usable*.87,height)
     basement(kit,edge,step,data)
+    if entry_footprints is not None:
+        kit.entry_vertices=[]
     stoop(kit,door,door_width,step,run,(tuple(data["base"]),0))
+    kit.publish_entry(entry_footprints)
     scheduled = []
     for floor in floors:
         lo,hi,sill,head = (step+usable*floor[k] for k in ("bottom","top","sill","head"))

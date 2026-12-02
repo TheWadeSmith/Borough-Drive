@@ -4,7 +4,7 @@ import math
 import re
 from shapely import union_all
 from shapely.geometry import LineString,Point,Polygon
-from shapely.ops import nearest_points
+from shapely.ops import nearest_points, linemerge
 from shapely.strtree import STRtree
 
 def slow_town_street(tags):
@@ -46,6 +46,33 @@ def street_walks(roads,carriageway,surveyed,buildings,water,bounds):
     tagged=union_all(recorded).intersection(bounds).difference(occupied)
     inferred=union_all(estimated).intersection(bounds).difference(occupied.union(surveyed.buffer(3)).union(tagged))
     return tagged,inferred
+
+def _polygonal_area(geometry):
+    if geometry.geom_type in ("Polygon", "MultiPolygon"):
+        return geometry
+    if geometry.geom_type != "GeometryCollection":
+        return Polygon()
+    # Overlay operations can retain lines and points alongside filled surfaces.
+    # A GeometryCollection has no boundary in Shapely, even when it has area.
+    return union_all([_polygonal_area(part) for part in geometry.geoms])
+
+
+def curb_edges(road, sidewalks, crossings, vehicle_access, bounds):
+    """Street-facing sidewalk edges with mapped crossing and driveway openings."""
+    road = _polygonal_area(road)
+    sidewalks = _polygonal_area(sidewalks)
+    if road.is_empty or sidewalks.is_empty:
+        return []
+    contact = sidewalks.boundary.intersection(road.boundary.buffer(.13)).intersection(bounds)
+    openings = union_all([*crossings, vehicle_access], grid_size=.025).buffer(.20)
+    contact = contact.difference(openings)
+    lines = [part for part in getattr(contact, "geoms", (contact,))
+             if part.geom_type == "LineString" and part.length > .01]
+    if not lines:
+        return []
+    merged = linemerge(lines)
+    return [line for line in getattr(merged, "geoms", (merged,)) if line.length >= .7]
+
 
 def entrance_links(nodes,tags,walks,buildings,roads,water):
     if walks.is_empty:return Polygon()

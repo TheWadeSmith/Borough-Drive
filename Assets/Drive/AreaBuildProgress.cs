@@ -60,12 +60,14 @@ sealed class AreaBuildProgress
         if(history.Count==160)history.RemoveAt(0);
         history.Add(new Entry(Elapsed,message));
     }
-    public void End(bool success,string message){
+    public void End(bool success,string message,bool learn=true){
         if(success){
             Advance(100,"Area ready to drive");
             Add(message);
-            float previous=PlayerPrefs.GetFloat(timingKey,(float)clock.Elapsed.TotalSeconds);
-            PlayerPrefs.SetFloat(timingKey,(float)(previous*.35+clock.Elapsed.TotalSeconds*.65));
+            if(learn){
+                float previous=PlayerPrefs.GetFloat(timingKey,(float)clock.Elapsed.TotalSeconds);
+                PlayerPrefs.SetFloat(timingKey,(float)(previous*.35+clock.Elapsed.TotalSeconds*.65));
+            }
         }else{Stage="Area creation stopped";Add(message);Failed=true;}
         Finished=success;clock.Stop();
     }

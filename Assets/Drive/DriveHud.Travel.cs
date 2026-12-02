@@ -7,6 +7,51 @@ public partial class DriveHud
     int travelFirst,travelChoice;
     int TravelVisible=>Mathf.Min(DestinationsPerPage,LocationCatalog.All.Count-travelFirst);
 
+    DriveTitle areaOverlay;
+    AreaBuildJob areaBuild;
+
+    AreaBuildJob CurrentAreaBuild=>areaBuild?areaBuild:areaBuild=session.GetComponent<AreaBuildJob>();
+    bool ConfirmAreaExit(int action){
+        var job=CurrentAreaBuild;
+        if(!job||!job.Busy)return true;
+        if(confirmAreaExit!=action){confirmAreaExit=action;return false;}
+        job.Cancel();
+        return true;
+    }
+
+    string AreaMenuStatus(){
+        var job=CurrentAreaBuild;
+        return !job?"":job.Busy?job.Progress.Percent+"%":job.Unread?(job.Result!=null?"Area ready":"Build stopped"):"";
+    }
+    void DrawAreaJobNotice(){
+        var job=CurrentAreaBuild;
+        if(!job||!job.Busy&&!job.Unread)return;
+        string message=job.Busy?job.Name+"  ·  "+job.Progress.Percent+"%":
+            job.Result!=null?job.Result.name+" saved  ·  World → Create area":"Area build stopped  ·  World → Create area";
+        Box(width*.5f-220,53,440,30,ink);
+        Label(width*.5f-214,53,428,30,message,16,ivory,false,TextAnchor.MiddleCenter);
+    }
+    void OpenAreaOverlay(bool saved){
+        if(areaOverlay||!session.Ready)return;
+        var panel=new GameObject("Area form");
+        panel.transform.SetParent(transform,false);
+        areaOverlay=panel.AddComponent<DriveTitle>();
+        session.Car.AreaFormOpen=true;
+        areaOverlay.InitializeAreaOverlay(session,this,saved);
+    }
+    internal void AreaOverlayClosed(DriveTitle panel){
+        if(!ReferenceEquals(areaOverlay,panel))return;
+        areaOverlay=null;
+        if(session.Car)session.Car.AreaFormOpen=false;
+    }
+    internal bool RequestAreaDestination(ulong key,out string reason){
+        int destination=LocationCatalog.ByKey(key);
+        reason="This area is no longer saved.";
+        if(destination<0)return false;
+        if(session.Link.IsGuest){reason="Only the host can switch districts. Your area is saved on this PC.";return false;}
+        return RequestTravel(destination,out reason);
+    }
+
     internal void TravelSuggested(int id){
         string message=id>=0?"Friend suggests "+LocationCatalog.All[id].name:"Friend suggested a district you haven't installed.";
         Say(message);arrivalName=message;arrivalUntil=Time.unscaledTime+4;
@@ -52,22 +97,32 @@ public partial class DriveHud
         }
         if(row==TravelVisible+1){CloseTravel();return;}
         if(row!=TravelVisible||travelChoice==session.MapId)return;
-        var destination=LocationCatalog.All[travelChoice];
-        if(link.IsGuest){
-            if(!link.Together){Say("Wait for the host connection.");return;}
-            link.TravelChoice=destination.key;
-            CloseTravel();Say("Suggested "+destination.name+" to the host.");return;
-        }
-        if(link.Connected&&(!link.Together||(!destination.Shareable&&link.FriendHasDestination(destination.key)!=true))){
-            Say(Availability(destination));return;
-        }
-        CloseTravel();
-        if(CampaignHoldsTravel())return;
-        session.ChangeMap((byte)travelChoice,session.Visit+1);
+        if(!RequestTravel(travelChoice,out string reason))Say(reason);
     }
 
-    string Availability(DriveLocation choice){
-        if(travelChoice==session.MapId)return "You’re already in this district.";
+    bool RequestTravel(int index,out string reason){
+        var link=session.Link;
+        var destination=LocationCatalog.All[index];
+        reason="";
+        if(index==session.MapId){reason="You’re already in this district.";return false;}
+        if(GetComponent<DriverCareer>() is DriverCareer career&&career.Mode==CareerMode.Campaign){
+            reason=career.CampaignTravelNote;return false;
+        }
+        if(link.IsGuest){
+            if(!link.Together){reason="Wait for the host connection.";return false;}
+            link.TravelChoice=destination.key;
+            if(travelOpen)CloseTravel();
+            Say("Suggested "+destination.name+" to the host.");return true;
+        }
+        if(link.Connected&&(!link.Together||(!destination.Shareable&&link.FriendHasDestination(destination.key)!=true))){
+            reason=Availability(destination,index);return false;
+        }
+        if(travelOpen)CloseTravel();
+        session.ChangeMap((byte)index,session.Visit+1);return true;
+    }
+
+    string Availability(DriveLocation choice,int index){
+        if(index==session.MapId)return "You’re already in this district.";
         var link=session.Link;
         if(link.IsGuest)return "The host can accept your suggestion or pick another district.";
         if(!link.Connected)return choice.region;
@@ -115,6 +170,6 @@ public partial class DriveHud
         Label(x+15,action.y,action.width-29,action.height,caption,19,enabled?GlassPanel.Paper:TextMuted,true);
         if(Hit(action))Activate(TravelVisible);
         Row(TravelVisible+1,new Rect(x+w-102,action.y,102,47),"Back");
-        return Availability(choice);
+        return Availability(choice,travelChoice);
     }
 }

@@ -64,24 +64,26 @@ public partial class DriveHud : MonoBehaviour
     bool tuningOpen,spawnMenu;
     string hostAddress="",notice="";
     bool focusAddress;
+    int confirmAreaExit=-1;
     float noticeUntil;
     enum Page { Drive,Vehicle,World,Multiplayer,Graphics,Controls,Sound }
     static readonly string[] Tabs={"Drive","Vehicle","World","Multiplayer","Graphics","Controls","Sound"};
     static readonly int[] GraphicsOrder={0,11,1,2,5,4,3,10,6,7,8,9};
     Page Current=>(Page)tab;
-    int RowCount=>travelOpen?TravelVisible+2:Current switch {Page.Drive=>8,Page.Vehicle=>spawnMenu?DriveCar.Models.Length+CityFleet.AircraftNames.Length+1:tuningOpen?7:8,Page.World=>7,Page.Controls=>2,Page.Graphics=>GraphicsOrder.Length,Page.Sound=>DriveSound.Labels.Length,Page.Multiplayer=>MultiplayerRows,_=>0};
+    int RowCount=>travelOpen?TravelVisible+2:Current switch {Page.Drive=>8,Page.Vehicle=>spawnMenu?DriveCar.Models.Length+CityFleet.AircraftNames.Length+1:tuningOpen?7:8,Page.World=>9,Page.Controls=>2,Page.Graphics=>GraphicsOrder.Length,Page.Sound=>DriveSound.Labels.Length,Page.Multiplayer=>MultiplayerRows,_=>0};
     public void OpenMultiplayer(){advancedConnection=false;enterInvite=false;PickTab((int)Page.Multiplayer);session.Car.Pause(true);}
     void Update(){
-        if(session?.Car==null||PadTextEntry.Open||BoroughPad.Blocked||DriverCareer.MenuVisible)return;
+        if(session?.Car==null||PadTextEntry.Open||BoroughPad.Blocked||DriverCareer.MenuVisible||areaOverlay&&areaOverlay.AreaOverlayOpen)return;
         var car=session.Car;
         if(car.MapOpen){TickAtlas(car);previouslyPaused=false;return;}
         if(atlasAmount<=0)atlasWasOpen=false;
-        if(!car.Paused){if(travelOpen)CloseTravel();previouslyPaused=false;return;}
+        if(!car.Paused){if(travelOpen)CloseTravel();previouslyPaused=false;confirmAreaExit=-1;return;}
         if(!previouslyPaused){selected=0;previouslyPaused=true;return;}
         var k=Keyboard.current;var g=Gamepad.current;
         if(k?.tabKey.wasPressedThisFrame==true||g?.rightShoulder.wasPressedThisFrame==true){PickTab((tab+1)%Tabs.Length);return;}
         if(g?.leftShoulder.wasPressedThisFrame==true){PickTab((tab+Tabs.Length-1)%Tabs.Length);return;}
         if(BoroughPad.Back){
+            if(confirmAreaExit>=0){confirmAreaExit=-1;BoroughPad.Consume();return;}
             if(BackFromRoom()){BoroughPad.Consume();return;}
             if(travelOpen)CloseTravel();
             else if(spawnMenu){spawnMenu=false;selected=7;}
@@ -99,7 +101,7 @@ public partial class DriveHud : MonoBehaviour
         bool spawnGrid=Current==Page.Vehicle&&spawnMenu;
         if(up||down||spawnGrid&&(left||right)){
             int delta=up?(spawnGrid?-2:-1):down?(spawnGrid?2:1):left?-1:1;
-            selected=(selected+delta+RowCount)%RowCount;
+            selected=(selected+delta+RowCount)%RowCount;confirmAreaExit=-1;
             session.Feel.Play(CityFeel.Cue.Navigate);menuVoice.PlayOneShot(CityAssetSet.Current.navigate,.25f);
         }
         if(travelOpen&&(left||right)){PageTravel(left?-1:1);return;}
@@ -108,7 +110,7 @@ public partial class DriveHud : MonoBehaviour
         if((left||right)&&adjustable){Activate(selected,left?-1:1);return;}
         if(k?.enterKey.wasPressedThisFrame==true||BoroughPad.Confirm){Activate(selected);BoroughPad.Consume();}
     }
-    void PickTab(int next){if(session?.Link&&session.Link.InLobby)next=(int)Page.Multiplayer;if(tab!=next&&session!=null)session.Feel.Play(CityFeel.Cue.Navigate);if(travelOpen)CloseTravel();tab=next;selected=0;focusAddress=false;tuningOpen=false;spawnMenu=false;}
+    void PickTab(int next){confirmAreaExit=-1;if(session?.Link&&session.Link.InLobby)next=(int)Page.Multiplayer;if(tab!=next&&session!=null)session.Feel.Play(CityFeel.Cue.Navigate);if(travelOpen)CloseTravel();tab=next;selected=0;focusAddress=false;tuningOpen=false;spawnMenu=false;}
     void Say(string msg){notice=msg;noticeUntil=Time.unscaledTime+3;}
     bool CheatsLocked=>GetComponent<DriverCareer>()?.CheatsLocked==true;
     // Session mode cycles Sandbox → Free play → Campaign. The campaign is only offered on Downtown Frederick.
@@ -126,6 +128,7 @@ public partial class DriveHud : MonoBehaviour
         var car=session.Car;var extras=session.Extras;var link=session.Link;
         if(travelOpen){ActivateTravel(i);return;}
         if(Current==Page.Drive){
+            if(i!=confirmAreaExit)confirmAreaExit=-1;
             switch(i){
                 case 0:car.Pause(false);break;
                 case 1:if(!car.Away)car.SwitchCamera();break;
@@ -133,8 +136,12 @@ public partial class DriveHud : MonoBehaviour
                 case 3:car.Pause(false);session.Foot.Unstuck();break;
                 case 4:session.Foot.CycleSprint();break;
                 case 5:session.Feel.Cycle(step);break;
-                case 6:car.Pause(false);link.Leave();UnityEngine.SceneManagement.SceneManager.LoadScene(gameObject.scene.name);break;
-                case 7:link.Leave();Application.Quit();break;
+                case 6:
+                    if(ConfirmAreaExit(i)){car.Pause(false);link.Leave();UnityEngine.SceneManagement.SceneManager.LoadScene(gameObject.scene.name);}
+                    break;
+                case 7:
+                    if(ConfirmAreaExit(i)){link.Leave();Application.Quit();}
+                    break;
             }
             return;
         }
@@ -178,6 +185,8 @@ public partial class DriveHud : MonoBehaviour
                 case 4:OpenTravel();break;
                 case 5:var career=GetComponent<DriverCareer>();if(career)CycleMode(career,step);break;
                 case 6:PickTab((int)Page.Sound);break;
+                case 7:OpenAreaOverlay(false);break;
+                case 8:OpenAreaOverlay(true);break;
             }
             return;
         }
@@ -226,7 +235,7 @@ public partial class DriveHud : MonoBehaviour
     }
     void OnGUI()
     {
-        if(session?.Car==null)return;
+        if(session?.Car==null||areaOverlay&&areaOverlay.AreaOverlayOpen)return;
         style??=new GUIStyle(GUI.skin.label){padding=new RectOffset(0,0,0,0),margin=new RectOffset(0,0,0,0),wordWrap=false,clipping=TextClipping.Clip};
         scale=Mathf.Max(.35f,Mathf.Min(Screen.width/1440f,Screen.height/810f));
         width=Screen.width/scale;height=Screen.height/scale;
@@ -279,6 +288,7 @@ public partial class DriveHud : MonoBehaviour
             else{Box(26,91,265,26,ink);Label(39,91,244,26,status,14,soft,true);}
         }
 
+        DrawAreaJobNotice();
         GUI.matrix=matrix;GUI.color=Color.white;
     }
     void DrawHeader(DriveCar car)

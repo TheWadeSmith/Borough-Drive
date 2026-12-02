@@ -4,15 +4,15 @@ public sealed partial class DriveTitle
 {
     GUIStyle logText;
     internal bool AreaBuildFailed=>buildProgress!=null&&buildProgress.Failed;
-    internal int AreaBuildPercent {get{lock(workerLock)return buildProgress?.Percent??-1;}}
-    internal int AreaActivityCount {get{lock(workerLock)return buildProgress?.Entries.Count??0;}}
-    internal string AreaEstimate {get{lock(workerLock)return buildProgress?.Estimate()??"";}}
+    internal int AreaBuildPercent=>buildProgress?.Percent??-1;
+    internal int AreaActivityCount=>buildProgress?.Entries.Count??0;
+    internal string AreaEstimate=>buildProgress?.Estimate()??"";
     void DrawBuildActivity(float x,float y){
         var area=buildProgress;
-        Label(new Rect(x,y+8,611,50),area.Finished?"AREA READY":area.Failed?"BUILD STOPPED":editing==null?"CREATING AREA":"RERENDERING AREA",44,Cream,true);
-        Label(new Rect(x,y+59,611,36),areaName,25,GlassPanel.Gold,true);
+        Label(new Rect(x,y+8,611,50),area.Finished?"AREA READY":area.Failed?"BUILD STOPPED":Job.Rerender?"RERENDERING AREA":"CREATING AREA",44,Cream,true);
+        Label(new Rect(x,y+59,611,36),Job.Name,25,GlassPanel.Gold,true);
         logText??=new GUIStyle(bodyStyle){fontSize=17,wordWrap=true,alignment=TextAnchor.UpperLeft};
-        lock(workerLock){
+        {
             Label(new Rect(x,y+106,525,33),area.Stage,22,GlassPanel.Paper,true);
             var align=type.alignment;type.alignment=TextAnchor.MiddleRight;
             Label(new Rect(x+527,y+102,84,40),area.Percent+"%",31,GlassPanel.Paper,true);type.alignment=align;
@@ -60,10 +60,14 @@ public sealed partial class DriveTitle
             followLog=buildLogScroll.y>=bottom-2;
         }
         if(area.Finished){
-            if(FormButton(new Rect(x,y+526,175,42),"Drive now",buttonStyle)){BackFromBuilder();session.Begin(false,mapId);}
+            if(FormButton(new Rect(x,y+526,175,42),overlayHud?"Switch district":"Drive now",buttonStyle))OpenBuiltArea(Job.Result);
             if(FormButton(new Rect(x+190,y+526,184,42),"Saved areas",buttonStyle))OpenLibrary();
-        }else if(area.Failed&&FormButton(new Rect(x,y+526,175,42),"Edit request",buttonStyle)){buildProgress=null;feedback="";}
-        if(area.Failed&&FormButton(new Rect(x+190,y+526,184,42),"Retry area",buttonStyle)){buildProgress=null;feedback="";Generate();}
-        if(FormButton(new Rect(x+432,y+526,179,42),worker!=null?"Cancel build":"Back to menu",buttonStyle))BackFromBuilder();
+        }else if(area.Failed&&FormButton(new Rect(x,y+526,175,42),"Edit request",buttonStyle))EditFailedArea();
+        if(area.Failed&&FormButton(new Rect(x+190,y+526,184,42),"Retry area",buttonStyle))RetryFailedArea();
+        if(!string.IsNullOrEmpty(areaTravelNotice)&&!overlayHud)Label(new Rect(x,y+505,611,20),areaTravelNotice,15,Amber);
+        if(JobBusy&&FormButton(new Rect(x+209,y+526,184,42),"Cancel build",buttonStyle))Job.Cancel();
+        if(FormButton(new Rect(x+432,y+526,179,42),overlayHud?(area.Finished?"Stay":"Keep driving"):"Back to menu",buttonStyle)){
+            if(overlayHud)KeepDriving();else BackFromBuilder();
+        }
     }
 }

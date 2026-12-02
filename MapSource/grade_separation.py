@@ -2,6 +2,7 @@
 import math
 import numpy as np
 from shapely.geometry import Point
+from shapely.ops import unary_union
 
 class Deck:
     def __init__(self,line,width,footprint,kind,ground):
@@ -23,6 +24,14 @@ class Deck:
         at=self.line.project(Point(x,z))
         ds=sorted(self.anchors)
         return float(np.interp(at,ds,[self.anchors[d] for d in ds]))
+
+def ground_road_surface(roads, on_ground, decks):
+    """Ground navigation keeps real roads beneath decks, but no deck shadows."""
+    if not decks:
+        return roads
+    separated = unary_union([deck.footprint for deck in decks.values()])
+    return roads.difference(separated.difference(on_ground))
+
 
 def clear_bridge_lane(line, decks, ground, wall_width, wall_height):
     """Keep ground-level walls out of a bridge deck when the terrain model merges their elevations."""

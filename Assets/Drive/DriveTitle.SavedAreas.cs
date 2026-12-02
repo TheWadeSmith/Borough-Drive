@@ -8,14 +8,18 @@ using UnityEngine.InputSystem;
 public sealed partial class DriveTitle
 {
     readonly List<DriveLocation> savedAreas=new();
+    int savedRevision;
     void OpenLibrary(){
         buildProgress=null;
-        DiscardPrepared();places.Dispose();showMatches=false;finishedPath=null;editing=null;
+        places.Dispose();showMatches=false;finishedPath=null;editing=null;
         library=true;confirmDelete=false;feedback="";
+        RefreshSavedAreas(overlayHud?session.Location:LocationCatalog.All[mapId]);
+    }
+    void RefreshSavedAreas(DriveLocation selectedArea){
         savedAreas.Clear();
         foreach(var location in LocationCatalog.All)if(location.area!=null)savedAreas.Add(location);
-        savedIndex=Math.Max(0,savedAreas.IndexOf(LocationCatalog.All[mapId]));
-
+        savedIndex=selectedArea==null?0:Math.Max(0,savedAreas.FindIndex(area=>area.id==selectedArea.id));
+        savedRevision=LocationCatalog.Revision;
     }
     void BrowseSaved(int step){
         if(savedAreas.Count==0)return;
@@ -25,6 +29,7 @@ public sealed partial class DriveTitle
         if(savedAreas.Count==0)return;
         try{
             var location=savedAreas[savedIndex];
+            if(LocationCatalog.IsUserArea(location))session.CheckSavedAreaMutation(location);
             using var zip=ZipFile.OpenRead(location.area.path);
             string json=Encoding.UTF8.GetString(GeneratedArea.Read(zip,"Sources/location.json",16384));
             FillAreaForm(json);
@@ -38,16 +43,18 @@ public sealed partial class DriveTitle
         try{
             var location=savedAreas[savedIndex];
             var selectedMap=LocationCatalog.All[mapId];
-            LocationCatalog.DeleteArea(location);
+            session.DeleteSavedArea(location);
             mapId=0;
             for(int i=0;i<LocationCatalog.All.Count;i++)if(LocationCatalog.All[i]==selectedMap)mapId=(byte)i;
-            SetPhotograph();savedAreas.RemoveAt(savedIndex);
+            if(!overlayHud)SetPhotograph();savedAreas.RemoveAt(savedIndex);savedRevision=LocationCatalog.Revision;
             savedIndex=Math.Max(0,Math.Min(savedIndex,savedAreas.Count-1));
             confirmDelete=false;feedback="Deleted "+location.name+".";
         }catch(Exception error){feedback=error.Message;}
     }
     void UpdateLibrary(){
-        var key=Keyboard.current;var pad=Gamepad.current;
+        if(savedRevision!=LocationCatalog.Revision)
+            RefreshSavedAreas(savedAreas.Count>0?savedAreas[savedIndex]:null);
+        var key=Keyboard.current;
         if(key?.escapeKey.wasPressedThisFrame==true){
             if(confirmDelete){confirmDelete=false;feedback="";}else OpenBuilder();
             return;
@@ -77,13 +84,13 @@ public sealed partial class DriveTitle
                 if(confirmDelete){confirmDelete=false;feedback="";}else EditSaved();
             }
             if(!confirmDelete&&FormButton(new Rect(x+302,y+296,193,40),"Drive here",buttonStyle)){
-                int selectedArea=LocationCatalog.ByKey(loc.key);
-                if(selectedArea>=0){mapId=(byte)selectedArea;BackFromBuilder();session.Begin(false,mapId);}
+                OpenBuiltArea(loc);
             }
             if(owned&&FormButton(new Rect(x+290,y+390,205,52),confirmDelete?"Confirm delete":"Delete…",buttonStyle))DeleteSaved();
         }else Label(new Rect(x,y+132,609,58),"Your generated locations appear here.",23,Cream);
         GUI.Label(new Rect(x,y+451,611,48),feedback,bodyStyle);
         if(FormButton(new Rect(x,y+515,195,46),"Create area",buttonStyle))OpenBuilder();
         if(FormButton(new Rect(x+215,y+515,185,46),"Open folder",buttonStyle))OpenAreaFolder();
+        if(overlayHud&&FormButton(new Rect(x+422,y+515,189,46),"Back to World",buttonStyle))BackFromBuilder();
     }
 }

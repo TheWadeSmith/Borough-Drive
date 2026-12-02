@@ -140,6 +140,28 @@ public class DistrictSession : MonoBehaviour
         AreaError=null;MapId=mapId;Loading=true;LoadStage="Loading "+DistrictName;
         StartCoroutine(LoadDrive(multiplayer));
     }
+    internal void CheckSavedAreaMutation(DriveLocation area){
+        if(!LocationCatalog.IsUserArea(area)||LocationCatalog.ByKey(area.key)<0)
+            throw new InvalidOperationException("Choose an area saved on this PC.");
+        if(Loading||Ready&&ReferenceEquals(Location,area))
+            throw new InvalidOperationException("Leave this area before replacing or deleting it.");
+        if(Link&&Link.Active)
+            throw new InvalidOperationException("Disconnect multiplayer before replacing or deleting a saved area.");
+    }
+
+    internal void DeleteSavedArea(DriveLocation area){
+        CheckSavedAreaMutation(area);
+        var job=GetComponent<AreaBuildJob>();
+        if(job&&job.IsReplacing(area))throw new InvalidOperationException("Cancel this area's rerender before deleting it.");
+        var active=Ready?Location:null;
+        LocationCatalog.DeleteArea(area);
+        if(job)job.ForgetResult(area);
+        if(active!=null){
+            MapId=(byte)LocationCatalog.ByKey(active.key);
+            previousMap=MapId;
+        }
+    }
+
     public void ChangeMap(byte id,uint visit,bool joinBarrier=false){
         if(id>=LocationCatalog.All.Count||Loading||!Ready)return;
         previousMap=MapId;previousVisit=Visit;

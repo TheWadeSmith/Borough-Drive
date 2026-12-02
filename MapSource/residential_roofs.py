@@ -258,10 +258,11 @@ class HouseRoof:
                 if located:doors[key]=located
         return result,doors
 
-    def build(self,wall,roof,wall_mode,group,face,roof_image=None,roof_mode=27):
+    def build(self,wall,roof,wall_mode,group,face,roof_image=None,roof_mode=27,wall_layer=None):
         center=(self.cx,self.cz)
         roof_mesh=group("Surveyed roof planes",center,True)
-        shell=group("Buildings",center,True)
+        shell=group(wall_layer or "Buildings",center,True)
+        if wall_layer:wall_mode=0
         trim=group("Residential joinery",center,False)
         self.build_walls(None,shell,wall,wall_mode,face,trim,roof,roof_mode)
         for section in self.parts:

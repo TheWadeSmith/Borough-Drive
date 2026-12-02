@@ -1,9 +1,9 @@
 """Low-rise residential joinery for street faces without registered imagery."""
 import opening_clearance as clearance
 import math
-from shapely.geometry import Point,LineString
+from shapely.geometry import LineString, Point, Polygon
 
-def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=()):
+def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None):
     fronts=[edge for edge,(front,party) in edges.items() if front and not party and edge!=painted and math.dist(*edge)>2.]
     exposed=[edge for edge,(_,party) in edges.items() if not party and edge!=painted and math.dist(*edge)>.10]
     if not exposed:return
@@ -107,4 +107,11 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
             panel(door+.31,door+.36,1.10,1.16,.12,(157,145,113))
             panel(door-.77,door+.77,.10,.26,.68,(157,156,145))
             shelf(door-.77,door+.77,.26,.02,.68,(178,174,158))
+            if entry_footprints is not None:
+                left,right=max(0,door-.77),min(span,door+.77)
+                if left<right:
+                    entry_footprints.append(Polygon([
+                        (a[0]+u*dx+d*nx,a[1]+u*dz+d*nz)
+                        for u,d in ((left,.02),(right,.02),(right,.68),(left,.68))
+                    ]))
     return garage_id

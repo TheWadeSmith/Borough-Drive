@@ -2,7 +2,7 @@
 import opening_clearance as clearance
 import math
 from pathlib import Path
-from shapely.geometry import Polygon
+from shapely.geometry import MultiPoint, Polygon
 from shapely.geometry import LineString
 
 # Factual observations from Philadelphia Historical Commission, Society Hill inventory pp. 136–140.
@@ -67,10 +67,20 @@ class Elevation:
         self.group,self.face=group,face
         self.finishes={}
         self.detail_layer="Street carpentry"
+        self.collision=False
+        self.entry_vertices=None
+    def publish_entry(self, footprints):
+        if self.entry_vertices:
+            outline=MultiPoint(self.entry_vertices).convex_hull
+            if outline.area>0:
+                footprints.append(outline)
+        self.entry_vertices=None
     def surface(self,points,material,uv=None):
         # Per-face projection preserves course height and measures returns in metres.
         x,z=self.a
         pts=[(x+self.dx*u+self.dz*d,h,z+self.dz*u-self.dx*d) for u,h,d in points]
+        if self.entry_vertices is not None:
+            self.entry_vertices.extend((x,z) for x,_,z in pts)
         if uv is None:
             a,b,c=points[:3]
             if max(p[1] for p in points)-min(p[1] for p in points)<.001:uv=[(u,d) for u,h,d in points]
@@ -78,7 +88,7 @@ class Elevation:
             else:uv=[(u,h) for u,h,d in points]
         material=self.finishes.get(material,material)
         is_tile=isinstance(material,str)
-        mesh=self.group("District finish "+material if is_tile else self.detail_layer,self.center,False)
+        mesh=self.group("District finish "+material if is_tile else self.detail_layer,self.center,self.collision)
         color,mode=((255,255,255),0) if is_tile else material
         ix=[0,1,2,0,2,3] if len(pts)==4 else [0,1,2]
         self.face(mesh,pts,uv,color,mode,ix)
@@ -109,20 +119,24 @@ class Elevation:
             x=l+(r-l)*i/n
             self.block(x-.018,x+.018,h,h+.85,d-.018,d+.018,iron)
 
-def row(edge,doors,height,spec,seed,levels,group,face,documented=False,library=None,approach=None):
+def row(edge,doors,height,spec,seed,levels,group,face,documented=False,library=None,approach=None,regional=False,entry_footprints=None):
     kit=Elevation(edge,group,face); box=kit.block; span=kit.span
     bays,entry,crown,dormer,brick,balcony=spec
     trim="weathertrim"; stone="cutstone"; glass=((51,65,68),23)
     frames=((189,184,164),0);paint=((50+seed%21,65+seed%16,61+seed%14),0)
     levels=max(2,min(4,levels or round(height/3.1)))
     step=.54 if approach is None else min(1.55,max(.18,.15+int(max(0,approach-.56)/.30)*.17))
+    if regional:
+        # Match the existing reference-face datum at pavement. Only add a rise
+        # where the verified approach leaves enough room for a tread.
+        step=.26 if approach is not None else .15
     pitch=(height-step)/levels
     weights=[1.0]*bays
-    if not documented and doors:
+    if not documented and doors and not regional:
         weights[0 if doors[0]<span*.5 else -1]=.80
     centers=[span*(sum(weights[:i])+w*.5)/sum(weights) for i,w in enumerate(weights)]
     u=min(centers,key=lambda x:abs(x-doors[0])) if doors else centers[0 if seed%2 else -1]
-    door=min(span-.80,max(.80,doors[0])) if doors else u
+    door=doors[0] if regional and doors else min(span-.80,max(.80,doors[0])) if doors else u
     door_half=min(.61,span/bays*.31)
     door_top=min(step+pitch-.30,step+2.18)
     clearance.reserve(edge,"entry surround",door-door_half-.29,door+door_half+.29,.10,door_top+.82)
@@ -167,7 +181,13 @@ def row(edge,doors,height,spec,seed,levels,group,face,documented=False,library=N
                         kit.surface([(mid,t+.65,.44),(mid,t+.48,.44),(mid+side*(hw+.09),t-.025,.44),(mid+side*(hw+.18),t+.07,.44)][::side],stone)
                 if entry=="pediment":
                     kit.surface([(l-.2,t+.08,.48),(mid,t+.60,.48),(r+.2,t+.08,.48)],trim)
-                if approach is not None and approach>.3:
+                if entry_footprints is not None:
+                    kit.entry_vertices=[]
+                if regional and approach is not None:
+                    kit.collision=True
+                    box(l-.12,r+.12,.10,step,.03,min(.75,approach),stone)
+                    kit.collision=False
+                elif approach is not None and approach>.3:
                     steps=max(1,round((step-.13)/.17))
                     for j in range(steps):
                         depth=.48+(steps-j)*.30
@@ -178,13 +198,14 @@ def row(edge,doors,height,spec,seed,levels,group,face,documented=False,library=N
                             box(side-.026,side+.026,h,h+.80,depth-.027,depth+.027,((55,58,51),0))
                         kit.surface([(side,step+.8,.37),(side,step+.86,.37),(side,1.09,.49+steps*.26),(side,1.03,.49+steps*.26)],((55,58,51),0))
                 if library:
-                    if approach is None:library.place(kit,"stoop",mid,.0,0,((r-l+.44)/1.78,1,1))
-                    if entry in ("stone arch","pilaster","transom"):
+                    if approach is None and not regional:library.place(kit,"stoop",mid,.0,0,((r-l+.44)/1.78,1,1))
+                    if not regional and entry in ("stone arch","pilaster","transom"):
                         library.place(kit,"entrance_"+("victorian" if entry=="stone arch" else "early"),mid,step,.10,((r-l)/1.18,(t-step)/2.23,1))
-                elif approach is None:
+                elif approach is None and not regional:
                     for i in range(3):
                         box(l-.22,r+.22,.11+i*.145,.25+i*.145,.05,1.05-i*.24,stone)
                         kit.section("stair_nose",l-.23,r+.23,.20+i*.145,1.05-i*.24)
+                kit.publish_entry(entry_footprints)
             else:
                 box(l,r,s,t,.015,.05,glass)
                 for x in (l,r-.057):box(x,x+.057,s,t,.05,.12,frames)
@@ -461,12 +482,37 @@ def turret_fronts(edges,roads,street,height,group,face):
     return [e for d,e in active]
 
 
-def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=None):
+def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=None,shed=False,entry_footprints=None,nav_solids=None):
     kit=Elevation(edge,group,face);w=kit.span
     clear=min(1.72,offset_to_curb-2.0)
     if w<3.45 or clear<.77 or height<4.8:return None
     door=max(.79,min(w-.79,door))
     l=max(.06,door-1.36);r=min(w-.06,door+1.36)
+    if entry_footprints is not None:
+        kit.entry_vertices=[]
+    if shed:
+        eave=min(2.70,height*.48)
+        peak=eave+.20
+        if eave<2.35:return None
+        clearance.reserve(edge,"shed porch",l-.16,r+.16,.10,peak+.09)
+        kit.collision=True
+        kit.block(l,r,.10,.26,.025,clear,"cutstone")
+        for x in (l+.16,r-.16):
+            kit.block(x-.06,x+.06,.26,eave,clear-.26,clear-.14,"weathertrim")
+            if nav_solids is not None:
+                a,z=kit.a
+                nav_solids.append(Polygon([
+                    (a+kit.dx*u+kit.dz*d,z+kit.dz*u-kit.dx*d)
+                    for u,d in ((x-.06,clear-.26),(x+.06,clear-.26),
+                                (x+.06,clear-.14),(x-.06,clear-.14))
+                ]))
+        kit.collision=False
+        kit.block(l-.12,r+.12,eave-.09,eave+.035,clear-.14,clear+.10,"weathertrim")
+        kit.surface([(l-.13,eave+.035,clear+.12),(l-.13,peak,.018),
+                     (r+.13,peak,.018),(r+.13,eave+.035,clear+.12)],"seamroof")
+        kit.publish_entry(entry_footprints)
+        return dict(type="clapboard shed porch",front=edge,porchDepthM=round(clear,2),projectingBay=False,
+                    source="regional shed porch on a verified approach; dimensions inferred")
     eave=min(2.89,height*.48); peak=eave+min(.76,(r-l)*.27)
     clearance.reserve(edge,"porch",l-.18,r+.18,.10,peak+.08)
     metal="shopframe"; wood="weathertrim";stone="cutstone"
@@ -494,6 +540,7 @@ def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=No
             clearance.reserve(edge,"projecting bay",bx-half-.12,bx+half+.12,.15,eave+.35)
             if library:
                 library.place(kit,"canted_bay",bx,.18,0,(half/1.35,(eave-.18)/2.32,deep/.85))
+                kit.publish_entry(entry_footprints)
                 return dict(type="covered residential entrance",front=edge,porchDepthM=round(clear,2),projectingBay=True,source="regional porch and bay reference; dimensions and placement inferred")
             poly=[(bx-half,.06),(bx-half*.65,deep),(bx+half*.65,deep),(bx+half,.06)]
             def vertex(v,y):return (v[0],y,v[1])
@@ -507,6 +554,7 @@ def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=No
                 inner=(bx,eave+.30,.012)
                 kit.surface([vertex(a,eave-.12),inner,vertex(b,eave-.12)],"seamroof")
             bay=True
+    kit.publish_entry(entry_footprints)
     return dict(type="covered residential entrance",front=edge,porchDepthM=round(clear,2),projectingBay=bay,
                 source="regional porch and bay reference; dimensions and placement inferred")
 

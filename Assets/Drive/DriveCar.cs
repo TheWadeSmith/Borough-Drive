@@ -305,6 +305,7 @@ public class DriveCar : MonoBehaviour
         LookYaw=Mathf.LerpAngle(LookYaw,Mathf.Clamp(analog.x,-1,1)*(View==0?150:75),ease);
         LookPitch=Mathf.Lerp(LookPitch,-analog.y*(View==0?15:35),ease);
     }
+    internal bool AreaFormOpen {get;set;}
     void Update()
     {
         if(DriverCareer.MenuVisible||PadTextEntry.Open||BoroughPad.Blocked){gas=brake=steering=0;handbrake=true;Honking=false;horn.Set(false);return;}
@@ -313,7 +314,7 @@ public class DriveCar : MonoBehaviour
         var mouse=Application.isFocused?Mouse.current:null;
         float padTurn=pad?.leftStick.x.ReadValue()??0,padGas=pad?.rightTrigger.ReadValue()??0,padBrake=pad?.leftTrigger.ReadValue()??0;
         bool toggleMap=kb?.mKey.wasPressedThisFrame==true||pad?.selectButton.wasPressedThisFrame==true;
-        bool togglePause=kb?.escapeKey.wasPressedThisFrame==true||pad?.startButton.wasPressedThisFrame==true;
+        bool togglePause=!AreaFormOpen&&(kb?.escapeKey.wasPressedThisFrame==true||pad?.startButton.wasPressedThisFrame==true);
         if(MapOpen&&(toggleMap||togglePause||BoroughPad.Back)){CloseMap();BoroughPad.Consume();return;}
         if(toggleMap&&!Paused){MapOpen=true;EndMouseLook();}
         else if(togglePause)Pause(!Paused);
