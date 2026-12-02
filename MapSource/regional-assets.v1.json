@@ -37,6 +37,104 @@
       ],
       "triangles": 60
     },
+    "detail.corbin-fuel-glazing": {
+      "engineId": "corbin_fuel_glazing",
+      "files": [
+        "RegionalKits/ReviewedCommercial/meshes.json"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "corbinr40",
+        "license": "CC-BY-4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "modifications": "Isolated the three-pane storefront window bank and frame. Replaced materials and UVs and removed the source building and door.",
+        "source": "https://sketchfab.com/3d-models/petrol-station-3e5ff7c1e1104a40b2941b3aa39392b9",
+        "sourceType": "third-party-reviewed",
+        "title": "Petrol Station",
+        "upstreamSHA256": {
+          "3e5ff7c1e1104a40b2941b3aa39392b9.glb": "6e444f3076948dd23dcc4093821380887c17ee90e50ea932f3247708ce8baf85"
+        }
+      },
+      "role": "fuel-glazing",
+      "surfaceIds": [
+        "displayglass",
+        "shopframe"
+      ],
+      "triangles": 56
+    },
+    "detail.gluttonia-three-island-canopy": {
+      "engineId": "gluttonia_three_island_canopy",
+      "files": [
+        "RegionalKits/ReviewedCommercial/meshes.json"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "gluttonia",
+        "license": "CC-BY-4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "modifications": "Separated the complete roof and column meshes. Removed all imagery, islands and dispensers. Fit roof dimensions and clearance to the surveyed canopy using existing site pumps and collision.",
+        "source": "https://sketchfab.com/3d-models/gas-station-dc5051e7dce243578344de3a07449a52",
+        "sourceType": "third-party-reviewed",
+        "title": "Gas Station",
+        "upstreamSHA256": {
+          "dc5051e7dce243578344de3a07449a52.glb": "06556dbf4c9629d4d4d70c9987c29e8f5cac79489e8862e2f813053223566e48"
+        }
+      },
+      "role": "fuel-three-island-canopy",
+      "surfaceIds": [
+        "shopframe",
+        "weathertrim"
+      ],
+      "triangles": 232
+    },
+    "detail.neville-restaurant-cornice": {
+      "engineId": "neville_restaurant_cornice",
+      "files": [
+        "RegionalKits/ReviewedCommercial/meshes.json"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "YeungFungWaiNeville",
+        "license": "CC-BY-4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "modifications": "Separated one side of the modeled projecting dentil cornice, deduplicated triangles, remapped UVs and fitted the molding behind the observed bracket pattern.",
+        "source": "https://sketchfab.com/3d-models/low-poly-restaurant-building-c025a74aeba943b2aee0e6543d579836",
+        "sourceType": "third-party-reviewed",
+        "title": "Low Poly Restaurant Building",
+        "upstreamSHA256": {
+          "c025a74aeba943b2aee0e6543d579836.glb": "537229959a374ad7f8568fe96f45d6a96475b74fb22afa6d1dcf515748a7d456"
+        }
+      },
+      "role": "restaurant-cornice",
+      "surfaceIds": [
+        "cutstone"
+      ],
+      "triangles": 670
+    },
+    "detail.neville-restaurant-hip": {
+      "engineId": "neville_restaurant_hip",
+      "files": [
+        "RegionalKits/ReviewedCommercial/meshes.json"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "YeungFungWaiNeville",
+        "license": "CC-BY-4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "modifications": "Separated the hipped roof surfaces from the shell, preserving the original slopes and substituting project roof material and UVs.",
+        "source": "https://sketchfab.com/3d-models/low-poly-restaurant-building-c025a74aeba943b2aee0e6543d579836",
+        "sourceType": "third-party-reviewed",
+        "title": "Low Poly Restaurant Building",
+        "upstreamSHA256": {
+          "c025a74aeba943b2aee0e6543d579836.glb": "537229959a374ad7f8568fe96f45d6a96475b74fb22afa6d1dcf515748a7d456"
+        }
+      },
+      "role": "restaurant-hip-roof",
+      "surfaceIds": [
+        "seamroof"
+      ],
+      "triangles": 32
+    },
     "detail.plain-mid-atlantic-shop-fascia": {
       "engineId": "plain_mid_atlantic_shop_fascia",
       "files": [
@@ -636,6 +734,7 @@
     "mid-atlantic.wood-wall": "material.bevelsiding"
   },
   "files": {
+    "RegionalKits/ReviewedCommercial/meshes.json": "e869f8d556b9b9a6edb5064e904c2bbe0e598d25bcb17d70934b68beacb2ada6",
     "RegionalKits/ReviewedDecorations/meshes.json": "6a51193a8c0257b5831083d05af17a9d16379ef0457e138d034e1701de0acddc",
     "RegionalKits/ReviewedProps/meshes.json": "d826d973f9826538b3c3639c00f932d730bba3be68006c4295286185af757212",
     "RegionalKits/SiteStructures/meshes.json": "99cc433be312282c9c3762fafef69c6329a1f5ea1f807e84c33d1589c1865684",
@@ -654,11 +753,12 @@
     "StreetFinishes/weathertrim-color.png": "92e426fe1e3d8b68da7eadd05663e81cdd84900223d6ab63fd854df286b7f6c5",
     "StreetFinishes/weathertrim-normal.png": "9f9c716d04b36c9670d8be318700037b2fa34fc3301cc1f319f8d8cc02ba456a",
     "StreetFinishes/weathertrim-surface.png": "4a2046c274922a0d136036837fd178df8383b641c03799d21cec65307883650a",
+    "commercial_donors.py": "bf3921fb50c169a6563405ed2d20b0039b78eb72cf7f097f9b37b1607db1b340",
     "finish_tiles.py": "e9df1b25de48806da882bd7f28d7c8b253708ffe6abf1143f8bc8b11d4aafc2d",
     "lot_structures.py": "fa38052cf30aa2b95ab052ec3b85e899a2dda0db1bf2079aff14e2eef9c73282",
     "regional_commonbrick.py": "96d6c0ba7b772d79243ca870105fd41e71c8cafc0d3e9e1eb5c3182df4309e0b",
     "street_objects.py": "84d9a3c1b79780a7bb1648689e76859aefd3e2f09792811b12a1733e81b57afc"
   },
-  "revision": 3,
+  "revision": 4,
   "schema": 1
 }

@@ -4,9 +4,14 @@ from pathlib import Path
 from functools import lru_cache
 from shapely.geometry import Point,LineString,Polygon,MultiPolygon
 from shapely.ops import unary_union,nearest_points,substring
-from shapely import affinity
+from shapely import affinity, get_coordinates
 from shapely.strtree import STRtree
 from parking_sources import collect
+from fuel_station_evidence import (
+    GERMANTOWN_CLEARANCE, GERMANTOWN_DRIVE, GERMANTOWN_ENTRANCE, GERMANTOWN_FASCIA,
+    GERMANTOWN_MODEL, GERMANTOWN_OPERATOR, GERMANTOWN_PLAN, GERMANTOWN_STORE, PARCEL_SOURCE,
+    curated_parcels, germantown_canopy, profile_for, reviewed_canopy_islands, store_matches,
+)
 
 class OccupiedShapes:
     """Bucket occupied shapes in metres; GEOS still decides every contact."""
@@ -51,21 +56,55 @@ def orient(deg):
     rad=math.radians(deg);return math.sin(rad),math.cos(rad)
 def labels(tags):return str(tags.get("amenity",""))+" "+str(tags.get("landuse",""))+" "+str(tags.get("shop",""))
 def fuel_under_roofs(all_polys,nodes,tags):
-    sites=[(str(k),q,Point(nodes[k])) for k,q in tags.items() if k in nodes and q.get("amenity")=="fuel" and q.get("access") not in ("private","no") and not any(x in q for x in ("disused:amenity","demolished:amenity","abandoned:amenity"))]
+    def public_fuel(t):
+        return (t.get("amenity") == "fuel" and t.get("access") not in ("private", "no")
+                and not any(k in t for k in ("disused:amenity", "demolished:amenity", "abandoned:amenity")))
+
+    sites=[(str(k),q,Point(nodes[k])) for k,q in tags.items() if k in nodes and public_fuel(q)]
     for key,t,p in all_polys:
-        if t.get("amenity")=="fuel" and not any(p.covers(a[2]) for a in sites):sites.append((str(key),t,p.representative_point()))
+        if not public_fuel(t):
+            continue
+        if profile_for(key,t):
+            sites=[row for row in sites if not p.covers(row[2])]
+        if not any(p.covers(row[2]) for row in sites):
+            sites.append((str(key),t,p.representative_point()))
+    if not sites:
+        return []
     shops=[Point(nodes[k]) for k,q in tags.items() if k in nodes and (q.get("shop")=="convenience" or q.get("amenity")=="fast_food")]
+    candidates=[(k,t,p) for k,t,p in all_polys if 24<=p.area<=2300 and
+                (t.get("building") or t.get("building:part")=="roof")]
+    roofs=STRtree([p for _,_,p in candidates])
     result=[]
     for key,t,p in sites:
         matches=[]
-        for k,tag,poly in all_polys:
-            if not 24<=poly.area<=2300 or poly.distance(p)>32:continue
-            isroof=tag.get("building") in ("roof","canopy") or tag.get("building:part")=="roof"
+        for i in roofs.query(p,predicate="dwithin",distance=32):
+            k,tag,poly=candidates[i]
+            own_shape = str(k) == key
+            isroof=(tag.get("building") in ("roof","canopy") or tag.get("building:part")=="roof"
+                    or (own_shape and (tag.get("building") == "pavilion" or profile_for(key, t))))
             if not isroof and not (tag.get("building")=="yes" and poly.covers(p) and any(4<q.distance(poly)<60 for q in shops) and not tag.get("building:levels") and axes(poly)[1]/axes(poly)[2]>2):continue
-            matches.append((0 if poly.covers(p) else poly.distance(p)+1,str(k),poly,isroof))
+            matches.append((-1 if own_shape and isroof else 0 if poly.covers(p) else poly.distance(p)+1,str(k),poly,isroof))
         roof=min(matches,key=lambda a:a[:2]) if matches else None
         result.append((key,t,p,None if not roof else roof[2],"mapped roof" if roof and roof[3] else "mapped footprint over fuel point, with separate shop" if roof else None))
     return result
+
+FORECOURT_PAVING_OFFSET = .155
+FORECOURT_CUT_OFFSET = .161
+
+
+def forecourt_high_point(ground, roof, yard, islands, barriers, cuts):
+    """Use the vertices of the rendered terrain triangles under the clear lanes."""
+    drivable = roof.intersection(yard).difference(join([*islands,barriers]))
+    if drivable.is_empty:
+        return None
+    regions = [(drivable, FORECOURT_PAVING_OFFSET)]
+    if cuts:
+        cut_surface = drivable.intersection(join(cuts))
+        if not cut_surface.is_empty:
+            regions.append((cut_surface,FORECOURT_CUT_OFFSET))
+    return max((ground.height(x,z)+offset for region,offset in regions
+                for x,z in get_coordinates(ground.patches(region))), default=None)
+
 
 def ground_fit(ground,c,v):
     rt=(v[1],-v[0])
@@ -305,22 +344,31 @@ def aerial_entrances(yard, roof, roads, services, cover, route_clear):
         entries.append(dict(road=a,inside=b,siteConnection=edge,source=src,roadId=key))
     return entries
 
-def store_walk(door, outward, yard, paths, keepout):
-    """Use a short, protected link to an existing walking surface."""
-    near_paths = paths.intersection(Point(door).buffer(13)).buffer(-.43)
-    landing = Point(add(door, outward, 1.05))
+def store_walk(door, outward, yard, paths, keepout, max_distance=11):
+    """Connect the door to a nearby mapped walk with room for the full apron."""
+    window=Point(door).buffer(max_distance+2)
+    near_paths=paths.intersection(window).buffer(-.43)
+    landing=Point(add(door,outward,1.05))
     if near_paths.is_empty or not yard.buffer(.35).covers(landing):
         return None
-    end = nearest_points(landing, near_paths)[1]
-    if landing.distance(end) > 11:
+    nearest=nearest_points(landing,near_paths)[1]
+    if landing.distance(nearest)<.15:
         return None
-    if landing.distance(end) < .15:
-        return None
-    route = LineString([landing, end])
-    area = route.buffer(.84)
-    if keepout.intersects(area) or not yard.union(paths).buffer(.18).covers(area):
-        return None
-    return route, area
+    ends=[nearest]
+    if max_distance>11:
+        # A reviewed site may have a paved setback. Try neighboring sidewalk
+        # points when its nearest one just misses the clear forecourt.
+        for part in polygons(near_paths):
+            ends.extend(Point(p) for p in part.exterior.segmentize(.55).coords)
+    supported=yard.union(paths.intersection(window)).buffer(.18)
+    for end in sorted(ends,key=landing.distance):
+        if landing.distance(end)>max_distance:
+            break
+        route=LineString([landing,end])
+        area=route.buffer(.84)
+        if not keepout.intersects(area) and supported.covers(area):
+            return route,area
+    return None
 
 
 def stripe_direction(poly,cover):
@@ -352,10 +400,13 @@ def stripe_direction(poly,cover):
         if any(all(n+k in intervals for k in range(4)) for n in intervals):return v
     return None
 
-def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=()):
+def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None):
     evidence=evidence if evidence is not None else collect(origin,scale,view)
     lots=[];cars=[];stations_out=[];garages=[];used=OccupiedShapes();stalls=[];keep=OccupiedShapes()
-    shells=join(p for _,t,p in buildings if t.get("building") not in ("roof","canopy"))
+    roof_shapes={roof.wkb for _,_,_,roof,_ in stations if roof is not None}
+    shells=join(p for _,t,p in buildings if t.get("building") not in ("roof","canopy") and p.wkb not in roof_shapes)
+    if station_stores is None:
+        station_stores=store_matches(stations,buildings,evidence["parcels"])
     forbidden=join([water,shells,*[p for _,t,p in all_polys if t.get("amenity") in ("loading_dock","marketplace") or t.get("highway")=="pedestrian" or t.get("place")=="square" or t.get("landuse") in ("grass","meadow") or t.get("leisure")=="garden"]])
     sidewalks=[]
     for tag,refs in ways.values():
@@ -422,7 +473,13 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
     sitepads=[]
     for key,t,p,roof,basis in stations:
         if not view.covers(p) or not public_roads:continue
-        lot=next((poly for poly,_ in evidence["parcels"] if poly.covers(p)),None)
+        profile=profile_for(key,t)
+        reviewed_site=germantown_canopy(key,t)
+        match=station_stores.get(key)
+        store=match[1] if match else None
+        observed_parcel=curated_parcels(profile,origin,scale,roof,store)
+        lot=observed_parcel if observed_parcel is not None else next(
+            (poly for poly,_ in evidence["parcels"] if poly.covers(p)),None)
         bounded=lot is not None
         if lot is None:
             lot=next((g for _,tg,g in all_polys
@@ -436,15 +493,18 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             else:
                 lot=p.buffer(28) if roof is None else roof.buffer(4)
         lot=lot.intersection(view).intersection(p.buffer(96))
-        store=min((q for _,tg,q in buildings if q.distance(p)<66 and tg.get("building") not in ("roof","canopy") and (not bounded or lot.intersection(q).area>q.area*.55)),key=lambda q:q.distance(p),default=None)
         if roof is None and (store is None or not bounded):
             stations_out.append(dict(id=key,point=coord(p),layout="fuel location only",source="OSM",name=""));continue
         road=min(public_roads,key=lambda a:a[2].distance(p));near=road[2];v=axes(roof)[0] if roof is not None else line_dir(near,near.project(p))
         c=coord(roof.centroid if roof is not None else p);length=axes(roof)[1] if roof is not None else 12;depth=axes(roof)[2] if roof is not None else 7.5
         truck=t.get("hgv")=="designated" or t.get("fuel:hgv_diesel")=="yes"
         variant="truck diesel" if truck else "compact" if length<19 else "convenience" if store is not None else "independent"
-        if roof is None:roof=rect(c,v,depth,length)
-        if roof.intersection(shells).area>roof.area*.05:continue
+        if roof is None:
+            roof=rect(c,v,depth,length)
+            basis="inferred inside parcel"
+        if (not view.covers(roof) or roof.intersection(shells).area>roof.area*.05
+                or (basis=="inferred inside parcel" and not lot.covers(roof))):
+            stations_out.append(dict(id=key,point=coord(p),layout="fuel location only",source="OSM",name=""));continue
         yard=lot.difference(forbidden.union(pavement))
         if not grass.is_empty:yard=yard.difference(grass.difference(roof).buffer(.15))
         yard_parts=polygons(yard);yard=max(yard_parts,key=lambda q:q.intersection(roof).area,default=Polygon())
@@ -462,54 +522,117 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         if not entrances:
             entry=choose_entry(yard,public_roads,services,approach_solids,False,barriers=yard_barriers)
             if entry and clear_approach(entry_line(entry)):entrances=[entry]
+        if reviewed_site:
+            entrance_node=nodes.get(GERMANTOWN_ENTRANCE)
+            connection=ways.get(GERMANTOWN_DRIVE,({},()))[1]
+            entrances=[entry for entry in entrances if entrance_node and GERMANTOWN_ENTRANCE in connection
+                       and entry["source"]=="connected mapped service road"
+                       and math.dist(entrance_node,entry["road"])<7]
         for entry in entrances:
             if "route" not in entry:
                 entry["route"]=[entry["road"],entry["inside"],entry.get("siteConnection",entry["inside"])]
-        side=(v[1],-v[0]);surface("Fuel forecourt paving",yard,.155,(100,102,101))
-        for ent in entrances:
-            cut=entry_line(ent).buffer(3.15,cap_style="flat").difference(yard_barriers)
-            surface("Forecourt curb cuts",cut,.161,(105,106,103))
+        side=(v[1],-v[0])
+        surface("Fuel forecourt paving",yard,FORECOURT_PAVING_OFFSET,(100,102,101))
+        cuts=[entry_line(ent).buffer(3.15,cap_style="flat").difference(yard_barriers) for ent in entrances]
+        for cut in cuts:
+            surface("Forecourt curb cuts",cut,FORECOURT_CUT_OFFSET,(105,106,103))
         height=5.3 if truck else 4.4
         roofshape=next((tg.get("roof:shape","") for _,tg,g in all_polys if g.equals(roof) and tg.get("roof:shape")),"")
-        profile="pitched_canopy" if roofshape in ("gabled","pitched") or (not roofshape and variant=="convenience" and depth<14) else "canopy"
-        if basis and roof.area < .94*roof.minimum_rotated_rectangle.area:
-            from shapely.geometry.polygon import orient as ccw
-            poly=ccw(roof,1)
-            datum=ground.height(*c)+.17+height
-            flat("Surveyed fuel canopy",poly,lambda x,z:datum+.32,(186,185,175),0,True,False)
-            flat("Surveyed fuel soffit",poly,lambda x,z:datum,(200,199,185),0,True,False,True)
-            for ring in (poly.exterior,*poly.interiors):
-                for a,b in zip(ring.coords,list(ring.coords)[1:]):
-                    verts=[(x,h,z) for (x,z),h in ((a,datum),(a,datum+.32),(b,datum+.32),(b,datum))]
-                    face(group("Surveyed canopy fascia",a),verts,[(0,0),(0,.32),(math.dist(a,b),.32),(math.dist(a,b),0)],(141,145,144),0,[0,1,2,0,2,3],world_space=True)
-            profile="mapped polygon"
-        else:part(profile,c,v,height,(depth,length,1),ground,group,face,False)
+        canopy_profile="pitched_canopy" if roofshape in ("gabled","pitched") else "canopy"
+        surveyed_islands=[]
+        if (reviewed_site and entrances and match and str(match[0])==GERMANTOWN_STORE
+                and roofshape in ("","flat") and not roof.interiors):
+            from commercial_donors import canopy_supports, emit_canopy, part as canopy_donor
+            donor=canopy_donor(catalog,GERMANTOWN_MODEL)
+            mapped_clearance=local_shapes(vehicle_clearance,roof.buffer(7))
+            keepout=join([mapped_clearance,yard_barriers,*[entry_line(e).buffer(2.85) for e in entrances]])
+            canopy_envelope=roof.minimum_rotated_rectangle
+            mapped_center=coord(canopy_envelope.centroid)
+            layout=reviewed_canopy_islands(canopy_supports(donor),mapped_center,v,length,depth,roof,yard,keepout)
+            high_surface=forecourt_high_point(ground,canopy_envelope,yard,[row[0] for row in layout],yard_barriers,cuts) if layout else None
+            if high_surface is not None:
+                soffit_y=high_surface+GERMANTOWN_CLEARANCE
+                def canopy_group(layer,center,_collision):
+                    return group(layer,center,layer=="District finish pressedbrick")
+                count=emit_canopy(donor,mapped_center,v,(length,depth,GERMANTOWN_CLEARANCE,GERMANTOWN_FASCIA),
+                                  lambda x,z: ground.height(x,z)+.17,canopy_group,
+                                  lambda g,verts,uv,color,mode,ids: face(g,verts,uv,color,mode,ids,world_space=True),
+                                  post_material="pressedbrick",soffit_y=soffit_y)
+                if count:
+                    catalog.include_object(donor[0])
+                    canopy_profile="reviewed three-island canopy"
+                    surveyed_islands=layout
+        if not surveyed_islands:
+            if profile or (basis and roof.area < .94*roof.minimum_rotated_rectangle.area):
+                from shapely.geometry.polygon import orient as ccw
+                poly=ccw(roof,1)
+                datum=ground.height(*c)+.17+height
+                flat("Surveyed fuel canopy",poly,lambda x,z:datum+.32,(186,185,175),0,True,False)
+                flat("Surveyed fuel soffit",poly,lambda x,z:datum,(200,199,185),0,True,False,True)
+                for ring in (poly.exterior,*poly.interiors):
+                    for a,b in zip(ring.coords,list(ring.coords)[1:]):
+                        verts=[(x,h,z) for (x,z),h in ((a,datum),(a,datum+.32),(b,datum+.32),(b,datum))]
+                        face(group("Surveyed canopy fascia",a),verts,[(0,0),(0,.32),(math.dist(a,b),.32),(math.dist(a,b),0)],(141,145,144),0,[0,1,2,0,2,3],world_space=True)
+                canopy_profile="mapped polygon"
+            else:part(canopy_profile,c,v,height,(depth,length,1),ground,group,face,False)
         tagged=[(nid,Point(nodes[nid])) for nid,tg in node_tags.items() if nid in nodes and (tg.get("man_made")=="fuel_pump" or tg.get("amenity")=="fuel_pump") and roof.buffer(1.5).covers(Point(nodes[nid]))]
         count=max(1,min(10,round(length/(13 if truck else 9))))
         pumps=[coord(pt) for _,pt in tagged] if tagged else [add(c,v,length*((i+.5)/count-.5)) for i in range(count)]
         pumpdir=side; positions=[]; installations=[]
         store_route=None
-        pump_lane=[]
+        installable=[]
+        if surveyed_islands:
+            for island,mid,width,length_here,dispensers in surveyed_islands:
+                part("island",mid,pumpdir,0,(width/1.4,length_here/4.8,1),ground,group,face)
+                installable.extend((len(installable),pp,island) for pp in dispensers)
+            pumps=[]
         for i,pp in enumerate(pumps):
-            island=rect(pp,pumpdir,1.15,4.3)
-            if yard_barriers.intersects(island) or (not tagged and not roof.covers(island)):continue
-            part("island",pp,pumpdir,0,(1,1,1),ground,group,face);part("dispenser",pp,pumpdir,.20,(1,1,1),ground,group,face)
+            island=rect(pp,pumpdir,1.4,4.8)
+            if (yard_barriers.intersects(island) or not yard.covers(island)
+                    or not roof.buffer(.10 if tagged else 0).covers(island)):
+                continue
+            installable.append((i,pp,island))
+        pump_lane=[island for _,_,island in installable]
+        islands=join(pump_lane)
+        access_regions=polygons(yard.difference(islands.union(yard_barriers)).buffer(-1.18))
+        entry_positions=[Point(e.get("siteConnection") or e["inside"]) for e in entrances]
+        reachable=[region for region in access_regions
+                   if any(region.distance(pos)<3.6 and clear_approach(
+                       LineString([pos,nearest_points(pos,region)[1]]))
+                          for pos in entry_positions)]
+        reserved_stops=[]
+        for i,pp,_ in installable:
+            part("dispenser",pp,pumpdir,.20,(1,1,1),ground,group,face)
             installations.append(pp)
-            pump_lane.append(island)
-            # Separate the support from the cabinet on the island.
-            part("column",add(pp,pumpdir,1.43),pumpdir,.2,(1,1,height-.17),ground,group,face)
-            for sign in (-1,1):part("bollard",add(pp,pumpdir,sign*2.08),pumpdir,.20,(1,1,1),ground,group,face)
-            part("light",add(pp,v,1.75),v,height-.02,(1,1,1),ground,group,face,False)
-            stop=add(pp,v,3.25 if truck else 2.5);pad=rect(stop,pumpdir,2.45,5.6)
-            if entrances and yard.covers(pad) and not yard_barriers.intersects(pad):
+            if not surveyed_islands:
+                part("island",pp,pumpdir,0,(1,1,1),ground,group,face)
+                # Match the column to the canopy datum at the local terrain height.
+                support=add(pp,pumpdir,1.43)
+                rise=ground.height(*c)+height-ground.height(*support)-.20
+                if rise>1:part("column",support,pumpdir,.2,(1,1,rise),ground,group,face)
+                for sign in (-1,1):part("bollard",add(pp,pumpdir,sign*2.08),pumpdir,.20,(1,1,1),ground,group,face)
+                lamp=add(pp,v,1.75)
+                if roof.covers(rect(lamp,v,.47,.70)):
+                    lamp_height=ground.height(*c)+height-ground.height(*lamp)-.02
+                    part("light",lamp,v,lamp_height,(1,1,1),ground,group,face,False)
+            for side_of_pump in (1,-1):
+                stop=add(pp,v,side_of_pump*(3.25 if truck else 2.6))
+                pad=rect(stop,pumpdir,2.45,5.6)
+                if (not yard.covers(pad) or islands.intersects(pad) or yard_barriers.intersects(pad)
+                        or not any(region.covers(Point(stop)) for region in reachable)
+                        or (surveyed_islands and any(other.intersects(pad) for other in reserved_stops))):
+                    continue
                 positions.append(dict(pump=pp,stop=stop,heading=angle(pumpdir)))
                 pump_lane.append(pad)
+                reserved_stops.append(pad)
                 if i and i%3==1:car(stop,pumpdir,(key,"pump",i),"fuel",key,45)
-        name="";evidence_name="unverified mapped name"
+                break
+        name=profile.name if profile else "7-Eleven" if reviewed_site else ""
+        evidence_name="published operator and site address" if name else "unverified mapped name"
         from datetime import date
         stamp=next((rec.get("date") for rec in evidence["sources"] if rec["layer"]=="stations"),None)
         current=stamp and 0<=(date.today()-date.fromisoformat(stamp)).days<=548
-        for geo,rec in evidence['stations'] if current else []:
+        for geo,rec in evidence['stations'] if current and not name else []:
             brand=t.get('brand','');number=t.get('addr:housenumber','');street=t.get('addr:street','')
             def norm(s):return s.lower().replace('west ','w ').replace('east ','e ').replace('street','st').replace('road','rd').strip()
             if brand and brand.lower() in rec.get('FACILITY_N','').lower() and number and norm(number+' '+street)==norm(rec.get('FACILITY_A','')) and geo.distance(p)<110:
@@ -550,7 +673,8 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             vehicle_paths=join([local_shapes(vehicle_clearance, apron),*pump_lane,
                                 *[entry_line(e).buffer(3.4) for e in entrances]])
             walkway_keepout=join([approach_solids.intersection(apron),yard_barriers.intersection(apron),vehicle_paths])
-            sidewalk=store_walk(middle,toward,yard,walks,walkway_keepout)
+            sidewalk=store_walk(middle,toward,yard,walks,walkway_keepout,
+                                max_distance=20 if observed_parcel is not None else 11)
             if sidewalk is not None:
                 route, walkway=sidewalk
                 store_route=pts(route)
@@ -570,7 +694,33 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                     surface("Parking stall paint",LineString([add(end,toward,-2.5),add(end,toward,2.5)]).buffer(.048,cap_style="flat"),.171,(205,201,178))
                 if i%4:car(spot,toward,(key,"store",i),"store",key,51)
         else:middle=None
-        stations_out.append(dict(id=key,point=c,name=name,identitySource=evidence_name,roof=pts(roof.exterior),roofBasis=basis or "inferred inside parcel",pumpBasis="mapped dispensers" if tagged else "inferred from covered length; count unverified",pumps=positions,pumpInstallations=installations,entries=entrances,storeEntry=middle,storeWalk=store_route,pylon=signpos,pylonYaw=angle(vec) if signpos is not None else 0,boundary=pts(yard.exterior),parcelSource="county parcel" if bounded else "mapped site or local estimate",layout="forecourt",variant=variant,canopyProfile=profile,profileSource="mapped roof shape" if roofshape else "inferred modular profile",paving="aerial non-vegetated pavement within site" if cover.rgb is not None else "inferred within site"))
+        station=dict(id=key,point=c,name=name,identitySource=evidence_name,roof=pts(roof.exterior),
+                     roofBasis=basis,pumpBasis="mapped dispensers" if tagged else "inferred from covered length; count unverified",
+                     pumps=positions,pumpInstallations=installations,entries=entrances,storeEntry=middle,
+                     storeWalk=store_route,pylon=signpos,pylonYaw=angle(vec) if signpos is not None else 0,
+                     boundary=pts(yard.exterior),parcelSource="county parcel" if bounded else "mapped site or local estimate",
+                     layout="forecourt",variant=variant,canopyProfile=canopy_profile,
+                     profileSource="mapped footprint with inferred clearance" if canopy_profile=="mapped polygon" else
+                     "mapped roof shape" if roofshape else "inferred modular profile",
+                     paving="aerial non-vegetated pavement within site" if cover.rgb is not None else "inferred within site")
+        if match:
+            station["storeOsm"]=str(match[0])
+        if profile:
+            station.update(identityReference=profile.source,storeReference=profile.photo,address=profile.address)
+        if reviewed_site:
+            station.update(identityReference=GERMANTOWN_OPERATOR,address="21040 Henderson Corner Road")
+        if surveyed_islands:
+            station.update(catalogGeometry=dict(id=GERMANTOWN_MODEL,shapeEvidence="mapped canopy outline and permitted clearance; adapted model supports",
+                                                permit=GERMANTOWN_PLAN,specifiedClearanceM=round(GERMANTOWN_CLEARANCE,4),
+                                                predictedMinimumClearanceM=round(float(soffit_y-high_surface),4),
+                                                soffitLiftFromCenterPavingM=round(
+                                                    float(high_surface-ground.height(*mapped_center)-FORECOURT_PAVING_OFFSET),3),
+                                                clearanceBasis="generated drivable paving and terrain triangle vertices"),
+                           pumpBasis="approved count and islands; individual positions inferred",
+                           islandCount=len(surveyed_islands),supportCount=9)
+        if observed_parcel is not None:
+            station.update(parcelReference=PARCEL_SOURCE,parcelIds=profile.parcel_ids)
+        stations_out.append(station)
         sitepads.append(yard)
     lot_taken=Polygon()
     marked= [(str(k),tg,poly) for k,tg,poly in all_polys if tg.get("amenity")=="parking_space"]

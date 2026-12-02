@@ -310,7 +310,9 @@ def run(c):
                 from foliage_tiles import atlas as fine_atlas
                 archive.writestr("Finishes/leaf-sprays.png",fine_atlas())
             from dutch_buildings import CREDIT
+            from reviewed_rights import model_credits
             extra=CREDIT+"\n" if (source/"dutch-survey.json.gz").exists() else ""
+            extra+=model_credits(streets.get("regionalAssetCatalog",{}).get("assets",{}))
             if report["historicInventoryCoverage"]:
                 extra+="Historic district facts: Maryland iMAP, Maryland Department of Planning, Maryland Historical Trust, and National Park Service National Register nominations. Document URLs and pages accompany individual street elevations in Streets.json. Historical photographs are reference only.\n"
             if (source/"overture-buildings.json.gz").exists():

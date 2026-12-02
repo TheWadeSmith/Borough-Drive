@@ -214,6 +214,9 @@ def paint_atlas(root,res,layer,context,blades):
         name=item["name"]
         bg,ink="#303538","#eeeae0"
         title,bg,ink,source=FEATURED.get(name,(name,bg,ink,""))
+        if sign.get("referencePalette") and sign.get("signReference"):
+            bg,ink=sign["referencePalette"]
+            source=sign["signReference"]
         if source:item.setdefault("reference",source)
         x,y=index%columns*tw,index//columns*th
         # Size text for its physical sign aspect, then pack into identical atlas cells.

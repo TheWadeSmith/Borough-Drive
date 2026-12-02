@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.15",
+      "title": "Restaurants and gas stations",
+      "notes": [
+        "Downtown Frederick restaurants gain building-specific windows, entrances and trim, including Hippy Chick Hummus and the Shipley building at Fire & Oak.",
+        "Generated fuel stations use mapped shop, canopy and access geometry where available. Selected commercial exteriors use reviewed Sketchfab model parts with Borough Drive materials.",
+        "Regenerate a saved district to see the new exteriors."
+      ]
+    },
+    {
       "version": "1.23.14",
       "title": "East Coast trees and storefronts",
       "notes": [

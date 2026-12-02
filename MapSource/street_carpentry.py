@@ -312,12 +312,14 @@ def byerly_upper(edge,top,group,face):
         kit.block(a,b,top-.10,top+.045,-.10,.45,trim)
     return len(axes)*2
 
-def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,reviewed_trim=None):
+def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,reviewed_trim=None,
+         display_insert=None):
     kit=Elevation(edge,group,face);box=kit.block;span=kit.span
     top=min(3.58,height-.32); frame="ivoryenamel" if joinery=="pale divided" else "shopframe";glazing=((50,73,77),23)
     if span<4.3 or top<2.95:return False
     # Deep open vestibule inside the shell's 1.10 m ground-floor recess.
     zones=[(0,span)]
+    inserted=False
     if door is not None:
         u=min(span-1.15,max(1.15,door));zones=[(0,u-1.0),(u+1.0,span)]
         clearance.reserve(edge,"shop entrance",u-1,u+1,.14,top-.45)
@@ -347,6 +349,11 @@ def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,re
                 box(fit[1],end,.65,top-.48,-.30,.01,frame)
                 start,end=fit
             window_display(kit,start,end,.65,top-.48,-.90,"shop")
+            adjacent=(door is not None and ((r<door and j==n-1) or (l>door and j==0)))
+            if adjacent and not inserted and display_insert is not None:
+                inserted=bool(display_insert(kit,start,end,.65,top-.48,frame))
+                if inserted:
+                    continue
             if joinery=="pale divided":
                 for u in (start,end):
                     box(u-.055,u+.055,.65,top-.48,-.1,.10,frame)

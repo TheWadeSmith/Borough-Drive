@@ -437,9 +437,15 @@ for key,t,p in all_polys:
 from hanover_arcade import ground_plans,build_piers,SOFFIT
 from building_evidence import physical_buildings
 buildings=physical_buildings(buildings)
+traffic_area=PLAY
+if custom and (source/"playable-boundary.json").is_file():
+    from shapely.geometry import shape
+    playable_boundary=shape(json.loads((source/"playable-boundary.json").read_text(encoding="utf8")))
+    if not playable_boundary.covers(PLAY):
+        traffic_area=PLAY.intersection(playable_boundary)
 from parking_sites import fuel_under_roofs
 fuel_sites=fuel_under_roofs(all_polys,nodes,node_tags) if custom else []
-fuel_roofs=[s[3] for s in fuel_sites if s[3] is not None]
+fuel_roofs=[s[3] for s in fuel_sites if s[3] is not None and traffic_area.covers(s[3])]
 unsplit_buildings=buildings
 if custom and not custom.get("quickBuild"):
     from county_houses import apply as county_outlines
@@ -739,6 +745,8 @@ from building_parts import LandUse, LoadingAccess, assembly, convenience_entranc
 from regional_street_kits import select as select_street_kit
 from reviewed_art import (frontage as reviewed_frontage, emit_fascia,
                           SHOP_FASCIA_BACKING_DEPTH, SURVEYED_FASCIA_BACKING_DEPTH)
+from restaurant_fronts import match as match_restaurant, front as restaurant_front
+from commercial_donors import detached_hip as detached_restaurant_hip
 from finish_observations import FIELD_MATERIALS, FinishObservations, dress as dress_finish
 finish_observations=FinishObservations(ORIGIN,SCALE) if custom else None
 from preservation_records import PreservationIndex
@@ -847,16 +855,19 @@ london_roofs=[]
 sparse_nz=bool(custom and custom.get("countryCode")=="NZ" and building_union.area/VIEW.area<.24 and len(buildings)/VIEW.area*1e6<1000)
 in_london=-.52<=ORIGIN[0]<=.34 and 51.28<=ORIGIN[1]<=51.70
 parking_evidence=None
-fuel_shops={};fuel_doors={}
+fuel_shops={};fuel_doors={};station_stores={}
 if custom:
     from parking_sources import collect as parking_evidence_for
+    from fuel_station_evidence import fascia_backing as fuel_fascia_backing, fuel_display
+    from fuel_station_evidence import profile_for as fuel_profile_for, shop_front as fuel_shop_front
+    from fuel_station_evidence import store_matches as match_fuel_stores, store_sign as fuel_store_sign
     parking_evidence=parking_evidence_for(ORIGIN,SCALE,PLAY)
-    for _,station_tags,station_point,station_roof,_ in fuel_sites:
-        if station_roof is None:continue
-        parcel=next((q for q,_ in parking_evidence["parcels"] if q.covers(station_point)),None)
-        if parcel is None:continue
-        options=[(q.distance(station_roof),k) for k,tg,q in buildings if q.distance(station_roof)<48 and parcel.intersection(q).area>q.area*.75 and q.area>85 and tg.get("building") not in ("house","residential","warehouse","apartments","garage","garages")]
-        if len(options)==1:fuel_shops[options[0][1]]=station_roof.centroid
+    station_stores=match_fuel_stores(fuel_sites,buildings,parking_evidence["parcels"])
+    for station_key,station_tags,station_point,station_roof,_ in fuel_sites:
+        if station_key in station_stores:
+            store_key,_=station_stores[station_key]
+            anchor=station_point if station_roof is None else station_roof.centroid
+            fuel_shops[store_key]=(anchor,fuel_profile_for(station_key,station_tags),station_key)
 def step_blocked(pad):
     return (pad.intersects(surface_roads) or pad.intersects(water) or pad.intersects(transit_cut) or
             any(len(index.query(pad,predicate="intersects"))
@@ -1068,6 +1079,15 @@ for building_index,(key,t,p) in enumerate(buildings):
         if use=="house":tall=rng.choice((4.2,4.7,5.1,5.7))
         elif p.area<850:tall=rng.choice((4.4,5.5,6.4)) if t.get("amenity")!="place_of_worship" else 8.2
     fuel_shop=key in fuel_shops
+    fuel_profile=fuel_shops[key][1] if fuel_shop else None
+    if fuel_profile:
+        use="retail"
+        if not surface:
+            surface="brick"
+        if not t.get("building:colour"):
+            t={**t,"building:colour":fuel_profile.facade_coat}
+        if not t.get("roof:shape"):
+            t={**t,"roof:shape":"flat"}
     if fuel_shop and surveyed is None and not (recorded_height or ov_height or contained or t.get("building:levels")):
         tall=4.6
         t={**t,"building:levels":"1"}
@@ -1254,20 +1274,29 @@ for building_index,(key,t,p) in enumerate(buildings):
                     mapped_fabric.append((edge,line.project(pt),entrance_ids[i],tag.get("awning:colour","")))
                 edges[edge]=(True,False)
     confirmed_doors=tuple(LineString(edge).interpolate(u) for edge,ds in entrances.items() for u in ds)
+    fuel_entry=None
     if fuel_shop and visible:
-        choices=[e for e in visible if math.dist(*e)>4]
-        if choices:
-            mapped=[(e,u) for e in choices for u in entrances.get(e,[])]
-            edge,u=min(mapped,key=lambda pair:LineString(pair[0]).distance(fuel_shops[key])) if mapped else (min(choices,key=lambda e:LineString(e).distance(fuel_shops[key])),None)
-            if u is None:
-                u=math.dist(*edge)/2
+        fuel_entry=fuel_shop_front(visible,fuel_shops[key][0],entrances)
+        if fuel_entry:
+            edge,u=fuel_entry
+            if not entrances.get(edge):
                 entrances[edge]=[u]
             edges[edge]=(True,False)
             fuel_doors[p.wkb]=(edge,LineString(edge).interpolate(u).coords[0])
+            if fuel_profile and PLAY.intersects(p) and not any(s.get("tenant","").casefold()==fuel_profile.name.casefold() for s in tenants[key]):
+                sign=fuel_store_sign(fuel_profile,edge,key,fuel_shops[key][2],structure_ground,wall_top)
+                shop_signs.append(sign)
+                print_context[0].append(dict(name=fuel_profile.name,reference=fuel_profile.photo,osm=sign["sourceOsm"],address=fuel_profile.address))
+                tenants[key].append(sign)
     architecture[key]=dict(feature=identity,landmark=landmark,material=surface,roof=t.get("roof:shape",""),
         heightMetres=round(tall,2),heightSource="Microsoft imagery height estimate" if t.get("_mlHeight") else "USA Structures" if t.get("_structureHeight") else "mapped" if recorded_height else "Wikidata" if facts.get("height") else "LiDAR roof estimate" if lidar is not None else "municipal roof" if surveyed is not None else "storey estimate" if t.get("building:levels") else "estimated",
-        mappedEntrances=sum(map(len,entrances.values())))
+        mappedEntrances=sum(map(len,entrances.values())) if not fuel_shop else len(confirmed_doors))
     record=architecture[key]
+    if fuel_profile:
+        record["fuelShop"]=dict(operator=fuel_profile.name,site=fuel_shops[key][2],reference=fuel_profile.photo,
+                                frontage="photograph and mapped canopy orientation",
+                                doorBasis="mapped" if fuel_entry and any(LineString(fuel_entry[0]).interpolate(fuel_entry[1]).equals(q) for q in confirmed_doors)
+                                else "inferred on fuel frontage" if fuel_entry else "unresolved")
     record["openingClearance"]=clearance.begin(key)
     if street_kit:record["regionalKit"]=street_kit.record
     if t.get("_ovId"):
@@ -1856,8 +1885,16 @@ for building_index,(key,t,p) in enumerate(buildings):
                 solid("Surveyed roof projections",cap,midpoint,hi,roof_tone,0,roof_tone,False)
                 record.setdefault("roofProjections",[]).append(dict(topM=round(hi,2),areaM2=round(shaft.area,1),source="LiDAR cluster; exterior finish inferred"))
     elif not house_roof and wall_top<base:
-        build_roof(p,wall_top,base,roof_context,group,face,color,house_wall,
-                   wall_layer=wall_layer if small_house else None)
+        donor_roof=None
+        if (custom and typology=="shop" and not (landmark or contained or roof_context.get("roof:colour")
+                or reference_models.get(key) or any(party for _,party in edges.values()))):
+            donor_roof=detached_restaurant_hip(regional_catalog,p,roof_context,tenants[key],nodes,
+                                              node_tags,wall_top,base,group,face)
+        if donor_roof:
+            record["restaurantRoofDonor"]=donor_roof
+        else:
+            build_roof(p,wall_top,base,roof_context,group,face,color,house_wall,
+                       wall_layer=wall_layer if small_house else None)
     reserved_fronts=set(planned_rows)
     display_fronts=set()
     frontage_heights={}
@@ -1935,6 +1972,44 @@ for building_index,(key,t,p) in enumerate(buildings):
                         "https://cityoffrederickmd.gov/DocumentCenter/View/511/Reflections-of-the-Past-Historic-Signs-of-the-Frederick-Town-Historic-District?bidId="],
                         "basis":"photographic grouping and curved parapet; dimensions, obscured bays and finish inferred"}
                     record.pop("upperStoreys",None)
+                if (custom and typology=="shop" and not (landmark or observation or reference_models.get(key)
+                        or contained or edge in documented_upper or edge in face_finishes or key in arcade_plans
+                        or any(mount_edge==edge for mount_edge,*_ in mapped_fabric))):
+                    restaurant=match_restaurant(key,edge,p,node_tags,nodes,ORIGIN,SCALE,edge_signs,
+                                                doors,surface_roads,edge_top,floors)
+                    if restaurant:
+                        detail=restaurant_front(group,reference_face,edge,edge_top,structure_ground,
+                                                edge_signs[0],restaurant,catalog=regional_catalog)
+                        reserved_fronts.add(edge)
+                        if detail.get("upperGroups"):documented_upper.add(edge)
+                        record.setdefault("restaurantFrontages",[]).append(detail)
+                        continue
+                if (fuel_profile and fuel_entry and edge==fuel_entry[0] and typology=="shop"
+                        and len(doors)==1 and not (observation or edge in face_finishes
+                        or reference_models.get(key) or contained or key in arcade_plans)):
+                    from commercial_donors import part as donor_part, emit as emit_donor
+                    donor=donor_part(regional_catalog,fuel_profile.display_asset)
+                    fitted={}
+                    def fit_fuel_display(kit,left,right,bottom,top,frame):
+                        geometry=fuel_display(emit_donor,donor,kit,left,right,bottom,top,frame)
+                        if geometry:
+                            fitted.update(geometry)
+                        return geometry
+                    if shop_elevation(edge,edge_top,fuel_entry[1],group,face,
+                                      roof_trim=edge not in documented_upper,
+                                      display_insert=fit_fuel_display if donor else None):
+                        display_fronts.add(edge)
+                        for sign in edge_signs:
+                            if sign.get("referencePalette"):
+                                fuel_fascia_backing(Elevation(edge,group,face),sign,structure_ground)
+                        detail=dict(edge=edge,displayDepthM=.72,entry=True,
+                                    source="photograph-aligned fuel storefront and inferred joinery")
+                        if fitted:
+                            regional_catalog.include_object(donor[0])
+                            detail["catalogGeometry"]=dict(id=donor[0],shapeEvidence="adapted source display assembly",
+                                selection="one fitted bay beside the A-1 Choice entrance",**fitted)
+                        record.setdefault("displayBays",[]).append(detail)
+                        continue
                 if typology=="shop" and frontage_index and frontage_index.local and math.dist(*edge)>=4.5 and edge_top>=3.75 and (observation or frontage_index.facing(edge)):
                     traits=dict(traits)
                     if "paint" not in traits:
@@ -2131,15 +2206,9 @@ if custom:
         brickFraction=round(sum("brick" in material.lower() for material in known)/max(1,len(known)),4),
         typicalHeight=round(heights[len(heights)//2],2) if heights else 0)
 data["drivingSide"]="left" if left_hand else "right"
-traffic_area=PLAY
-if custom and (source/"playable-boundary.json").is_file():
-    from shapely.geometry import shape
-    playable_boundary=shape(json.loads((source/"playable-boundary.json").read_text(encoding="utf8")))
-    if not playable_boundary.covers(PLAY):
-        traffic_area=PLAY.intersection(playable_boundary)
 if custom:
     from parking_sites import build as build_parking
-    parking=build_parking(all_polys,ways,nodes,node_tags,road_query,traffic_area,mapped_walks.union(transit_cut.buffer(.5)),water,buildings,ORIGIN,SCALE,ground,ground_photo,fuel_sites,left_hand,flat,group,face,parking_evidence,fuel_doors,barrier_rows=mapped_barriers)
+    parking=build_parking(all_polys,ways,nodes,node_tags,road_query,traffic_area,mapped_walks.union(transit_cut.buffer(.5)),water,buildings,ORIGIN,SCALE,ground,ground_photo,fuel_sites,left_hand,flat,group,face,parking_evidence,fuel_doors,barrier_rows=mapped_barriers,station_stores=station_stores,catalog=regional_catalog)
     data["parkingLayout"]=json.dumps(parking,separators=(",",":"))
     print("Parking sites:",len(parking["lots"]),"parked vehicles:",len(parking["cars"]),"fuel sites:",len(parking["stations"]),flush=True)
 
