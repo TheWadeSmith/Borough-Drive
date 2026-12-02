@@ -20,6 +20,7 @@ class Profile:
     display_asset: str
     flat_roof_height_m: float
     rejected_municipal_peak: tuple
+    asphalt_parking_record: str
 
 
 PROFILES = {
@@ -28,7 +29,7 @@ PROFILES = {
         "https://www.mdlottery.com/wp-content/uploads/2026/10/ADA-Compliant-Retailer-List-October-2026.pdf#page=6",
         "https://www.loopnet.com/Listing/300-S-Jefferson-St-Frederick-MD/19105471/",
         "300 South Jefferson Street", ("1102022052", "1102022036"), "8d6350", ("#e3bb45", "#25427b"),
-        "detail.corbin-fuel-glazing", 4.20, ("47706", 6.37),
+        "detail.corbin-fuel-glazing", 4.20, ("47706", 6.37), "128660",
     ),
 }
 
@@ -124,6 +125,27 @@ def curated_parcels(profile, origin, scale, roof, store):
     if merged.geom_type == "Polygon" and merged.covers(roof.centroid) and merged.covers(store.centroid):
         return merged
     return None
+
+
+def reviewed_forecourt_asphalt(stations, buildings, origin, scale, unspecified_parking):
+    """Use the observed asphalt on reviewed parcels when the county says only paved."""
+    reviewed=[]
+    for key,tags,_,roof,_ in stations:
+        profile=profile_for(key,tags)
+        if not profile or profile.asphalt_parking_record not in unspecified_parking:
+            continue
+        store=next((p for bid,t,p in buildings if str(bid)==profile.store_id
+                    and store_compatible(t,verified_or_roof=True)),None)
+        parcel=curated_parcels(profile,origin,scale,roof,store)
+        if parcel is None:
+            continue
+        footprint=unspecified_parking[profile.asphalt_parking_record]
+        # The surveyed asphalt matches the site and its two short aprons
+        # across the parcel line. Reject a substantially changed record.
+        if (footprint.intersection(parcel).area>=.90*footprint.area
+                and parcel.buffer(4).covers(footprint)):
+            reviewed.append(footprint)
+    return unary_union(reviewed) if reviewed else Polygon()
 
 
 def store_compatible(tags, *, verified_or_roof=False):

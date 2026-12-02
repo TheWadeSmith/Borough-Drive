@@ -671,7 +671,10 @@ if frederick:
                          if t.get("name") in ("North Market Street","South Market Street","East Patrick Street","West Patrick Street")])
     paving[11].append(corridor.intersection(box(-300,-245,300,340)).difference(unary_union(paving[5])))
 already=Polygon()
-survey_surfaces,survey_areas=draw_surfaces(surveys,land,surface_roads,building_union,flat,pieces,rgb,ground_photo)
+from fuel_station_evidence import reviewed_forecourt_asphalt
+reviewed_asphalt=reviewed_forecourt_asphalt(fuel_sites,buildings,ORIGIN,SCALE,lot_pavement.unspecified_parking)
+survey_surfaces,survey_areas=draw_surfaces(surveys,land,surface_roads,building_union,flat,pieces,rgb,ground_photo,
+                                        reviewed_parking_asphalt=reviewed_asphalt)
 already=survey_surfaces
 for (mode,tint),mapped_surface in lot_pavement.groups.items():
     geom=mapped_surface.intersection(sidewalk).difference(building_union).difference(already)

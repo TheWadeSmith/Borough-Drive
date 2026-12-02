@@ -98,7 +98,7 @@ def merge_city_trails(survey,records,roads,water,buildings,view):
         survey.hard=union_all([survey.hard,*added],grid_size=.025)
         survey.sources["PhiladelphiaParkTrailM2"]=round(union_all(added).area)
 
-def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None):
+def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None):
     drawn=Polygon();areas=defaultdict(float)
     if survey.hard.is_empty:return drawn,{}
     usable=land.difference(roads).difference(buildings)
@@ -109,7 +109,15 @@ def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None):
             parts=list(pieces(surface,"Polygon"))
             if not parts:continue
             tone,mode=MATERIALS.get(material,("9d9b92",0))
-            for p in parts:
+            shown=parts
+            if kind=="Parking Lot" and material=="Unknown" and reviewed_parking_asphalt is not None:
+                seen=surface.intersection(reviewed_parking_asphalt)
+                if not seen.is_empty:
+                    asphalt_tone,asphalt_mode=MATERIALS["Asphalt"]
+                    for p in pieces(seen,"Polygon"):
+                        flat(LAYERS_3D[kind],p,.12,rgb(asphalt_tone),asphalt_mode,True)
+                    shown=pieces(surface.difference(seen),"Polygon")
+            for p in shown:
                 observed=photo.surface_color(p) if photo is not None and material in ("Brickpaver","Gravel","Shell","Dirt") else None
                 flat(("District finish "+{"Gravel":"gravel","Dirt":"earth","Decking":"boardwalk"}[material]) if material in ("Gravel","Dirt","Decking") and kind=="Walking Path" else LAYERS_3D[kind],p,.12,observed or rgb(tone),mode,True)
             areas[kind]+=sum(p.area for p in parts)
