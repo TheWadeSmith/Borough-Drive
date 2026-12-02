@@ -82,7 +82,7 @@ public sealed partial class StreetTraffic
                 if(cost<best){best=cost;c.route=i;c.distance=(j+t)*r.step;}
             }
         }
-        c.rejoining=true;c.cleared=-1;c.nextSense=0;c.stoppedAt=c.blockedSince=-1;c.bypassSide=0;
+        c.rejoining=true;c.cleared=c.served=-1;c.nextSense=0;c.stoppedAt=c.blockedSince=-1;c.bypassSide=0;
     }
     internal void CareerYield(Vector3 patrol,float heading){
         Vector3 forward=Quaternion.Euler(0,heading,0)*Vector3.forward;
@@ -98,6 +98,7 @@ public sealed partial class StreetTraffic
         c.bypassSide=0;c.blocker=null;c.blockedSince=-1;
     }
     void UpdateBodyMode(Vehicle c){
+        if(c.gliding)return;
         var p=c.body.position;
         float range=c.body.isKinematic?38:48;
         bool near=(session.Car.Body.position-p).sqrMagnitude<range*range;
@@ -122,7 +123,7 @@ public sealed partial class StreetTraffic
         float dt=Time.fixedDeltaTime;
         var at=body.position;
         var velocity=body.linearVelocity;
-        float height=session.Map.ground.Height(at.x,at.z)-.025f;
+        float height=session.Map.ground.Height(at.x,at.z)+Lift(c);
         if(c.bypassSide!=0&&RoadSurface(at,out var surface))height=surface.point.y-.025f;
         velocity.y=Mathf.Clamp((height-at.y)*9,-5,5);
         body.linearVelocity=velocity;
@@ -137,8 +138,66 @@ public sealed partial class StreetTraffic
         float spin=Mathf.MoveTowards(body.angularVelocity.y,Mathf.Clamp(yaw*4,-1.7f,1.7f),dt*2.6f);
         body.angularVelocity=new Vector3(0,spin,0);
     }
+    // Visible recoveries (backing up to retry a turn) and hidden respawns of stranded cars.
+    public int Recoveries {get;private set;}
+    public int Respawns {get;private set;}
+    const float StuckBeforeReverse=2.5f,ReverseTime=1.3f,ReverseSpeed=1.8f,GlideSpeed=2.2f;const int ReverseAttempts=3;
+    bool Stranded(Vehicle c){
+        float now=Time.time;
+        return c.blockedSince>=0&&now-c.blockedSince>24||c.stuckSince>=0&&now-c.stuckSince>20||c.heldSince>=0&&now-c.heldSince>90;
+    }
+    // A car simulated as a physical body can catch a curb, a pole or another car in a tight turn.
+    // When it wants to move but cannot, it backs up briefly and then steers back onto its lane.
+    // If backing up fails repeatedly (wedged against a curb or another car), it glides back to the
+    // lane as a kinematic body, which pushes past what holds it instead of being stopped by it.
+    bool Recovering(Vehicle c){
+        if(c.parked.valid||c.responding||c.wantsOut||c.wear.Burning||c.wear.Condition<=0||c.bypassSide!=0||c.yieldUntil>Time.time){
+            c.stuckSince=c.heldSince=-1;c.reverseUntil=0;c.gliding=false;return false;
+        }
+        if(c.gliding)return Glide(c);
+        var p=c.body.position;
+        float moving=c.body.isKinematic?c.speed:new Vector2(c.body.linearVelocity.x,c.body.linearVelocity.z).magnitude;
+        bool wants=(c.rejoining||c.target>1)&&Time.fixedTime>=c.recoverUntil;
+        bool stuck=!c.body.isKinematic&&wants&&(moving<.3f||!c.rejoining&&(Position(c,0)-p).sqrMagnitude>2.2f*2.2f);
+        if(stuck){if(c.stuckSince<0)c.stuckSince=Time.time;}
+        else if(moving>.8f&&Time.time>=c.reverseUntil){c.stuckSince=-1;c.attempts=0;}
+        if(!wants&&moving<.3f&&!c.signalHold){if(c.heldSince<0)c.heldSince=Time.time;}else c.heldSince=-1;
+        if(Time.time<c.reverseUntil){
+            if(c.body.isKinematic||!RoomBehind(c)){c.reverseUntil=0;c.rejoining=true;return false;}
+            c.speed=c.target=0;
+            MoveTraffic(c,p-c.body.rotation*Vector3.forward*(ReverseSpeed*.5f),Rotation(c),true);
+            if(Time.time+Time.fixedDeltaTime>=c.reverseUntil){c.reverseUntil=0;c.rejoining=true;c.nextSense=0;}
+            return true;
+        }
+        if(c.stuckSince<0||c.body.isKinematic||Time.time-c.stuckSince<StuckBeforeReverse+c.attempts*1.5f)return false;
+        if(c.attempts<ReverseAttempts&&RoomBehind(c)){c.attempts++;Recoveries++;c.reverseUntil=Time.time+ReverseTime;return true;}
+        // Nothing more to try on the lane itself; the hidden respawn takes over out of sight.
+        if((Position(c,0)-p).sqrMagnitude<.6f*.6f)return false;
+        Recoveries++;c.gliding=true;c.body.isKinematic=true;c.body.collisionDetectionMode=CollisionDetectionMode.Discrete;
+        return Glide(c);
+    }
+    bool Glide(Vehicle c){
+        var lane=Position(c,0);var at=c.body.position;
+        c.speed=c.target=0;
+        if((lane-at).sqrMagnitude<.09f){
+            c.gliding=c.rejoining=false;c.stuckSince=-1;c.attempts=0;c.nextSense=0;
+            MoveTraffic(c,lane,Rotation(c));return false;
+        }
+        MoveTraffic(c,Vector3.MoveTowards(at,lane,GlideSpeed*Time.fixedDeltaTime),Quaternion.RotateTowards(c.body.rotation,Rotation(c),90*Time.fixedDeltaTime));
+        return true;
+    }
+    // Clear space for the body behind the car, above curb height.
+    bool RoomBehind(Vehicle c){
+        var q=c.body.rotation;var size=c.hull.size;
+        var half=new Vector3(size.x*.5f,Mathf.Max(.2f,size.y*.5f-.15f),size.z*.5f);
+        var centre=c.body.position+q*(c.hull.center+new Vector3(0,.15f,-1.1f));
+        int count=Physics.OverlapBoxNonAlloc(centre,half,corridorContacts,q,Physics.AllLayers,QueryTriggerInteraction.Ignore);
+        if(count==corridorContacts.Length)return false;
+        for(int i=0;i<count;i++)if(corridorContacts[i].attachedRigidbody!=c.body)return false;
+        return true;
+    }
     void ParkedMotion(Vehicle c){
-        if(Watching){MoveTraffic(c,c.parked.position,Quaternion.Euler(0,c.parked.yaw,0),true);return;}
+        if(Watching){MoveTraffic(c,c.parked.position,ParkedRotation(c.wear.Slot,c.parked),true);return;}
         MoveTraffic(c,c.body.position,c.body.rotation,true);
         c.parked.position=c.body.position;c.parked.yaw=c.body.rotation.eulerAngles.y;
     }
