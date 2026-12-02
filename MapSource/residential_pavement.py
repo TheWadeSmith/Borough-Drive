@@ -52,6 +52,7 @@ class Pavement:
     def __init__(self, source, origin, scale, view, enabled):
         self.driveways = []
         self.records = []
+        self.unspecified_parking = {}
         self.sidewalks = []
         self.ids = []
         self.groups = {}
@@ -72,6 +73,8 @@ class Pavement:
                 use={"DRIVE":"Driveway","SIDE":"Sidewalk","PARK":"Parking Lot"}.get(kind)
                 material_name={"CONCR":"Concrete","BRICK":"Brickpaver","ASPH":"Asphalt","GRAVL":"Gravel","DIRT":"Dirt"}.get(attr["Surface_Type"],"Unknown")
                 if use:self.records.append((use,material_name,geom))
+                if kind=="PARK" and attr["Surface_Type"]=="PAVED":
+                    self.unspecified_parking[str(attr["OBJECTID"])]=geom
                 material = MATERIALS.get(attr["Surface_Type"], (5,"b4b0a6") if kind == "SIDE" else (4,"646767"))
                 self.groups.setdefault(material, []).append(geom)
                 if kind == "DRIVE":

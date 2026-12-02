@@ -1,0 +1,173 @@
+{
+  "177921530": {
+    "tenantNode": "13449255001",
+    "tenantName": "Fire & Oak",
+    "edge": [
+      [
+        -77.4108955,
+        39.4155399
+      ],
+      [
+        -77.4108912,
+        39.4156392
+      ]
+    ],
+    "levels": 4,
+    "minimumEave": 10.1,
+    "wall": "buffbrick",
+    "frameRGB": [
+      190,
+      181,
+      151
+    ],
+    "openings": [
+      [
+        0.042,
+        0.188,
+        "display",
+        2
+      ],
+      [
+        0.196,
+        0.326,
+        "entry",
+        1
+      ],
+      [
+        0.337,
+        0.61,
+        "display",
+        2
+      ],
+      [
+        0.623,
+        0.767,
+        "display",
+        1
+      ],
+      [
+        0.778,
+        0.919,
+        "entry",
+        1
+      ]
+    ],
+    "nameBand": [
+      0.352,
+      0.755
+    ],
+    "displayRails": [
+      0.77
+    ],
+    "corniceAsset": "detail.neville-restaurant-cornice",
+    "upper": {
+      "style": "divided",
+      "axes": [
+        0.17,
+        0.5,
+        0.83
+      ],
+      "widthFraction": 0.242,
+      "description": "Two separately framed sashes inside each common masonry opening and lintel"
+    },
+    "reference": "https://www.mackenziecommercial.com/blog/2025/10/10/firestones-culinary-tavern-and-sidecare-bar-sold-to-new-ownership-group-which-plans-opening-of-fire-oak-in-november/",
+    "referenceDate": "2025-10-10 (publication, photograph predates tenancy)",
+    "identitySource": "https://fireandoakrestaurant.com/",
+    "observed": [
+      "Three wide masonry openings per upper floor, each divided by a central mullion beneath a shared brick lintel",
+      "Buff masonry piers and red diamond courses",
+      "SHIPLEY tablet in the middle bay above the first upper sash row",
+      "Bracketed projecting cornice",
+      "Spaced storefront openings and two door bays in the earlier tenancy"
+    ],
+    "inferred": [
+      "Precise aperture and vestibule depths",
+      "The current operator's storefront sign location and retained ground-floor joinery",
+      "Exact brick coursing and trim color"
+    ],
+    "tablet": "SHIPLEY"
+  },
+  "1549239382": {
+    "tenantNode": "12488437581",
+    "tenantName": "Hippy Chick Hummus",
+    "edge": [
+      [
+        -77.4106569,
+        39.4174556
+      ],
+      [
+        -77.4106454,
+        39.4175473
+      ]
+    ],
+    "levels": 3,
+    "minimumEave": 6.1,
+    "wall": "paintedbrickb36b60",
+    "archedSideDoor": true,
+    "openings": [
+      [
+        0.048,
+        0.256,
+        "door",
+        1
+      ],
+      [
+        0.319,
+        0.655,
+        "display",
+        4
+      ],
+      [
+        0.661,
+        0.875,
+        "entry",
+        1
+      ]
+    ],
+    "nameBand": [
+      0.304,
+      0.902
+    ],
+    "displayRails": [
+      0.22,
+      0.42,
+      0.63,
+      0.82
+    ],
+    "reference": "https://vegtutor.com/2022/06/07/hippy-chick-hummus-restaurant/",
+    "referenceDate": "2022-06-07 (publication)",
+    "identitySource": "https://downtownfrederick.org/item/hippy-chick-hummus/",
+    "observed": [
+      "Left arched secondary doorway with pale divided joinery",
+      "Right recessed business entry beside a pale divided display",
+      "Yellow only on the outer shop surround",
+      "Continuous red brick, tall pale upper sash and shallow segmental heads"
+    ],
+    "inferred": [
+      "Threshold and recess dimensions",
+      "Current paint and lettering treatment",
+      "Second upper row repeated from the first visible upper story; the published photo cuts off its full height"
+    ],
+    "joinery": "ivoryenamel",
+    "surroundRGB": [
+      219,
+      164,
+      53
+    ],
+    "bandRGB": [
+      48,
+      42,
+      36
+    ],
+    "upper": {
+      "style": "segmental",
+      "axes": [
+        0.16,
+        0.49,
+        0.81
+      ],
+      "widthFraction": 0.104,
+      "description": "Tall pale double-hung sash under shallow segmental heads"
+    }
+  }
+}

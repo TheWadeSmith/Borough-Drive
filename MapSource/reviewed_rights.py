@@ -7,6 +7,18 @@ SHA = re.compile(r"[0-9a-f]{64}")
 FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
 
 
+def model_credits(assets):
+    """Human-readable credits for the external art used in a shared district."""
+    lines = set()
+    for asset in assets.values():
+        receipt = asset.get("provenance", {})
+        if receipt.get("license") in LICENSE_PATHS:
+            source = receipt.get("sourceUrl") or receipt["source"]
+            lines.add(f"{receipt['title']} by {receipt['attribution']}. {source}\n"
+                      f"{receipt['license']} {receipt['licenseUrl']}\n{receipt['modifications']}\n")
+    return "".join(sorted(lines))
+
+
 def safe_text(value):
     return isinstance(value, str) and 0 < len(value) <= 700 and not any(ord(c) < 32 or ord(c) == 127 for c in value)
 

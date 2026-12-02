@@ -60,6 +60,12 @@ if (source / DECORATION_KIT).is_file():
     revision = 3
     files[DECORATION_KIT] = digest((source / DECORATION_KIT).read_bytes())
     assets.update(reviewed_entries(source, files))
+from commercial_donors import KIT as COMMERCIAL_KIT, entries as commercial_entries
+if (source / COMMERCIAL_KIT).is_file():
+    revision = 4
+    for path in (COMMERCIAL_KIT, "commercial_donors.py"):
+        files[path] = digest((source / path).read_bytes())
+    assets.update(commercial_entries(source, files))
 document = dict(schema=1, revision=revision, assets=assets, files=files,
                 bindings={slot: allowed[0] for slot, allowed in MATERIALS.items()})
 raw = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")

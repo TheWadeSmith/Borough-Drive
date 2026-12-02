@@ -23,6 +23,8 @@ GAPS = {
     "measured-granite-entry": "A worn granite sill or stair-nosing model with real-world scale.",
     "painted-bevel-siding": "Measured painted cedar or pine bevel siding with neutral material maps.",
     "limewashed-common-brick": "Weathered limewashed common-bond brick with neutral material maps.",
+    "restaurant-frontage": "An identified restaurant prototype or a corroborated equivalent frontage with metric door and wall geometry.",
+    "fuel-forecourt": "An identified station prototype or equivalent unbranded shop or canopy with metric geometry and clear drive aisles.",
 }
 MAX_METADATA = 256 * 1024
 MAX_ARCHIVE = 12 * 1024 * 1024

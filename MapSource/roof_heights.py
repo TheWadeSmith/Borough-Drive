@@ -32,7 +32,7 @@ def fetch(city):
 
 class Heights:
     def __init__(self,city,origin,scale,directory=HERE):
-        self.shapes=[];self.values=[];self.matches=0
+        self.shapes=[];self.values=[];self.record_ids=[];self.matches=0
         source=directory/(city+"-roofs.geojson.gz")
         if source.exists():
             from shapely import affinity
@@ -40,14 +40,21 @@ class Heights:
                 tags=f["properties"];h=float(tags.get("height_roof") or tags.get("Height") or 0)*.3048
                 if not 2.5<h<490:continue
                 poly=affinity.scale(affinity.translate(shape(f["geometry"]),-origin[0],-origin[1]),scale[0],scale[1],origin=(0,0))
-                if poly.is_valid and poly.area>9:self.shapes.append(poly);self.values.append(h)
+                if poly.is_valid and poly.area>9:
+                    self.shapes.append(poly)
+                    self.values.append(h)
+                    self.record_ids.append(tags.get("Bldg_ID"))
         self.tree=STRtree(self.shapes)
     def get(self,p):
+        hit=self.match(p)
+        return hit[0] if hit else None
+
+    def match(self,p):
         score=.55;best=None
         for index in self.tree.query(p):
             area=self.shapes[index].intersection(p).area
             overlap=area/(p.area+self.shapes[index].area-area)
-            if overlap>score:best=self.values[index];score=overlap
+            if overlap>score:best=(self.values[index],self.record_ids[index]);score=overlap
         self.matches+=best is not None
         return best
 

@@ -322,13 +322,17 @@
             "role": {
               "enum": [
                 "shop-fascia",
-                "near-broadleaf-branches"
+                "near-broadleaf-branches",
+                "fuel-glazing",
+                "fuel-three-island-canopy",
+                "restaurant-cornice",
+                "restaurant-hip-roof"
               ]
             },
             "triangles": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 96
+              "maximum": 720
             },
             "provenance": {
               "oneOf": [
@@ -429,18 +433,25 @@
               ]
             },
             "files": {
-              "const": [
-                "RegionalKits/ReviewedDecorations/meshes.json"
+              "enum": [
+                ["RegionalKits/ReviewedDecorations/meshes.json"],
+                ["RegionalKits/ReviewedCommercial/meshes.json"]
               ]
             },
             "surfaceIds": {
               "type": "array",
               "minItems": 1,
-              "maxItems": 1,
+              "maxItems": 2,
+              "uniqueItems": true,
               "items": {
                 "enum": [
                   "chesapeaketrim",
-                  "bark"
+                  "bark",
+                  "cutstone",
+                  "displayglass",
+                  "seamroof",
+                  "shopframe",
+                  "weathertrim"
                 ]
               }
             }
@@ -454,6 +465,24 @@
             "files",
             "surfaceIds"
           ],
+          "if": {
+            "properties": {
+              "role": {"enum": ["shop-fascia", "near-broadleaf-branches"]}
+            }
+          },
+          "then": {
+            "properties": {
+              "files": {"const": ["RegionalKits/ReviewedDecorations/meshes.json"]},
+              "triangles": {"maximum": 96},
+              "surfaceIds": {"maxItems": 1, "items": {"enum": ["chesapeaketrim", "bark"]}}
+            }
+          },
+          "else": {
+            "properties": {
+              "files": {"const": ["RegionalKits/ReviewedCommercial/meshes.json"]},
+              "provenance": {"properties": {"sourceType": {"const": "third-party-reviewed"}}}
+            }
+          },
           "additionalProperties": false
         }
       }

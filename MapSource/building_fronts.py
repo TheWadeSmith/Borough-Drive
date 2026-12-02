@@ -63,6 +63,8 @@ def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,
             _,p,nx,nz,length=min(options,key=lambda o:o[0])
             plaque_name=name
             plate_height=2.12 if name else 1.7
+            mount=None
+            with_bad_backing=False
             if commercial:
                 plaque_name=""
                 # Put the number on the storefront jamb, clear of its glazing and wordmark.
@@ -73,14 +75,23 @@ def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,
                 nx,nz=(b[1]-a[1])/span,(a[0]-b[0])/span
                 u=entry.get("frontageDoorM",(entry["x"]-a[0])*(-nz)+(entry["z"]-a[1])*nx)
                 u=min(span-.28,max(.28,u-.92));depth=.095;plate_height=1.62
-                if osm in ("1050341484","278076359"):
+                if "frontagePlaque" in entry:
+                    mount=entry["frontagePlaque"]
+                    if mount:
+                        u,depth=mount["alongM"],mount["depthM"]
+                    else:
+                        with_bad_backing=True
+                elif osm in ("1050341484","278076359"):
                     u=span*(.70 if osm=="1050341484" else .73);depth=-.07;plate_height=2.61
                 p=Point(a[0]-nz*u+nx*depth,a[1]+nx*u+nz*depth)
             width=min(length-.12, min(4.5,max(1.4,len(plaque_name)*.13)) if plaque_name else .48)
             # Number plaques sit at eye level, separate from commercial fascias.
             h=.66 if plaque_name else .26
-            sign=dict(x=p.x,y=ground.height(p.x,p.y)+plate_height,z=p.y,nx=nx,nz=nz,w=width,h=h)
-            if plaque_name or addr:signs.append(sign);labels.append((plaque_name,addr,width,h))
+            y=ground.height(p.x,p.y)+plate_height
+            if mount:width,y=mount["widthM"],mount["worldY"]
+            sign=dict(x=p.x,y=y,z=p.y,nx=nx,nz=nz,w=width,h=h)
+            if not with_bad_backing and (plaque_name or addr):
+                signs.append(sign);labels.append((plaque_name,addr,width,h))
         places.append(dict(osm="building/"+osm,x=rec["x"],z=rec["z"],name=name,address=addr))
     columns=16
     tw,board_height=176,56
