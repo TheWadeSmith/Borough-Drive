@@ -594,10 +594,13 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 municipal_candidates.setdefault(identity,dict(osm="",sourceId=identity,name=title,
                     status="needs model or visual verification",x=round(center.x,2),z=round(center.y,2)))
         # Subdivide terrain and wide surface polygons at grid triangles so roads follow grade.
-        l,b,r,t=mask.bounds
+        page_bounds=mask.bounds
+        page_west,page_south,page_east,page_north=page_bounds
+        if not (all(map(math.isfinite,page_bounds)) and page_west<page_east and page_south<page_north):
+            raise ValueError(f"Invalid bounds for municipal section {idx+1}")
         grids=[]
-        for zz in range(z0+math.floor((b-z0)/step)*step,math.ceil(t),step):
-            for xx in range(x0+math.floor((l-x0)/step)*step,math.ceil(r),step):
+        for zz in range(z0+math.floor((page_south-z0)/step)*step,math.ceil(page_north),step):
+            for xx in range(x0+math.floor((page_west-x0)/step)*step,math.ceil(page_east),step):
                 grids.extend([Polygon([(xx,zz),(xx+step,zz),(xx+step,zz+step)]),Polygon([(xx,zz),(xx+step,zz+step),(xx,zz+step)])])
         tree=shapely.STRtree(grids)
         def graded(kind,g,offset,surface_height=height,down=False):
@@ -647,17 +650,17 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         labels=[(p.get("name",""),g) for p,g in features("transportation_name") if p.get("name") and g.geom_type in ("LineString","MultiLineString")]
         names=shapely.STRtree([g for _,g in labels])
         for road in page_roads:
-            t=road.tags;key=road.key;width=road.width
+            road_tags=road.tags;key=road.key;width=road.width
             section=road.footprint.intersection(raw_mask)
             if section.area<=.002:
                 continue
             road_surfaces.append(section)
             road_y=sample_page(road_at,key) if key in road_tracks or key in core_tracks else height
-            if road.kind=="ground" and not concrete_road(t) and section.intersects(ground_concrete):
+            if road.kind=="ground" and not concrete_road(road_tags) and section.intersects(ground_concrete):
                 road_top(section.difference(ground_concrete),-.025,road_y,False)
                 road_top(section.intersection(ground_concrete),-.025,road_y,True)
             else:
-                road_top(section,-.025,road_y,concrete_road(t))
+                road_top(section,-.025,road_y,concrete_road(road_tags))
             if road.kind=="bridge":
                 graded(ROAD,section,-BRIDGE_SOFFIT_DEPTH,road_y,down=True)
             if road.kind!="ground":
@@ -678,13 +681,13 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 if line.length<.25:
                     continue
                 lanes=road_lanes[key]
-                road_query.append((key,t,line,width,lanes))
+                road_query.append((key,road_tags,line,width,lanes))
                 for end in (line.coords[0],line.coords[-1]):
                     point=tuple(round(v,1) for v in end)
                     road_ends[point]=road_ends.get(point,0)+1
                 if lanes>=2:
-                    paint_roads.append((key,line,width,lanes,t,section,road_y,-.009))
-                road_name=t.get("name") or t.get("ref") or "Unnamed road"
+                    paint_roads.append((key,line,width,lanes,road_tags,section,road_y,-.009))
+                road_name=road_tags.get("name") or road_tags.get("ref") or "Unnamed road"
                 xy=list(line.coords);roads.append((road_name,width,xy))
                 draw.line([pixel(x,z) for x,z in xy],fill="#d2cbb9",width=max(1,round(width*size[0]/(2*hx))))
         for props,g in features("transportation"):
@@ -871,7 +874,8 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             scenery={"sites":plots,"matchedRoadPaving":True,"concreteRoadRanges":concrete_ranges}
             raw=json.dumps(scenery,separators=(",",":")).encode("utf8")
             f.write(struct.pack("<I",len(raw))+raw)
-        index.append(dict(west=l,south=b,east=r,north=t,crossingApproaches=len(lips),rampAreaM2=round(ramps.area,2)))
+        index.append(dict(west=page_west,south=page_south,east=page_east,north=page_north,
+                          crossingApproaches=len(lips),rampAreaM2=round(ramps.area,2)))
     roadside_archive.finish()
     if boundary_roads:
         restrictions=Restrictions(road_osm)
