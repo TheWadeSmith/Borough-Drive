@@ -13,7 +13,7 @@ from road_grades import Road, road_admitted
 def acquire(geo, load, activity):
     w,s,e,n=geo.bounds
     if (e-w)*(n-s)>1.2:
-        activity("Municipal street identity extract is too broad; using the map tiles.")
+        activity("Municipal street identity extract is too broad; checking smaller road sources.")
         return None,None
     bbox=f"{s:.7f},{w:.7f},{n:.7f},{e:.7f}"
     classes="|".join(sorted(ROAD_TYPES))
@@ -26,7 +26,7 @@ def acquire(geo, load, activity):
                 return doc,url
         except ServiceError:
             continue
-    activity("Municipal source road identities are unavailable. Outer pages use mapped tile roads.")
+    activity("The full municipal road source is unavailable; checking smaller road sources.")
     return None,None
 
 

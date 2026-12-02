@@ -357,30 +357,48 @@ def municipal_features(tile, layer, tx, ty, local, mask):
 
 
 def outer_road_plan(config, path, geo, perimeter, core, height, core_tracks, core_osm=None, saved=None):
+    from municipal_road_recovery import merge_documents, recover
     from municipal_roads import acquire, network, page_height, tunnel_water_covers
     from road_grades import Profile, solve, tunnel_portals
 
     lon, lat = config["longitude"], config["latitude"]
     scale = (111320 * math.cos(math.radians(lat)), 111070)
     snapshot=path.with_name("municipal-road-source.xml.gz")
+    outer=perimeter.difference(core)
+    recovery=None
     if saved is None:
         road_osm, road_source = acquire(geo, municipal_data, activity)
         render_osm = road_osm is not None
-        if road_osm is None and core_osm is not None:
-            if isinstance(core_osm, ET.Element):
-                road_osm=core_osm
-            else:
-                from area_downloads import osm_document
-                road_osm=osm_document(gzip.decompress(core_osm.read_bytes()))
+        if not render_osm:
+            from area_downloads import osm_document
+            core_doc=core_osm
+            if core_osm is not None and not isinstance(core_osm, ET.Element):
+                core_doc=osm_document(gzip.decompress(core_osm.read_bytes()))
+            core_lonlat=shapely.transform(core,lambda xy:xy/np.asarray(scale)+np.asarray((lon,lat)))
+            recovered,coverage,sources=recover(geo,activity=activity,exclude=core_lonlat)
+            local_coverage=shapely.transform(coverage,lambda xy:(xy-np.asarray((lon,lat)))*np.asarray(scale))
+            outer_match=outer.intersection(local_coverage) if recovered is not None else Polygon()
+            road_osm=merge_documents((core_doc,recovered)) if recovered is not None else core_doc
+            recovery=dict(outer=mapping(outer_match),sources=sources,core=core_doc is not None)
+            percent=100*outer_match.area/outer.area if outer.area else 0
+            activity(f"Verified road identity covers {percent:.1f}% of the outer area. Other sections retain tile roads and walking paths.")
     else:
         road_source, render_osm = saved["source"], saved["render"]
+        recovery=saved.get("recovery")
         if saved["xml"]:
             with gzip.open(snapshot,"rb") as stream:
                 road_osm=ET.parse(stream).getroot()
         else:
             road_osm=None
+    if render_osm:
+        outer_identity,traffic_scope,solve_scope=outer,perimeter,perimeter
+    else:
+        outer_identity=shape(recovery["outer"]) if recovery else Polygon()
+        core_identity=core if recovery is None or recovery["core"] else Polygon()
+        solve_scope=core_identity.union(outer_identity)
+        traffic_scope=solve_scope.intersection(perimeter)
     roads, ways, nodes, lanes, shoulders = (
-        network(road_osm,(lon,lat),scale,perimeter if render_osm else core,config.get("countryCode")=="US")
+        network(road_osm,(lon,lat),scale,solve_scope,config.get("countryCode")=="US")
         if road_osm is not None else ([],{},{},{},{}))
     by_id={road.key:road for road in roads}
     terrain=lambda x,z:float(height(np.asarray(x),np.asarray(z)))
@@ -391,20 +409,27 @@ def outer_road_plan(config, path, geo, perimeter, core, height, core_tracks, cor
                 ET.ElementTree(road_osm).write(stream,encoding="utf-8")
         saved=dict(source=road_source,render=render_osm,xml=road_osm is not None,crossings=crossings,
                    tracks={key:[list(profile.anchors),list(profile.anchors.values())] for key,profile in tracks.items()})
+        if recovery is not None:
+            saved["recovery"]=recovery
     else:
         crossings=saved["crossings"]
         tracks={key:Profile(by_id[key],positions,heights) for key,(positions,heights) in saved["tracks"].items()}
     road_at=page_height(height,tracks,core_tracks,by_id,core)
-    shown=roads if render_osm else []
+    shown=roads if render_osm else [road for road in roads if road.footprint.intersects(outer_identity)]
     openings={key:tunnel_portals(profile,terrain,lambda x,z:road_at(key,x,z))
-              for key,profile in tracks.items() if render_osm and profile.kind=="underpass"}
+              for key,profile in tracks.items() if profile.kind=="underpass" and
+              (render_osm or by_id[key].footprint.intersects(outer_identity))}
     road_ground=shapely.union_all([road.footprint for road in shown if road.kind=="ground"])
     portal_cut=shapely.union_all(list(openings.values())).difference(road_ground)
-    covers=tuple(tunnel_water_covers(shown,road_at,openings,perimeter.difference(core)))
+    if not render_osm:
+        road_ground=road_ground.intersection(outer_identity)
+        portal_cut=portal_cut.intersection(outer_identity)
+    covers=tuple(tunnel_water_covers(shown,road_at,openings,outer_identity))
     return SimpleNamespace(osm=road_osm,source=road_source,render_osm=render_osm,roads=roads,
                            ways=ways,nodes=nodes,lanes=lanes,shoulders=shoulders,tracks=tracks,
                            crossings=crossings,road_at=road_at,road_ground=road_ground,
-                           portal_cut=portal_cut,openings=openings,covers=covers,manifest=saved)
+                           portal_cut=portal_cut,openings=openings,covers=covers,manifest=saved,
+                           outer_identity=outer_identity,traffic_scope=traffic_scope,shown=shown)
 
 
 def prepare_municipal_water(config, path, perimeter, core, local_grid, water, ocean,
@@ -444,10 +469,11 @@ def prepare_municipal_water(config, path, perimeter, core, local_grid, water, oc
                 flow.extend(parts(geometry.intersection(outer), "LineString"))
         if not roads.render_osm:
             # Fallback tile carriageways are rendered at terrain grade.
-            for props, geometry, _ in municipal_features(tile,"transportation",tx,ty,local,mask):
+            fallback=mask.difference(roads.outer_identity)
+            for props, geometry, _ in municipal_features(tile,"transportation",tx,ty,local,fallback):
                 kind=props.get("class")
                 if kind in DRIVE and props.get("brunnel")!="tunnel":
-                    tile_road_masks.extend(line.buffer(DRIVE[kind]/2,quad_segs=2).intersection(mask)
+                    tile_road_masks.extend(line.buffer(DRIVE[kind]/2,quad_segs=2).intersection(fallback)
                                            for line in parts(geometry,"LineString") if line.length>=1)
 
     classified = {kind: shapely.union_all(areas, grid_size=.025).intersection(outer)
@@ -456,7 +482,9 @@ def prepare_municipal_water(config, path, perimeter, core, local_grid, water, oc
     town_water=shapely.union_all(list(classified.values())).difference(dry)
     town_sea=shapely.union_all([classified[kind] for kind in ("ocean","sea") if kind in classified]).intersection(town_water)
     from municipal_roads import bridge_water_limits
-    limits=bridge_water_limits(roads.roads,roads.road_at,roads.tracks,core_tracks,town_water) if roads.render_osm else ()
+    limits=bridge_water_limits(
+        roads.shown,roads.road_at,roads.tracks,core_tracks,
+        town_water if roads.render_osm else town_water.intersection(roads.outer_identity)) if roads.shown else ()
     town_tagged = [(f"municipal/{kind}", {"water": standing_classes[kind]}, part)
                    for kind, wet in classified.items() if kind in standing_classes
                    for part in parts(wet, "Polygon")]
@@ -510,9 +538,9 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         return float(height(np.asarray(x),np.asarray(z)))
     page_road_index=shapely.STRtree([road.footprint for road in roads_osm])
     boundary_roads=[(road.key,road.tags,line,road.width,road_lanes[road.key])
-                    for road in roads_osm for line in parts(road.line.intersection(perimeter),"LineString") if line.length>.25]
+                    for road in roads_osm for line in parts(road.line.intersection(grade.traffic_scope),"LineString") if line.length>.25]
     roadside_archive=RoadsideArchive(directory)
-    barriers=mapped_rows(road_ways,road_nodes,outer) if render_osm else []
+    barriers=mapped_rows(road_ways,road_nodes,grade.outer_identity) if grade.shown else []
     barrier_index=shapely.STRtree([row.source for row in barriers])
     openings=[((float(n.get("lon"))-lon)*sx,(float(n.get("lat"))-lat)*sz,
                {p.get("k"):p.get("v") for p in n.findall("tag")})
@@ -586,10 +614,14 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                     concrete_ranges[-1]+=count
                 else:
                     concrete_ranges.extend((start,count))
-        page_roads=[roads_osm[i] for i in page_road_index.query(mask,predicate="intersects")] if render_osm else []
+        raw_mask=mask if render_osm else mask.intersection(grade.outer_identity)
+        fallback_mask=Polygon() if render_osm else mask.difference(grade.outer_identity)
+        page_roads=[roads_osm[i] for i in page_road_index.query(raw_mask,predicate="intersects")]
         road_ground=shapely.union_all([road.footprint for road in page_roads if road.kind=="ground"])
         ground_concrete=shapely.union_all([road.footprint for road in page_roads
                                            if road.kind=="ground" and concrete_road(road.tags)])
+        if not render_osm:
+            road_ground=road_ground.intersection(raw_mask)
         portal_cut=grade.portal_cut.intersection(mask)
         wet=shared_water.water.intersection(mask)
         land=mask.difference(wet)
@@ -616,7 +648,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         names=shapely.STRtree([g for _,g in labels])
         for road in page_roads:
             t=road.tags;key=road.key;width=road.width
-            section=road.footprint.intersection(mask)
+            section=road.footprint.intersection(raw_mask)
             if section.area<=.002:
                 continue
             road_surfaces.append(section)
@@ -638,11 +670,11 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                         return min(grade_height(x,z),floor+ROAD_HEADROOM)
                     return max(floor+.14,grade_height(x,z))
                 for side,shoulder in zip((1,-1),road_shoulders.get(key,(0,0))):
-                    rim=road.line.offset_curve(side*(width/2+shoulder)).intersection(mask)
+                    rim=road.line.offset_curve(side*(width/2+shoulder)).intersection(raw_mask)
                     for edge in parts(rim,"LineString"):
                         groups[WALL].road_edge(edge.segmentize(3),
                             lambda x,z:road_at(key,x,z)-BRIDGE_SOFFIT_DEPTH,edge_top)
-            for line in parts(road.line.intersection(mask),"LineString"):
+            for line in parts(road.line.intersection(raw_mask),"LineString"):
                 if line.length<.25:
                     continue
                 lanes=road_lanes[key]
@@ -672,8 +704,10 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 else:
                     protected.append(g.buffer(3))
                 continue
-            if render_osm:
+            if fallback_mask.is_empty:
                 continue
+            if not raw_mask.is_empty:
+                g=g.intersection(fallback_mask)
             for line in parts(g,"LineString"):
                 if line.length<1:continue
                 width=DRIVE[kind];roadname=props.get("name","")
@@ -682,7 +716,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                     if len(near):
                         match=max(near,key=lambda j:line.intersection(labels[j][1].buffer(2)).length)
                         if line.intersection(labels[match][1].buffer(2)).length>=min(6,line.length*.65):roadname=labels[match][0]
-                surface=line.buffer(width/2,quad_segs=2).intersection(mask)
+                surface=line.buffer(width/2,quad_segs=2).intersection(fallback_mask)
                 road_surfaces.append(surface)
                 for end in (line.coords[0],line.coords[-1]):
                     point=tuple(round(v,1) for v in end)
@@ -712,7 +746,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 other=lines[other_idx]
                 if other is line:continue
                 for hit in parts(line.intersection(other),"Point"):
-                    if render_osm and abs(road_at(key,hit.x,hit.y)-road_at(road_query[other_idx][0],hit.x,hit.y))>2.5:
+                    if page_roads and abs(road_at(key,hit.x,hit.y)-road_at(road_query[other_idx][0],hit.x,hit.y))>2.5:
                         continue
                     d1=line.project(hit);d2=other.project(hit)
                     if min(d1,line.length-d1)>.25 or min(d2,other.length-d2)>.25:
@@ -824,7 +858,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 page_roads,grade_height,grade_clearance=grade_clearance,entrance_nodes=access)
             scrub=shapely.union_all([g for props,g in features("landcover")
                                     if props.get("class")=="scrub" or props.get("subclass")=="scrub"])
-            roadside_archive.page(idx,mask,outer,page_context,paths,wet,shapely.union_all([p for _,_,p in shells]),
+            roadside_archive.page(idx,raw_mask,grade.outer_identity,page_context,paths,wet,shapely.union_all([p for _,_,p in shells]),
                           shapely.union_all(woody_cover),scrub,mapped=reviewed_barriers)
         with (directory/f"{idx}.bin").open("wb") as f:
             f.write(b"TWN4")
@@ -840,11 +874,16 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         index.append(dict(west=l,south=b,east=r,north=t,crossingApproaches=len(lips),rampAreaM2=round(ramps.area,2)))
     roadside_archive.finish()
     if boundary_roads:
-        traffic_scope=perimeter if render_osm else perimeter.intersection(core)
-        traffic_footprint=shapely.union_all([road.footprint for road in roads_osm]).intersection(traffic_scope)
+        restrictions=Restrictions(road_osm)
+        if not render_osm:
+            from municipal_road_recovery import verified_route_rows
+            boundary_roads=verified_route_rows(boundary_roads,road_osm,restrictions)
+        traffic_footprint=shapely.union_all([road.footprint for road in roads_osm]).intersection(grade.traffic_scope)
+        # Missing-source seams never stand in for the municipality's real portals.
         append_municipal(output/"TrafficRoutes.json",boundary_roads,road_ways,road_nodes,
-                         traffic_scope,traffic_footprint,road_at,left_hand=streets.get("drivingSide")=="left",
-                         restrictions=Restrictions(road_osm))
+                         perimeter,traffic_footprint,road_at,left_hand=streets.get("drivingSide")=="left",
+                         restrictions=restrictions,
+                         circuit_coverage=None if render_osm else list(parts(grade.traffic_scope,"Polygon")))
     with Image.open(output/"DistrictMap.png") as coremap:
         left,top=pixel(-c["width"]/2,c["depth"]/2);right,bottom=pixel(c["width"]/2,-c["depth"]/2)
         atlas.paste(coremap.resize((max(1,round(right)-round(left)),max(1,round(bottom)-round(top))),Image.Resampling.LANCZOS),(round(left),round(top)))
@@ -861,7 +900,16 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                          roadGeometrySource="OpenStreetMap" if render_osm else "OpenMapTiles fallback",
                          outerTrafficSource="OpenStreetMap route identities" if render_osm else "Unavailable",
                          roadGradeCrossings=road_crossings if render_osm else [])
+    coverage_report={}
+    if not render_osm:
+        coverage_report["trafficCoverage"]=dict(outerAreaM2=round(outer.area),
+            matchedAreaM2=round(grade.outer_identity.area),
+            sources=grade.manifest.get("recovery",{}).get("sources",[]))
+        streets["town"].update(coverage_report)
+        if not grade.outer_identity.is_empty:
+            streets["town"].update(roadGeometrySource="OpenStreetMap and OpenMapTiles fallback",
+                outerTrafficSource="Partial OpenStreetMap route identities",roadGradeCrossings=road_crossings)
     (output/"Streets.json").write_text(json.dumps(streets,separators=(",",":")),encoding="utf8")
     (directory/"sources.json").write_text(json.dumps(dict(municipality=name,boundaryURL=url,osmRelation=osm_id,
-        boundary=mapping(geo),boundaryAdjusted=bool(c.get("boundary")),roadSource=road_source,groundReferences=reference_urls,tracedGrassM2=round(trace_grass_area),tracedPathM2=round(trace_path_area),tiles=template,zoom=ZOOM,credit=meta["attribution"],terrain=dem,terrainCredit=TERRAIN_ATTRIBUTION)),encoding="utf8")
+        boundary=mapping(geo),boundaryAdjusted=bool(c.get("boundary")),roadSource=road_source,groundReferences=reference_urls,tracedGrassM2=round(trace_grass_area),tracedPathM2=round(trace_path_area),tiles=template,zoom=ZOOM,credit=meta["attribution"],terrain=dem,terrainCredit=TERRAIN_ATTRIBUTION,**coverage_report)),encoding="utf8")
     return name

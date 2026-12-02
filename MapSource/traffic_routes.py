@@ -385,7 +385,8 @@ def open_motorways(query, ways, nodes, play, roads, height, left_hand=False, res
     return routes
 
 
-def append_municipal(path, query, ways, nodes, play, roads, height, *, left_hand=False, restrictions=None):
+def append_municipal(path, query, ways, nodes, play, roads, height, *, left_hand=False, restrictions=None,
+                     circuit_coverage=None):
     """Append distributed ambient routes to the same route table used by a saved core."""
     import json
     data=json.loads(path.read_text(encoding="utf-8"))
@@ -395,7 +396,7 @@ def append_municipal(path, query, ways, nodes, play, roads, height, *, left_hand
     regional=open_motorways(query,ways,nodes,play,roads,height,left_hand,restrictions,
                             limit=min(48,spare),controls=data["controls"])
     regional.extend(distributed_circuits(query,ways,nodes,play,roads,data["controls"],height,left_hand,restrictions,
-                                         budget=spare-len(regional)))
+                                         budget=spare-len(regional),coverage=circuit_coverage))
     for route in regional:
         route["municipal"]=True
     data["routes"]=core+regional
@@ -405,7 +406,7 @@ def append_municipal(path, query, ways, nodes, play, roads, height, *, left_hand
     return len(data["routes"])
 
 
-def distributed_circuits(query,ways,nodes,play,roads,controls,height,left_hand,restrictions,*,budget):
+def distributed_circuits(query,ways,nodes,play,roads,controls,height,left_hand,restrictions,*,budget,coverage=None):
     from shapely.geometry import box
     from shapely.strtree import STRtree
 
@@ -414,15 +415,18 @@ def distributed_circuits(query,ways,nodes,play,roads,controls,height,left_hand,r
     tree=STRtree([item[2] for item in local])
     if not local or play.is_empty or roads.is_empty or budget<=0:
         return routes
-    west,south,east,north=play.bounds
     cell=560
+    def cells(region):
+        west,south,east,north=region.bounds
+        return ((x,z) for x in range(math.floor(west/cell),math.ceil(east/cell))
+                for z in range(math.floor(south/cell),math.ceil(north/cell)))
+    scan=cells(play) if coverage is None else sorted({point for region in coverage for point in cells(region)})
     windows=[]
-    for x in range(math.floor(west/cell),math.ceil(east/cell)):
-        for z in range(math.floor(south/cell),math.ceil(north/cell)):
-            neighborhood=box(x*cell-105,z*cell-105,(x+1)*cell+105,(z+1)*cell+105)
-            indices=tree.query(neighborhood,predicate="intersects")
-            if len(indices)>=3:
-                windows.append((neighborhood,indices))
+    for x,z in scan:
+        neighborhood=box(x*cell-105,z*cell-105,(x+1)*cell+105,(z+1)*cell+105)
+        indices=tree.query(neighborhood,predicate="intersects")
+        if len(indices)>=3:
+            windows.append((neighborhood,indices))
     # Budget the route table across the municipality, even if the viewport has
     # more populated cells than route IDs available in the multiplayer format.
     if len(windows)>budget:
