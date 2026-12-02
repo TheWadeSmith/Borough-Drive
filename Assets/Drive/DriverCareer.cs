@@ -4,6 +4,9 @@ using System.IO;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
+// Campaign and Free play run the economy, each in its own save slot. Sandbox has no economy and keeps every cheat.
+public enum CareerMode { Sandbox,FreePlay,Campaign }
+
 public sealed partial class DriverCareer : MonoBehaviour
 {
     internal DistrictSession session;
@@ -11,7 +14,7 @@ public sealed partial class DriverCareer : MonoBehaviour
     internal CareerShift shift=new();
     internal string owner,guest;
     DistrictData loaded;
-    string saveFile;
+    string saveFolder,saveFile;
     readonly Dictionary<string,string> lastCar=new();
     bool board,history,loadedSave,wasGuest,restoreParking,explicitExplore;
     CareerShift localShiftBeforeJoin;
@@ -25,6 +28,14 @@ public sealed partial class DriverCareer : MonoBehaviour
     string guestAlias;internal string LocalKey=>Guest&&guestAlias!=null?guestAlias:owner;
     internal CareerAccount Mine=>shift.Account(LocalKey);
     internal bool Active=>shift.active;
+    // A guest's shift is the host's view, so the guest's mode and cheat locks follow the host.
+    internal CareerMode Mode=>!Active?CareerMode.Sandbox:shift.campaign?CareerMode.Campaign:CareerMode.FreePlay;
+    internal bool CheatsLocked=>Active;
+    internal string CheatLockNote=>Guest?"The host's "+ModeName(Mode)+" session locks this. It works in Sandbox.":
+        ModeName(Mode)+" locks this. Switch to Sandbox in Esc → World → Session mode.";
+    internal static string ModeName(CareerMode mode)=>mode==CareerMode.Campaign?"Campaign":mode==CareerMode.FreePlay?"Free play":"Sandbox";
+    // The campaign is written for Downtown Frederick.
+    internal static bool CampaignArea(byte mapId)=>mapId==1;
     internal int AudioCount{get{int n=0;foreach(var list in audioBank.Values)foreach(var clip in list)if(clip&&clip.length>.1f)n++;return n;}}
     internal float Hour=>shift.minutes%1440/60;
     public static string Arg(string key){
@@ -37,17 +48,19 @@ public sealed partial class DriverCareer : MonoBehaviour
         if(string.IsNullOrEmpty(profile)){profile=Guid.NewGuid().ToString("N");PlayerPrefs.SetString("Borough.Career.Identity",profile);PlayerPrefs.Save();}
         owner=profile;
         string dir=Arg("-careerSave")??(Arg("-careerCheck") is string test?Path.Combine(test,"CareerSave"):Path.Combine(Application.persistentDataPath,"Career"));
-        Directory.CreateDirectory(dir);saveFile=Path.Combine(dir,"shift.json");LoadHost();
+        Directory.CreateDirectory(dir);saveFolder=dir;LoadHost(session.OpenCampaign||Arg("-careerMode")=="campaign");
         if(!session.OpenCareer&&Arg("-careerCheck")==null){shift.active=false;restoreParking=false;}
         InitAudio();gameObject.AddComponent<CareerPlayCheck>().Init(this);
     }
-    void LoadHost(){
-        shift=new CareerShift();
+    // Free play keeps the original shift.json, so saves from before the modes load there unchanged.
+    string SlotFile(bool campaign)=>Path.Combine(saveFolder,campaign?"campaign.json":"shift.json");
+    void LoadHost(bool campaign){
+        saveFile=SlotFile(campaign);shift=new CareerShift{campaign=campaign};
         if(File.Exists(saveFile)){
             try{var disk=JsonUtility.FromJson<CareerShift>(File.ReadAllText(saveFile));if(disk!=null&&disk.accounts.Exists(a=>a.key==owner))shift=disk;}
             catch(Exception e){Debug.LogWarning("Career save read: "+e.Message);}
         }
-        loadedSave=true;restoreParking=shift.active;
+        shift.campaign=campaign;loadedSave=true;restoreParking=shift.active;
     }
     internal void Save(){
         if(!loadedSave||Guest||!shift.active)return;
@@ -70,6 +83,20 @@ public sealed partial class DriverCareer : MonoBehaviour
             if(a.parkedDistrict==session.Location.id&&a.parkedAt!=default)session.Car.Unstuck(a.parkedAt,Quaternion.Euler(0,a.parkedHeading,0));}
         if(!Guest)foreach(var a in shift.accounts)a.offers.Clear();
         Debug.Log($"Career map {session.DistrictName}: {streets.food.Count} restaurants, {streets.homes.Count} houses, {streets.curbs.Count} curbs.");
+    }
+    internal void SetMode(CareerMode next){
+        if(Guest||!session.Ready||next==Mode)return;
+        if(next==CareerMode.Sandbox){SetMissionMode(false);return;}
+        bool campaign=next==CareerMode.Campaign;
+        if(campaign&&!CampaignArea(session.MapId))return;
+        if(shift.campaign!=campaign){
+            if(Active)SetMissionMode(false);
+            // Changing slot mid-session keeps the car where it is; the other slot's parking applies on its next cold start.
+            LoadHost(campaign);restoreParking=false;focusedJob=0;
+            foreach(var a in shift.accounts)a.offers.Clear();
+            Debug.Log("Career slot "+Path.GetFileName(saveFile)+": day "+shift.day+", accounts "+shift.accounts.Count);
+        }
+        SetMissionMode(true);
     }
     internal void SetMissionMode(bool missions){
         if(Guest||!session.Ready)return;
@@ -131,11 +158,11 @@ public sealed partial class DriverCareer : MonoBehaviour
                 var pick=starts[rng.Next(starts.Count)];var drop=ends[rng.Next(ends.Count)];
                 if(a.jobs.Count>0&&(a.jobs[0].ride||a.jobs[0].pickup.name==pick.name||Vector3.Distance(a.jobs[0].pickup.curb,pick.curb)>=200))continue;
                 float metres=CareerStreets.Length(streets.LegalRoute(pick.curb,drop.curb));
-                if(!float.IsFinite(metres)||metres<35||metres>2000)continue;
+                if(!float.IsFinite(metres)||metres<CareerEconomy.RouteMinMetres||metres>CareerEconomy.RouteMaxMetres)continue;
                 float approach=CareerStreets.Length(streets.LegalRoute(Position(a.key),pick.curb));if(!float.IsFinite(approach))continue;
-                int tier=rng.NextDouble()<Mathf.Lerp(.12f,.78f,(a.Rating-1)/4)?2:0;
+                int tier=rng.NextDouble()<CareerEconomy.PremiumChance(a.Rating)?2:0;
                 a.offers.Add(new CareerJob{id=++shift.serial,district=session.Location.id,ride=ride,pickup=pick,drop=drop,metres=metres,
-                    baseCents=Mathf.RoundToInt((ride?390:310)+metres*1.12f),estimate=65+(metres+approach)/6,customer=tier,preference=rng.Next(3)});break;
+                    baseCents=ride?CareerEconomy.RidePay(metres):CareerEconomy.FoodPay(metres),estimate=CareerEconomy.Estimate(metres,approach),customer=tier,preference=rng.Next(3)});break;
             }
         }
     }
@@ -192,7 +219,7 @@ public sealed partial class DriverCareer : MonoBehaviour
             missedCurb?"I asked for the other curb.":!j.ride?"The order arrived on time.":
             j.preference==2?"Right at my requested curb.":j.preference==0?"We arrived promptly.":"A comfortable ride.";
         int pay=Mathf.RoundToInt(j.baseCents*fraction);
-        var e=new CareerEntry{wreckExit=wreckExit,job=j.id,label=destination,basePay=pay,bonus=early?0:j.Bonus,tip=early?0:Mathf.RoundToInt(pay*(j.customer==2?.30f:.09f)*stars/5),stars=stars,reason=why};
+        var e=new CareerEntry{wreckExit=wreckExit,job=j.id,label=destination,basePay=pay,bonus=early?0:j.Bonus,tip=early?0:Mathf.RoundToInt(pay*(j.customer==2?CareerEconomy.TipPremium:CareerEconomy.TipBudget)*stars/5),stars=stars,reason=why};
         a.Post(e);a.Note($"{stars}★ {why}  Base {CareerAccount.Cash(pay)} · Speed {CareerAccount.Cash(e.bonus)} · Tip {CareerAccount.Cash(e.tip)}");
         a.offers.Clear();Save();
     }
@@ -241,7 +268,7 @@ public sealed partial class DriverCareer : MonoBehaviour
     [Serializable] internal class Packet { public CareerShift state;public string recipient; }
     internal string Wire(string key){
         string recipient=key==owner?key+"-guest":key;
-        var view=new CareerShift{active=shift.active,closed=shift.closed,day=shift.day,minutes=shift.minutes,serial=shift.serial,
+        var view=new CareerShift{active=shift.active,campaign=shift.campaign,closed=shift.closed,day=shift.day,minutes=shift.minutes,serial=shift.serial,
             accounts=shift.accounts.FindAll(a=>a.key==owner||a.key==recipient),cases=shift.cases.FindAll(a=>a.target==owner||a.target==recipient)};
         return JsonUtility.ToJson(new Packet{state=view,recipient=recipient});
     }
@@ -272,6 +299,7 @@ public sealed partial class DriverCareer : MonoBehaviour
             guest=null;guestAlias=null;HideMissionPresentation();
             if(localShiftBeforeJoin!=null){shift=localShiftBeforeJoin;localShiftBeforeJoin=null;}
         }wasGuest=remote;
+        ApplyCheatLock();
         if(remote&&session.Link.Together)session.Link.CareerHello(owner);
         var pad=BoroughPad.Device;
         bool padStreet=!BoroughPad.Blocked&&!PadTextEntry.Open&&!board&&!ReportOpen&&!session.Car.Paused&&!session.Car.MapOpen;
@@ -310,6 +338,20 @@ public sealed partial class DriverCareer : MonoBehaviour
         if(lastReceipt!=Mine.messageSerial){lastReceipt=Mine.messageSerial;receiptUntil=Time.unscaledTime+8;if(Mine.message.StartsWith("Passenger aboard")||Mine.message.StartsWith("Food collected"))Play("pickup",1);else if(Mine.message.Contains("★"))Play("delivered",1);else if(Mine.message.StartsWith("Passenger ·"))StartCoroutine(RiderLine(Mine.message.Contains("safe curb")?"exit":"thanks"));}
         if(!remote&&Time.unscaledTime>=nextSave){nextSave=Time.unscaledTime+12;Save();}
     }
+    bool cheatLockApplied;int sandboxModel=-1;
+    // Entering Campaign or Free play drops every assist, leaves any aircraft and puts the player back in the career car on stock
+    // tuning. Sandbox restores the car model and the saved setup.
+    void ApplyCheatLock(){
+        bool locked=CheatsLocked;if(locked==cheatLockApplied)return;cheatLockApplied=locked;
+        var car=session.Car;
+        if(locked){
+            car.SuperSpeed=car.SuperHandling=false;car.SetImmunity(false);session.Foot.DismissAircraft();
+            if(car.ModelType!=CareerEconomy.CareerCarModel){sandboxModel=car.ModelType;car.SetModel(CareerEconomy.CareerCarModel,false);}
+        }else if(sandboxModel>=0){car.SetModel(sandboxModel,false);sandboxModel=-1;}
+        car.SetStockTuning(locked);
+    }
+    internal string CampaignTravelNote=>Guest?"The host's Campaign stays in Downtown Frederick.":
+        "Campaign stays in Downtown Frederick. Switch to Free play in Esc → World → Session mode to explore other areas.";
     void AcceptAt(int i){if(i<Mine.offers.Count){Act("accept",Mine.offers[i].id);board=false;}}
     void DoNearest(){
         var selected=NearestJob();if(selected!=null)Act("handoff",selected.id);

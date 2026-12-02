@@ -29,11 +29,21 @@ public sealed partial class DriveTitle : MonoBehaviour
     static readonly Color Cream = GlassPanel.Paper;
     static readonly Color Amber = new(.96f,.68f,.31f);
     static readonly string[] Items = { "Singleplayer", "Multiplayer", "Map", "Create area", "Driver career", "Quit" };
+    // Driver career starts Free play (the existing career, any area) or Campaign (its own save, Downtown Frederick).
+    const string CareerModePreference="Borough.Career.Mode";
+    bool careerCampaign;
+    string CareerRow=>"Career  ·  "+(careerCampaign?"Campaign":"Free play");
+    string CareerHint=>careerCampaign?"Campaign: a new career on Downtown Frederick with its own save. Economy on, cheats off.":
+        "Free play: your existing career on any area, with its own save. Economy on, cheats off.";
+    void ToggleCareerMode(){
+        careerCampaign=!careerCampaign;PlayerPrefs.SetString(CareerModePreference,careerCampaign?"campaign":"freeplay");PlayerPrefs.Save();
+        session.Feel.Play(CityFeel.Cue.Navigate);menuVoice.PlayOneShot(CityAssetSet.Current.navigate,.25f);
+    }
 
     public void Initialize(DistrictSession owner)
     {
         menuVoice=CityAssetSet.InterfaceVoice(gameObject);
-        session=owner;mapId=owner.MapId;
+        session=owner;mapId=owner.MapId;careerCampaign=PlayerPrefs.GetString(CareerModePreference,"")=="campaign";
         SetPhotograph();
         condensed=Resources.Load<Font>("Display");
         regular=Resources.Load<Font>("Interface");
@@ -86,6 +96,7 @@ public sealed partial class DriveTitle : MonoBehaviour
             if(k?.leftArrowKey.wasPressedThisFrame==true||BoroughPad.Step.x<0)CycleMap(-1);
             if(k?.rightArrowKey.wasPressedThisFrame==true||BoroughPad.Step.x>0)CycleMap(1);
         }
+        if(selected==4&&(k?.leftArrowKey.wasPressedThisFrame==true||k?.rightArrowKey.wasPressedThisFrame==true||BoroughPad.Step.x!=0))ToggleCareerMode();
         if(k?.enterKey.wasPressedThisFrame==true||pad?.buttonSouth.wasPressedThisFrame==true||pad?.startButton.wasPressedThisFrame==true)Activate();
     }
     void Activate(){
@@ -94,8 +105,9 @@ public sealed partial class DriveTitle : MonoBehaviour
         if(selected<2)session.Begin(selected==1,mapId);
         else if(selected==2)CycleMap(1);
         else if(selected==3)OpenBuilder();
-        else if(selected==4){session.OpenCareer=true;byte chosen=mapId==0?(byte)1:mapId;string last=PlayerPrefs.GetString("Borough.Career.District","");
+        else if(selected==4){session.OpenCareer=true;session.OpenCampaign=careerCampaign;byte chosen=mapId==0?(byte)1:mapId;string last=PlayerPrefs.GetString("Borough.Career.District","");
             if(mapId==0)for(int i=0;i<LocationCatalog.All.Count;i++)if(LocationCatalog.All[i].id==last){chosen=(byte)i;break;}
+            if(careerCampaign)chosen=1;
             session.Begin(false,chosen);}
         else if(selected==Items.Length)OpenVersionLog();
         else Application.Quit();
@@ -155,16 +167,19 @@ public sealed partial class DriveTitle : MonoBehaviour
                 bool hover=row.Contains(Event.current.mousePosition);
                 if(active){var surface=row;surface.xMin-=session.Feel.UiPulse*30;Fill(surface,new Color(.22f,.49f,.62f,.58f));Fill(new Rect(row.x+6,row.y+13,3,27),GlassPanel.Gold);}
                 else Fill(row,hover?new Color(.47f,.70f,.81f,.21f):new Color(.55f,.74f,.85f,.105f));
-                Label(new Rect(row.x+17,row.y,i==2?row.width-97:row.width-55,row.height),i==2?("Map  ·  "+(mapId==0?"Manhattan":mapId==1?"Frederick":LocationCatalog.All[mapId].name)):Items[i],25,active?GlassPanel.Paper:Cream,true);
+                bool chooser=i==2||i==4;
+                Label(new Rect(row.x+17,row.y,chooser?row.width-97:row.width-55,row.height),i==2?("Map  ·  "+(mapId==0?"Manhattan":mapId==1?"Frederick":LocationCatalog.All[mapId].name)):i==4?CareerRow:Items[i],25,active?GlassPanel.Paper:Cream,true);
                 Color arrow=active?GlassPanel.Gold:GlassPanel.Seafoam;
-                if(i==2)Label(new Rect(row.xMax-72,row.y,24,row.height),"‹",32,arrow,true);
-                if(active||i==2)Label(new Rect(row.xMax-32,row.y,24,row.height),"›",32,arrow,true);
+                if(chooser)Label(new Rect(row.xMax-72,row.y,24,row.height),"‹",32,arrow,true);
+                if(active||chooser)Label(new Rect(row.xMax-32,row.y,24,row.height),"›",32,arrow,true);
                 var e=Event.current;
-                if(e.type==EventType.MouseDown&&e.button==0&&row.Contains(e.mousePosition)){selected=i;bool back=i==2&&e.mousePosition.x>=row.xMax-86&&e.mousePosition.x<row.xMax-43;e.Use();if(back)CycleMap(-1);else Activate();break;}
+                if(e.type==EventType.MouseDown&&e.button==0&&row.Contains(e.mousePosition)){selected=i;bool back=chooser&&e.mousePosition.x>=row.xMax-86&&e.mousePosition.x<row.xMax-43;
+                    bool next=i==4&&e.mousePosition.x>=row.xMax-43;e.Use();if(back&&i==2)CycleMap(-1);else if(back||next)ToggleCareerMode();else Activate();break;}
             }
         }
         Label(new Rect(x,h-49,480,27),"Map data © OpenStreetMap contributors",13,GlassPanel.Paper);
         if(session.AreaError!=null||LocationCatalog.DiscoveryNotice!=null)Label(new Rect(x,h-80,w-2*x,26),session.AreaError??LocationCatalog.DiscoveryNotice,14,Amber);
+        else if(!session.Loading&&selected==4)Label(new Rect(x,h-80,w-2*x,26),CareerHint,15,GlassPanel.Seafoam);
         GUI.matrix=old;
     }
     void OnDestroy(){if(menuVoice)Destroy(menuVoice);glass.Dispose();DiscardPrepared();CloseBuilder();if(shade)Destroy(shade);}
