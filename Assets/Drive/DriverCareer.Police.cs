@@ -335,7 +335,7 @@ public sealed partial class DriverCareer
         var c=shift.Case(key);if(c.settled)return;
         bool arrest=enforcement&&c.state>=CareerHeat.Pursuit;
         if(enforcement){
-            int fine=label.StartsWith("Warning")?0:(c.severity>=2?6500:2500);c.warnings++;
+            int fine=label.StartsWith("Warning")?0:(c.severity>=2?CareerEconomy.FinePursuit:CareerEconomy.FineMinor);c.warnings++;
             shift.Account(key).Post(new CareerEntry{label="Police outcome",reason=label,fine=fine});
             if(arrest){label="Arrest · Active jobs ended";shift.Account(key).jobs.Clear();}
         }

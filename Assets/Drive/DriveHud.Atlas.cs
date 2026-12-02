@@ -198,6 +198,7 @@ public partial class DriveHud
     }
     static Vector2 AtlasPoint(Rect frame,Rect uv,Vector2 p)=>new Vector2(frame.x+(p.x-uv.x)*frame.width/uv.width,frame.yMax-(p.y-uv.y)*frame.height/uv.height);
     void TeleportFromMap(Vector2 uv){
+        if(CheatsLocked){Say("Teleport  ·  "+GetComponent<DriverCareer>().CheatLockNote);return;}
         var target=new Vector2((uv.x-.5f)*2*session.Map.WorldX,(uv.y-.5f)*2*session.Map.WorldZ);
         session.Town?.PrepareAt(target);
         if(session.Foot.MapTeleport(target,out var message)){session.Car.CloseMap();FollowingCar=true;}
@@ -361,7 +362,9 @@ public partial class DriveHud
         float metres=ScaleDistance(frame,uv,115,out float bar);
         Box(right-bar,bottom+19,bar,2,ivory);Box(right-bar,bottom+15,2,6,ivory);Box(right-2,bottom+15,2,6,ivory);
         Label(right-98,bottom-3,98,19,metres.ToString("0")+" m",13,soft,false,TextAnchor.MiddleRight);
-        string help=car.PadActive?BoroughPad.South+" Move here   RS Pan   "+BoroughPad.West+" Pin   "+BoroughPad.LB+"/"+BoroughPad.RB+" Zoom":"Click Teleport   Drag Pan   RMB Pin   Scroll Zoom";
+        bool teleport=!CheatsLocked;
+        string help=car.PadActive?(teleport?BoroughPad.South+" Move here   ":"")+"RS Pan   "+BoroughPad.West+" Pin   "+BoroughPad.LB+"/"+BoroughPad.RB+" Zoom":
+            (teleport?"Click Teleport   ":"")+"Drag Pan   RMB Pin   Scroll Zoom";
         Label(x,bottom+30,frame.width-157,22,help,13,soft);
         Label(right-157,bottom+30,157,22,"© OpenStreetMap contributors",12,soft,false,TextAnchor.MiddleRight);
     }

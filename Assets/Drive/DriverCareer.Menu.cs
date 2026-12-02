@@ -71,7 +71,7 @@ public sealed partial class DriverCareer
         sheetGlass.texture=session.GraphicsOptions.CareerBackdrop;
         sheetGlass.color=sheetGlass.texture?Color.white:GlassPanel.Harbor;
         var a=Mine;float bottom=menuRoot.rect.height;
-        string stamp=string.Join("|",shift.closed,history,shift.day,(int)shift.minutes,a.balance,a.messageSerial,
+        string stamp=string.Join("|",shift.campaign,shift.closed,history,shift.day,(int)shift.minutes,a.balance,a.messageSerial,
             shift.Case(LocalKey).state,a.jobs.Count,a.offers.Count,ItemIds(a.offers),ItemIds(a.jobs),reportPage,focusedJob,compactHud,Mathf.RoundToInt(bottom),BoroughPad.Active);
         if(stamp==menuStamp)return;
         bool report=shift.closed||history;
@@ -81,11 +81,11 @@ public sealed partial class DriverCareer
         if(restore==null){padRow=0;padMoved=false;}
         lastPageWasReport=report;menuStamp=stamp;
         foreach(var go in menuChildren){go.SetActive(false);Destroy(go);}menuChildren.Clear();buttons.Clear();
-        MenuText(BoroughPad.Active?"↕  Choose   ·   "+BoroughPad.South+"  Select":"BOROUGH DRIVE",36,27,240,25,17,greenInk,true);
+        MenuText(BoroughPad.Active?"↕  Choose   ·   "+BoroughPad.South+"  Select":ModeName(Mode).ToUpperInvariant(),36,27,240,25,17,greenInk,true);
         MenuText(report?(shift.closed?"5:00 AM   /   SHIFT CLOSED":"PREVIOUS SHIFT"):$"DAY {shift.day}   /   {ClockText(shift.minutes)}",278,27,326,25,16,mutedPrint,false,true);
         MenuText(report?"End of day":"Dispatch",34,54,568,88,54,print,true);
         if(report){DrawReport(a,bottom);RestoreSelection(restore);return;}
-        MenuText($"Balance  {CareerAccount.Cash(a.balance)}      Recent rating  {a.Rating:0.0} / 5",36,137,568,34,19,print);
+        MenuText($"Balance  {CareerAccount.Cash(a.balance)}      Recent rating  {a.Rating:0.0} / 5"+(shift.campaign?"      "+CareerEconomy.TierNames[a.Tier]:""),36,137,568,34,19,print);
         float row=202;
         for(int i=0;i<a.offers.Count&&i<3;i++){
             var j=a.offers[i];int index=j.id;Rule(row);

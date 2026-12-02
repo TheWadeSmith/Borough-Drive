@@ -15,7 +15,7 @@ public sealed partial class CareerPlayCheck : MonoBehaviour
     public void Init(DriverCareer career){
         c=career;s=c.session;dir=DriverCareer.Arg("-careerCheck");if(dir==null){Destroy(this);return;}
         role=DriverCareer.Arg("-careerRole")??"solo";scenario=DriverCareer.Arg("-careerScene")??"yield";
-        Directory.CreateDirectory(dir);StartCoroutine(Run());
+        Directory.CreateDirectory(dir);CaptureStart();StartCoroutine(Run());
     }
     void Record(string msg){evidence.Add((Time.unscaledTime-start).ToString("0.00")+"s  "+msg);File.WriteAllLines(Path.Combine(dir,role+"-events.txt"),evidence);Debug.Log("CareerCheck "+msg);}
     void Snap(string name){StartCoroutine(ScreenPhoto(Path.Combine(dir,role+"-"+name+".jpg")));}
@@ -34,14 +34,18 @@ public sealed partial class CareerPlayCheck : MonoBehaviour
     IEnumerator Run(){
         start=Time.unscaledTime;yield return null;yield return null;
         InputSystem.settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;keys=DriveSmoke.AddCareerKeyboard();pad=DriveSmoke.CareerPad();
+        if(scenario.StartsWith("slots")){yield return Slots();yield break;}
+        if(scenario=="cheats"){yield return Cheats();yield break;}
         if(role=="host"){s.Link.Host(System.Net.IPAddress.Loopback,PairPort);File.WriteAllText(Path.Combine(dir,"ready"),"ready");}
         if(role=="guest")s.Link.Join("127.0.0.1",PairPort);
         if(role!="solo"){yield return Until(()=>s.Link.Together,40);if(!s.Link.Together){End(false,"peer connection");yield break;}}
         if(scenario=="modes"){yield return SessionModes();yield break;}
+        if(scenario=="modes-campaign"){yield return CampaignPair();yield break;}
         if(role=="guest"){yield return Until(()=>c.Active,50);if(!c.Active){End(false,"career handshake");yield break;}}
         c.Act("board");yield return Wait(1);if(DriverCareer.Arg("-careerRecord")!=null)BeginFilm();
         if(scenario.StartsWith("police")){yield return PoliceScenario();yield break;}
         if(scenario.StartsWith("traffic")){yield return TrafficScenario();yield break;}
+        if(scenario.StartsWith("baseline-")){yield return Baseline();yield break;}
         if(DriverCareer.Arg("-careerCompact")!=null&&role!="host"){
             Press(Key.F2);yield return null;yield return null;Press();yield return null;
             if(!c.CompactHud){End(false,"compact shortcut");yield break;}

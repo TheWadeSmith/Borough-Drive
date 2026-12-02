@@ -41,7 +41,8 @@ public partial class DriveHud
         GlassPanel.Round(new Rect(x+11,y+11,198,493),GlassPanel.Harbor,17);
         var car=session.Car;var world=session.Extras;var net=session.Link;
         Label(x+26,y+20,174,36,"BOROUGH DRIVE",25,GlassPanel.Paper,true);
-        Label(x+27,y+53,178,21,net.IsGuest?"Multiplayer guest":net.IsHost?"Multiplayer host":"Singleplayer",14,GlassPanel.Gold);
+        var mode=GetComponent<DriverCareer>()?.Mode??CareerMode.Sandbox;
+        Label(x+27,y+53,178,21,(net.IsGuest?"Guest":net.IsHost?"Host":"Singleplayer")+"  ·  "+DriverCareer.ModeName(mode),14,GlassPanel.Gold);
         Box(x+27,y+85,162,1,new Color(.85f,.93f,.87f,.25f));
         for(int i=0;i<Tabs.Length;i++){
             var b=new Rect(x+20,y+100+i*50,180,42);bool on=tab==i;
@@ -66,10 +67,10 @@ public partial class DriveHud
             Row(2,new Rect(left,top+135,sw,40),"Night lighting",GetComponent<DriverCareer>()?.Active==true?"Career clock":Toggle(world.Night),guest);
             Row(3,new Rect(left,top+181,sw,40),"Jump ramps",Toggle(world.Ramps),guest);
             Row(4,new Rect(left,top+227,sw,40),"Travel together",net.IsHost&&net.FriendChoice.HasValue?"Friend suggested a district":"Choose destination");
-            var career=GetComponent<DriverCareer>();
-            Row(5,new Rect(left,top+273,sw,40),"Session mode",career&&career.Active?"Missions":"Explore / Sandbox",guest);
+            Row(5,new Rect(left,top+273,sw,40),"Session mode","‹  "+DriverCareer.ModeName(mode)+"  ›",guest);
             Row(6,new Rect(left,top+319,sw,40),"Sound settings","Adjust volumes");
-            hint=selected==5?(guest?"The host chooses the session mode.":"Sandbox pauses jobs and the shift clock for everyone."):
+            hint=selected==5?(guest?"The host chooses the session mode.":mode==CareerMode.Campaign?"Campaign: chapters on Downtown Frederick, its own save. Cheats are off.":
+                mode==CareerMode.FreePlay?"Free play: jobs and pay on any area, its own save. Cheats are off.":"Sandbox: no jobs or pay, every cheat available. Pauses jobs and the shift clock for everyone."):
                 guest?"Suggest a destination in Travel together. The host starts the trip.":"Population changes take effect on both players’ streets.";
         }else if(Current==Page.Drive){
             Row(0,Line(0),"Resume driving");Row(1,Line(1),"Camera",car.ViewName,car.Away);
@@ -99,13 +100,15 @@ public partial class DriveHud
             Row(6,new Rect(left+half+10,top+309,half,43),"Back to vehicle");
             hint="100% is stock. Your setup for this model is saved on this PC.";
         }else if(Current==Page.Vehicle){
-            Row(0,Line(0),"Vehicle",DriveCar.Models[car.ModelType]);Row(1,Line(1),"Paint",CoupeBody.PaintNames[car.PaintIndex]);
-            Row(2,Line(2),"Tuning","Edit setup");Row(3,Line(3),"Headlights",Toggle(world.Headlights));
-            Row(4,Line(4),"Super speed",Toggle(car.SuperSpeed));Row(5,Line(5),"Super handling",Toggle(car.SuperHandling));
+            bool locked=mode!=CareerMode.Sandbox;const string sandbox="Sandbox only";
+            Row(0,Line(0),"Vehicle",DriveCar.Models[car.ModelType],locked);Row(1,Line(1),"Paint",CoupeBody.PaintNames[car.PaintIndex]);
+            Row(2,Line(2),"Tuning",locked?"Stock  ·  "+sandbox:"Edit setup",locked);Row(3,Line(3),"Headlights",Toggle(world.Headlights));
+            Row(4,Line(4),"Super speed",locked?sandbox:Toggle(car.SuperSpeed),locked);Row(5,Line(5),"Super handling",locked?sandbox:Toggle(car.SuperHandling),locked);
             float half=(sw-10)*.5f;
-            Row(6,new Rect(left,Line(6).y,half,43),"No damage",Toggle(car.Immune));
-            Row(7,new Rect(left+half+10,Line(6).y,half,43),"Spawn car or aircraft…");
-            hint=DriveCar.ModelNotes[car.ModelType]+". Park to change vehicles.";
+            Row(6,new Rect(left,Line(6).y,half,43),"No damage",locked?sandbox:Toggle(car.Immune),locked);
+            Row(7,new Rect(left+half+10,Line(6).y,half,43),locked?"Spawn  ·  "+sandbox:"Spawn car or aircraft…","",locked);
+            hint=locked?DriverCareer.ModeName(mode)+" keeps paint and headlights. Vehicle, tuning, assists and spawning are Sandbox-only.":
+                DriveCar.ModelNotes[car.ModelType]+". Park to change vehicles.";
         }else if(Current==Page.Sound){
             for(int i=0;i<DriveSound.Labels.Length;i++){
                 var bus=(DriveSound.Bus)i;

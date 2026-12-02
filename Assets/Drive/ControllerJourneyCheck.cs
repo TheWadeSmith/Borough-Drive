@@ -12,6 +12,7 @@ public sealed class ControllerJourneyCheck : MonoBehaviour
     internal static bool Silent {get;private set;}
     string dir;
     Gamepad pad;
+    Keyboard keys;
     DistrictSession session;
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void IsolateAreas(){
@@ -36,12 +37,12 @@ public sealed class ControllerJourneyCheck : MonoBehaviour
         if(!session)return "no-session";
         var title=session.GetComponent<DriveTitle>();var car=session.Car;var hud=session.GetComponent<DriveHud>();var c=session.GetComponent<DriverCareer>();
         string entry=$" master={AudioListener.volume:F2} profile={Application.productName}"+(PadTextEntry.Open?" entry="+Read(FindFirstObjectByType<PadTextEntry>(),"value"):"");
-        if(!session.Ready)return $"title={Read(title,"selected")} creating={Read(title,"creating")} screen={Prop(title,"FormScreen")} focus={Read(title,"formFocus")} count={Read(title,"formCount")} query={Read(title,"queryText")} name={Read(title,"areaName")} reviewReady={title?.BoundaryReady} progress={title?.AreaBuildPercent} error={Read(title,"feedback")} loading={session.Loading}"+entry;
-        return $"ready mode={session.Foot.Mode} speed={car.Speed:F2} paused={car.Paused} map={car.MapOpen} pin={hud.HasWaypoint} tab={Read(hud,"tab")} row={Read(hud,"selected")} spawn={Read(hud,"spawnMenu")} tune={Read(hud,"tuningOpen")} travel={Read(hud,"travelOpen")} address={Read(hud,"hostAddress")} host={session.Link.IsHost} guest={session.Link.IsGuest} peers={session.Link.Together} missions={c.Active} dispatch={DriverCareer.MenuVisible} offers={c.Mine.offers.Count} jobs={c.Mine.jobs.Count} compact={c.CompactHud} gps={c.GpsDestination} balance={c.Mine.balance} aboard={c.Mine.jobs.FindAll(j=>j.aboard).Count} model={car.ModelType} gear={session.Foot.Equipped} view={car.View} street={session.Street} connected={pad!=null&&pad.added}"+entry;
+        if(!session.Ready)return $"title={Read(title,"selected")} creating={Read(title,"creating")} screen={Prop(title,"FormScreen")} focus={Read(title,"formFocus")} count={Read(title,"formCount")} career={((bool?)Read(title,"careerCampaign")==true?"campaign":"freeplay")} query={Read(title,"queryText")} name={Read(title,"areaName")} reviewReady={title?.BoundaryReady} progress={title?.AreaBuildPercent} error={Read(title,"feedback")} loading={session.Loading}"+entry;
+        return $"ready mode={session.Foot.Mode} speed={car.Speed:F2} paused={car.Paused} map={car.MapOpen} pin={hud.HasWaypoint} tab={Read(hud,"tab")} row={Read(hud,"selected")} spawn={Read(hud,"spawnMenu")} tune={Read(hud,"tuningOpen")} travel={Read(hud,"travelOpen")} address={Read(hud,"hostAddress")} host={session.Link.IsHost} guest={session.Link.IsGuest} peers={session.Link.Together} missions={c.Active} cmode={c.Mode} slot={(c.shift.campaign?"campaign":"freeplay")} locked={c.CheatsLocked} rating={c.Mine.Rating:F1} district={session.MapId} dispatch={DriverCareer.MenuVisible} offers={c.Mine.offers.Count} jobs={c.Mine.jobs.Count} compact={c.CompactHud} gps={c.GpsDestination} balance={c.Mine.balance} aboard={c.Mine.jobs.FindAll(j=>j.aboard).Count} model={car.ModelType} gear={session.Foot.Equipped} view={car.View} street={session.Street} connected={pad!=null&&pad.added}"+entry;
     }
     IEnumerator Start(){
         Directory.CreateDirectory(dir);InputSystem.settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;
-        pad=DriveSmoke.CareerPad();int index=0;
+        pad=DriveSmoke.CareerPad();keys=DriveSmoke.AddCareerKeyboard();int index=0;
         while(true){
             string prefix=Path.Combine(dir,(++index).ToString("D4"));
             while(!File.Exists(prefix+".cmd"))yield return null;
@@ -60,6 +61,13 @@ public sealed class ControllerJourneyCheck : MonoBehaviour
                     if(parts[0]=="fixture-door")session.Foot.MapTeleport(CareerStreets.Flat(job.Target.door),out _);
                     else session.Car.Unstuck(job.Target.curb+Vector3.up*.1f,session.Car.transform.rotation);
                     yield return new WaitForSecondsRealtime(1);continue;
+                }
+                // kb-<Key> tokens press keyboard keys instead of pad buttons, for keyboard-only journeys.
+                if(parts[0].StartsWith("kb-")){
+                    var held=Array.ConvertAll(parts[0].Split('+'),t=>(Key)Enum.Parse(typeof(Key),t.Substring(3),true));
+                    InputSystem.QueueStateEvent(keys,new KeyboardState(held));yield return null;
+                    if(parts.Length>1)yield return new WaitForSecondsRealtime(float.Parse(parts[1],System.Globalization.CultureInfo.InvariantCulture));
+                    InputSystem.QueueStateEvent(keys,new KeyboardState());yield return null;yield return null;continue;
                 }
                 GamepadState input=default;
                 foreach(string token in parts[0].Split('+')){

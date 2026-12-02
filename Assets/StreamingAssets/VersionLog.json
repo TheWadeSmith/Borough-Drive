@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "1.23.8",
+      "title": "Campaign, Free play and Sandbox",
+      "notes": [
+        "Driver career on the title screen has two modes. Press left or right on it to choose. Campaign is a new career on Downtown Frederick that starts with $150 and a 4.0 rating. Free play is the career you already have, on any area.",
+        "Campaign and Free play keep separate saves. Your existing career becomes Free play with its balance, rating, day and jobs.",
+        "Esc > World > Session mode switches between Campaign, Free play and Sandbox. The pause menu and the dispatch board show which one you're in.",
+        "Campaign and Free play run your car on stock tuning and turn off vehicle changes, spawning, super speed, super handling, no damage and map teleport. Paint, headlights and repair in place still work. Sandbox keeps everything, and your saved tuning comes back there.",
+        "In multiplayer the host's mode applies to both players, and the guest's career is saved in the host's save. Both players need this update to drive together."
+      ]
+    },
+    {
       "version": "1.23.7",
       "title": "Parked cars you can drive",
       "notes": [
