@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.14",
+      "title": "East Coast trees and storefronts",
+      "notes": [
+        "Create Area can fit regional trim above eligible restaurant storefronts and add branch detail to mapped maple trees.",
+        "In supported New England and Atlantic South areas, Create Area uses local woodland, yard and tree records to choose planting and keep trunks clear of roads and paths.",
+        "Generate a new district or rerender a saved area to see these details where the map supports them."
+      ]
+    },
+    {
       "version": "1.23.13",
       "title": "Woodland, sheds and regional props",
       "notes": [

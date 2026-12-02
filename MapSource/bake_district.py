@@ -524,8 +524,8 @@ mapped_grass=unary_union([p for _,t,p in all_polys if number(t.get("layer"),0)==
     (not t.get("highway") or t.get("area")=="yes") and (t.get("surface")=="grass" or
     t.get("landcover")=="grass" or t.get("natural")=="grassland" or t.get("landuse") in ("grass","meadow") and not t.get("surface"))])
 from planting import survey as regional_land_cover,regional_profile
-regional_planting=bool(custom) and regional_profile(ORIGIN)
-chesapeake=regional_land_cover(source,city,ORIGIN,SCALE,VIEW,include_woody=regional_planting)
+regional_planting=regional_profile(ORIGIN,custom.get("countryCode","")) if custom else None
+chesapeake=regional_land_cover(source,city,ORIGIN,SCALE,VIEW,include_woody=bool(regional_planting))
 green=union_all([mapped_grass,Polygon() if custom else green,chesapeake.grass],grid_size=.025)
 from world_cover import vegetation as broad_cover
 broad_grass,broad_woods,broad_shrub=broad_cover(source,ORIGIN,SCALE) if custom else (Polygon(),Polygon(),Polygon())
@@ -534,6 +534,9 @@ green=green.union(broad_grass.intersection(VIEW).difference(surveyed_woody))
 traced_grass=Polygon();traced_paths=Polygon()
 mapped_woods=unary_union([p for _,t,p in all_polys if t.get("natural")=="wood" or t.get("landuse")=="forest"])
 mapped_scrub=unary_union([p for _,t,p in all_polys if t.get("natural")=="scrub" or t.get("landuse")=="shrubbery"])
+planting_canopy=chesapeake.woodland
+if regional_planting in ("new england","atlantic south"):
+    planting_canopy=unary_union([planting_canopy,mapped_woods,state_cover.forest,*cape.canopy])
 mapped_woods=unary_union([mapped_woods,broad_woods.intersection(VIEW),chesapeake.woodland])
 mapped_scrub=unary_union([mapped_scrub,broad_shrub.intersection(VIEW),chesapeake.scrub])
 if custom and ground_photo.rgb is not None:
@@ -734,13 +737,15 @@ from dutch_buildings import Survey as DutchSurvey
 dutch_survey=DutchSurvey(source,ORIGIN,SCALE)
 from building_parts import LandUse, LoadingAccess, assembly, convenience_entrance, program, terrace_entries
 from regional_street_kits import select as select_street_kit
+from reviewed_art import (frontage as reviewed_frontage, emit_fascia,
+                          SHOP_FASCIA_BACKING_DEPTH, SURVEYED_FASCIA_BACKING_DEPTH)
 from finish_observations import FIELD_MATERIALS, FinishObservations, dress as dress_finish
 finish_observations=FinishObservations(ORIGIN,SCALE) if custom else None
 from preservation_records import PreservationIndex
 from elevation_plan import (design as design_elevations, period_row, doorstep, dressed_front,
                             mid_atlantic_home, mid_atlantic_row)
 preservation = PreservationIndex(ORIGIN,SCALE,PLAY.bounds) if custom else None
-from street_carpentry import schedule as street_schedule, street_edge, row as row_elevation, shop as shop_elevation, dock as dock_elevation, recess_plan, setback_house, street_parapet, turret_fronts, covered_entry, SURVEY
+from street_carpentry import Elevation, schedule as street_schedule, street_edge, row as row_elevation, shop as shop_elevation, dock as dock_elevation, recess_plan, setback_house, street_parapet, turret_fronts, covered_entry, SURVEY
 import opening_clearance as clearance
 from lot_structures import (Fixture, LotAccess, street_details, fit_gate, garage_shell,
                             shed_entry, shed_finish, shed_joinery, shed_roof)
@@ -1586,7 +1591,6 @@ for building_index,(key,t,p) in enumerate(buildings):
                     record["streetCarpentry"]=row_elevation(front,doors,top,spec,int(key),visible_floors,group,reference_face,False,street_kit,stair_run,
                                                           entry_footprints=foundation_entry_footprints)
                 if projected:
-                    from street_carpentry import Elevation
                     street_kit.place(Elevation(front,group,reference_face),"canted_bay",bay_axis,top*.44,.13,(min(1.0,width/8),1,.83))
                     record["streetCarpentry"]["projectionSource"]="inventory records added bay; level and position inferred"
                 if changes.get("stoop")=="removed":record["streetCarpentry"]["stoopSource"]="removal recorded for this address by the preservation inventory"
@@ -1899,11 +1903,30 @@ for building_index,(key,t,p) in enumerate(buildings):
             if edge in planned_rows:continue
             if edge==primary or typology=="shop":
                 doors=entrances.get(edge,[])
-                awnings=[LineString(edge).project(Point(sign["x"],sign["z"])) for sign in tenants[key] if tuple(map(tuple,sign["edge"]))==edge]
+                edge_signs=[sign for sign in tenants[key] if tuple(map(tuple,sign["edge"]))==edge]
+                awnings=[LineString(edge).project(Point(sign["x"],sign["z"])) for sign in edge_signs]
                 portal=doors[0] if doors else awnings[0] if awnings else math.dist(*edge)*.5 if edge==primary else None
                 edge_top=frontage_heights.get(edge,wall_top)
                 observation=observed_faces.get(edge)
                 traits=observation["facts"] if observation else {}
+
+                def fit_reviewed_trim(backing_depth, emitted_shop_door=None):
+                    shop_house=(plan.get("construction")=="shop house" or
+                                (regional_home or {}).get("family")=="brick corner shop-house")
+                    regional_masonry_shop=(mid_atlantic and surface=="brick" and floors>=2 and wall_top>=5.8
+                                           and shop_house and plan.get("primary")==edge)
+                    observed=(observation or face_finishes.get(edge) or reference_models.get(key)
+                              or contained or edge in documented_upper or schedule or key in arcade_plans
+                              or any(mount_edge==edge for mount_edge,*_ in mapped_fabric))
+                    return reviewed_frontage(regional_catalog,key,edge,p,doors,node_tags,nodes,ORIGIN,SCALE,
+                                             surface_roads,observed,edge_top=edge_top,ground=structure_ground,
+                                             signs=edge_signs,regional_masonry_shop=regional_masonry_shop,
+                                             emitted_shop_door=emitted_shop_door,backing_depth=backing_depth)
+
+                def record_reviewed_trim(detail,trim):
+                    regional_catalog.include_object(trim[0])
+                    detail["catalogGeometry"]={"id":trim[0],"shapeEvidence":"inferred","selection":trim[3]}
+
                 if traits.get("design")=="byerly" and typology=="shop" and 8<=math.dist(*edge)<=14 and edge_top>=9:
                     record["observedUpperWindows"]=byerly_upper(edge,edge_top,group,reference_face)
                     documented_upper.add(edge)
@@ -1944,7 +1967,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                             pitch=storey_pitch if not traits.get("levels") or traits["levels"]==floors else None
                             panes=surveyed_upper(edge,edge_top,traits,group,reference_face,pitch,tall)
                             if panes or traits.get("coveredUpper"):documented_upper.add(edge)
-                        record.setdefault("streetElevations",[]).append(dict(edge=edge,
+                        detail=dict(edge=edge,
                             street=observation["street"] if observation else frontage_index.facing(edge),
                             source=observation["source"] if observation else "regional shop kit",
                             date=observation.get("date","") if observation else "",
@@ -1953,12 +1976,25 @@ for building_index,(key,t,p) in enumerate(buildings):
                             address=observation["numbers"] if observation else [],facts=traits,units=units,
                             basis="visual estimate" if traits.get("design") or traits.get("zones") or (observation or {}).get("feature") else "dated inventory" if observation else "regional inference",
                             boundaries="visually estimated outer piers" if traits.get("frontage") else "inferred from exposed wall and entrance intervals",
-                            depth="visually estimated range; exact depth unmeasured" if "recess" in traits else "regional default"))
+                            depth="visually estimated range; exact depth unmeasured" if "recess" in traits else "regional default")
+                        trim=None
+                        if len(units)==1 and units[0]["use"]=="shop" and not units[0].get("awning"):
+                            trim=fit_reviewed_trim(SURVEYED_FASCIA_BACKING_DEPTH,units[0]["doorM"])
+                        if trim:
+                            emit_fascia(Elevation(edge,group,reference_face),trim[2],trim[1],SURVEYED_FASCIA_BACKING_DEPTH)
+                            record_reviewed_trim(detail,trim)
+                        record.setdefault("streetElevations",[]).append(detail)
                         continue
-                if typology=="shop" and len(doors)<=1 and len(awnings)<=1 and not any(s.get("mark") for s in tenants[key]) and shop_elevation(edge,edge_top,portal,group,face,street_kit,roof_trim=edge not in documented_upper,joinery=face_finishes.get(edge,{}).get("joinery")):
-                    display_fronts.add(edge)
-                    record.setdefault("displayBays",[]).append({"edge":edge,"displayDepthM":.72,"entry":portal is not None,"source":"street-facing shop and inferred joinery"})
-                    continue
+                if typology=="shop" and len(doors)<=1 and len(awnings)<=1 and not any(s.get("mark") for s in tenants[key]):
+                    trim=fit_reviewed_trim(SHOP_FASCIA_BACKING_DEPTH)
+                    if shop_elevation(edge,edge_top,portal,group,face,street_kit,
+                                      roof_trim=edge not in documented_upper,joinery=face_finishes.get(edge,{}).get("joinery"),
+                                      reviewed_trim=(trim[1],trim[2]) if trim else None):
+                        display_fronts.add(edge)
+                        detail={"edge":edge,"displayDepthM":.72,"entry":portal is not None,"source":"street-facing shop and inferred joinery"}
+                        if trim:record_reviewed_trim(detail,trim)
+                        record.setdefault("displayBays",[]).append(detail)
+                        continue
                 built=assembly(edge,wall_top,typology,doors,color,face,group,balconies=t.get("balcony")=="yes" or t.get("building:balconies")=="yes",wall_mode=64+kind if kind in (1,3,10,13) else 0,awnings=awnings)
                 if built and typology in ("civic","lobby") and wall_top>=3.2:reserved_fronts.add(edge)
         if reserved_fronts:record["assembledEntranceWalls"]=len(reserved_fronts)
@@ -2464,7 +2500,6 @@ if custom:
     from ballfields import build as baseball_layouts
     baseball_layouts(site_parts,all_polys,PLAY,water,surface_roads,building_union,surveys.paths,ground_photo,flat,nav_solids,data.get("parkFacilities",[]))
     data["siteAssemblies"]=site_parts.rows
-    data["regionalAssetCatalog"]=regional_catalog.receipt()
 spectator_lawns=[]
 data["parkStops"]=[]
 if custom and not surveys.paths.is_empty:
@@ -2562,8 +2597,10 @@ data["vegetation"]=plant(
     woodland if custom else None,custom.get("countryCode","") if custom else "",
     local.canopy,foundation_fronts,regional=regional_planting,walks=planting_walks,scrub=shrubs,
     entrance_footprints=foundation_entry_footprints,overhanging=chesapeake.overhanging,hedge_lines=hedge_lines,
-    surveyed_canopy=chesapeake.woodland,activity_surfaces=planting_activity_surfaces)
+    surveyed_canopy=planting_canopy,activity_surfaces=planting_activity_surfaces,reviewed_catalog=regional_catalog,
+    cape_canopy=cape.canopy)
 data["treeLocations"]=tree_locations
+if custom:data["regionalAssetCatalog"]=regional_catalog.receipt()
 data["fineFoliage"]=any(k[0].startswith("Tree canopies") and k[0].endswith(" fine") for k in chunks)
 data["finishTiles"]=sorted({k[0].split()[2] for k in chunks if k[0].startswith("District finish ")})
 data['recordedGrassAreaM2']=round(lawn.area)

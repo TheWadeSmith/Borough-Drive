@@ -55,6 +55,11 @@ if (source / PROP_KIT).is_file():
             provenance=spec["provenance"], units="m", dimensionsWdh=spec["dimensions"],
             triangles=len(triangles), surfaceIds=[],
             renderMaterial="Existing Street furniture painted-wood vertex-color path")
+from reviewed_art import KIT as DECORATION_KIT, entries as reviewed_entries
+if (source / DECORATION_KIT).is_file():
+    revision = 3
+    files[DECORATION_KIT] = digest((source / DECORATION_KIT).read_bytes())
+    assets.update(reviewed_entries(source, files))
 document = dict(schema=1, revision=revision, assets=assets, files=files,
                 bindings={slot: allowed[0] for slot, allowed in MATERIALS.items()})
 raw = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")

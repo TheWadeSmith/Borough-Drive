@@ -88,6 +88,10 @@ def verify_bundle(document, root):
             raise ValueError(f"Incompatible site object entry for {key}")
 
 
+    from reviewed_art import entries
+    decorations=entries(root, files)
+    if decorations != {k:v for k,v in document["assets"].items() if v["kind"]=="reviewed-decoration"}:
+        raise ValueError("Reviewed decoration catalog differs from its sealed kit")
     for slot, asset_id in PROP_ASSETS.items():
         if asset_id not in document["assets"]:
             continue
@@ -107,7 +111,10 @@ def reviewed_mesh(root, sha, name):
         raise ValueError("Reviewed regional prop payload is missing or changed")
     kit = json.loads(raw)
     spec, triangles = kit["spec"][name], kit["parts"][name]
+    from reviewed_rights import attribution
     proof = spec["provenance"]
+    if attribution(proof,"sourceUrl") != proof:
+        raise ValueError("Unexpected fields in reviewed prop attribution")
     if (kit["units"] != "metres" or proof["sourceType"] != "third-party-reviewed"
             or proof["license"] not in ("CC0-1.0", "CC-BY-4.0")
             or not all(proof.get(k) for k in ("sourceUrl", "licenseUrl", "attribution", "modifications", "upstreamSHA256"))

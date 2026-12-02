@@ -1,0 +1,18 @@
+{
+  "role": "covered-wood-bench",
+  "partId": "polyhaven_painted_wooden_bench",
+  "front": "+Z",
+  "sourceMetresWdh": [1.16494, 0.49654, 0.88929],
+  "provenance": {
+    "title": "Painted Wooden Bench",
+    "attribution": "Kirill Sannikov / Poly Haven",
+    "source": "https://polyhaven.com/a/painted_wooden_bench",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "upstreamSHA256": {
+      "painted_wooden_bench_1k.gltf": "2289ab82f3fe3045bf18f7b9541743d2c65b9f071cb34bbe424d2bc998f3e507",
+      "painted_wooden_bench.bin": "5799bcb20924105cccd6424de8cdb8e67eb57fddc19c395befeac634a7b2e013"
+    },
+    "modifications": "Normalize ground pivot and use the project's painted-wood finish."
+  }
+}

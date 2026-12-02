@@ -33,9 +33,17 @@ def local_random(key, x, z):
     return random.Random(crc32(f"{key}/{x:.3f}/{z:.3f}".encode()))
 
 
-def regional_profile(origin):
+def chesapeake_coverage(origin):
     lon,lat=origin
     return -81<lon<-74.5 and 36.6<lat<43.1
+
+
+def regional_profile(origin, country=""):
+    from regional_homes import region
+    local=region(*origin,country)
+    if local:
+        return local
+    return "mid atlantic" if country in ("","US") and chesapeake_coverage(origin) else None
 
 
 def woodland_gap_sites(fringe, established):
@@ -63,7 +71,7 @@ def woodland_gap_sites(fringe, established):
 
 
 def survey(source, city, origin, scale, view, *, include_woody=True):
-    if not regional_profile(origin):
+    if not chesapeake_coverage(origin):
         return LandCover()
     x0,z0,x1,z1=view.bounds
     bounds=(origin[0]+x0/scale[0],origin[1]+z0/scale[1],origin[0]+x1/scale[0],origin[1]+z1/scale[1])
@@ -99,9 +107,11 @@ def survey(source, city, origin, scale, view, *, include_woody=True):
         return LandCover()
 
 
-def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=()):
+def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=(),reviewed_catalog=None,cape_canopy=()):
     rng=random.Random(12963)
     records=Counter()
+    from reviewed_art import tree_detail, emit_branches
+    reviewed_trees={}
     from surveyed_foliage import Heights
     heights=Heights(source/'vegetation-returns.npz',origin,scale)
     reserved=list(entrance_footprints)
@@ -132,10 +142,12 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
 
     def regional_form(site, randomizer, reason):
         if forest_cover.covers(site):
-            return randomizer.choices(("shade","small","conifer"),(72,12,16))[0]
+            weights=(65,12,23) if regional=="new england" else (78,12,10) if regional=="atlantic south" else (72,12,16)
+            return randomizer.choices(("shade","small","conifer"),weights)[0]
         if reason in ("rowEstimates","mappedTrees","surveyTrees","censusTrees","adjustedMappedTrees","overhangEstimates"):
             return randomizer.choices(("shade","small"),(68,32))[0]
-        return randomizer.choices(("shade","small","conifer"),(63,30,7))[0]
+        weights=(62,32,6) if regional=="new england" else (65,33,2) if regional=="atlantic south" else (63,30,7)
+        return randomizer.choices(("shade","small","conifer"),weights)[0]
 
     def crown(x,z,base,top,radius,layer):
         r=local_random(layer,x,z) if regional else rng
@@ -175,6 +187,8 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         genus=(t.get("genus") or t.get("species","")).split(" ")[0].lower()
         leaf=t.get("leaf_type")
         form=regional_form(q,r,reason) if regional and not (leaf or genus) else "shade"
+        if regional in ("new england","atlantic south") and genus in ("lagerstroemia","cornus","amelanchier","pyrus"):
+            form="small"
         needle_genus=genus if regional else t.get("genus","").lower()
         needle=leaf=="needleleaved" or needle_genus in ("pinus","picea","abies","pseudotsuga","cedrus","cupressus","juniperus") or form=="conifer"
         span=(6.5,11.4)
@@ -201,10 +215,18 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         # central stem through the upper leaf clusters at both crown detail levels.
         branch((x,base+h*.20,z),(x,h*.91,z),stem*.72,"Tree crown supports")
         angle=r.random()*math.tau
-        for j in range(5):
-            a=angle+j*2.40
-            branch_start=base if needs_headroom else base*.75
-            branch((x,branch_start+j*h*.047,z),(x+width*.29*math.cos(a),base+h*(.18+j*.048),z+width*.29*math.sin(a)),stem*.58)
+        art=tree_detail(reviewed_catalog,genus,regional and reason=="mappedTrees" and not needle
+                        and len(reviewed_trees)<24 and base>=2.65)
+        if art:
+            asset_id,triangles=art
+            emit_branches(group,face,x,z,base,h,width,triangles)
+            reviewed_catalog.include_object(asset_id)
+            reviewed_trees[identifier]=asset_id
+        else:
+            for j in range(5):
+                a=angle+j*2.40
+                branch_start=base if needs_headroom else base*.75
+                branch((x,branch_start+j*h*.047,z),(x+width*.29*math.cos(a),base+h*(.18+j*.048),z+width*.29*math.sin(a)),stem*.58)
         layer="Tree canopies conifer" if needle else "Tree canopies broadleaf"
         if regional and needle:layer+=" regional"
         fine=genus in ("fraxinus","gleditsia","sorbus","betula","larix","pinus") or (not genus and int(abs(x*3+z*7))%4==0)
@@ -218,7 +240,12 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         if t.get("natural")!="tree":continue
         x,z=nodes[n]
         if tree(x,z,t,"mappedTrees","node/"+n):
-            if locations is not None:locations.append(dict(x=round(x,3),z=round(z,3),source="OpenStreetMap",id="node/"+n))
+            if locations is not None:
+                identity="node/"+n
+                loc=dict(x=round(x,3),z=round(z,3),source="OpenStreetMap",id=identity)
+                if identity in reviewed_trees:
+                    loc["catalogGeometry"]={"id":reviewed_trees[identity],"shapeEvidence":"inferred"}
+                locations.append(loc)
         elif regional:
             point=Point(x,z)
             if view.covers(point) and not mapped_safe.covers(point):
@@ -247,6 +274,23 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         for x,z,h in photo.crown_peaks(surface,ground):
             if tree(x,z,{"height":str(h)},"estimatedCrownCenters") and locations is not None:
                 locations.append(dict(x=round(x,3),z=round(z,3),source="Inferred crown center from NAIP vegetation and elevated LiDAR returns"))
+    if regional=="new england" and cape_canopy:
+        # A mapped crown can support a trunk over independently evidenced grass.
+        # Woodland already has a separate placement pass, and canopy cannot classify ground cover.
+        established=STRtree([Point(*p) for sites in bins.values() for p in sites])
+        for patch in sorted(cape_canopy,key=lambda p:p.bounds):
+            if patch.area<7 or not lawn.intersects(patch):continue
+            if woodland is not None and patch.intersection(woodland).area>.1:continue
+            if len(established.query(patch,predicate="intersects")):continue
+            room=patch.intersection(green).intersection(clear_ground).buffer(-.45)
+            if room.area<2:continue
+            site=room.representative_point()
+            key=patch.representative_point()
+            identifier=f"cape-canopy/{key.x:.2f}/{key.y:.2f}"
+            width=min(12,2*math.sqrt(patch.area/math.pi))
+            if tree(site.x,site.y,{"diameter_crown":str(width)},"capeCanopyEstimates",identifier) and locations is not None:
+                locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identifier,
+                                      source="Cape Cod Commission canopy polygon; trunk inferred on supported grass"))
     if regional and overhanging is not None and not overhanging.is_empty:
         # Surveyed overhang can corroborate a curbside tree displaced by dissimilar
         # survey alignments. A legal trunk site still needs separate ground evidence.
@@ -396,8 +440,9 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
             for site,identifier in woodland_gap_sites(fringe,[p for group in bins.values() for p in group]):
                 tags={"diameter_crown":"4.6"}
                 if tree(site.x,site.y,tags,"woodlandFringeEstimates",identifier) and locations is not None:
+                    evidence="Mapped or local survey canopy" if regional in ("new england","atlantic south") else "Chesapeake canopy"
                     locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identifier,
-                                          source="Chesapeake canopy on a narrow woodland fringe; trunk inferred"))
+                                          source=f"{evidence} on a narrow woodland fringe; trunk inferred"))
     # Short, clustered blades only on vegetated ground. No per-blade scripts or colliders.
     if regional:
         x0,z0,x1,z1=view.bounds
