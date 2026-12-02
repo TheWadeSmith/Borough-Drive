@@ -1,8 +1,10 @@
 """Outdoor play and court layouts inside the mapped activity footprints."""
 import math
+from statistics import median
 from shapely.geometry import LineString, Point, Polygon
 from shapely import union_all
 from shapely.strtree import STRtree
+from recreation_details import grave_markers
 
 def basketball(layout, point, available, path, flat, solid, pieces, group, face, nav):
     """Fit a regulation-scale layout with inferred hoop positions inside the mapped court."""
@@ -91,6 +93,100 @@ def basketball(layout, point, available, path, flat, solid, pieces, group, face,
                 dimensionsM=[round(span * 2, 2), round(side * 2, 2)], hoops=hoops)
 
 
+def running_lanes(footprint, tags, available, draw):
+    """Infer stripe positions only between mapped track boundaries."""
+    holes=sorted((Polygon(r) for r in footprint.interiors),key=lambda poly:poly.area,reverse=True)
+    if not holes or holes[0].area < 800:
+        return {}
+    interior = holes[0]
+    inner = interior.exterior
+    outer = footprint.exterior
+    widths = sorted(outer.distance(inner.interpolate(i/64,normalized=True)) for i in range(64))
+    width = median(widths)
+    lane_text = tags.get("lanes","")
+    lanes = int(lane_text) if lane_text.isdecimal() else round(width/1.22)
+    if (not 3<=lanes<=10 or not .85<=width/lanes<=1.65 or widths[55]-widths[8]>2.7
+            or not 210<=inner.length<=490):
+        return {}
+    for lane in range(1,lanes):
+        # Use the surveyed inner curb as the datum and keep the mapped infield.
+        offset = interior.buffer(width*lane/lanes).exterior
+        draw(offset, available)
+    return dict(model="running track with lane stripes", lanes=lanes,
+                laneWidthM=round(width/lanes,2), trackInnerLengthM=round(inner.length,1),
+                layoutSource="mapped inner and outer track boundaries; stripe positions inferred",
+                laneCountSource="mapped" if lane_text.isdecimal() else "inferred from track width")
+
+
+def field_layout(sport, frame, point, footprint, available, play, draw, solid):
+    """Fit common field markings to a mapped pitch, then clip at the playable edge."""
+    length, width = frame
+    football = sport == "american_football"
+    if football:
+        if not (101 <= length <= 116 and 43 <= width <= 57):
+            return {}
+        u,v = min(54.864,length/2-.52), min(24.384,width/2-.25)
+    else:
+        if not (42 <= length <= 122 and 24 <= width <= 83 and 1.22 <= length/width <= 2.25):
+            return {}
+        u,v = min(55.,length/2-.35), min(37.5,width/2-.35)
+    playable=Polygon([point(a,b) for a,b in ((-u,-v),(u,-v),(u,v),(-u,v))])
+    in_bounds=playable.intersection(play)
+    if (playable.intersection(footprint).area < .97*playable.area or
+            in_bounds.area < .32*playable.area or
+            available.intersection(in_bounds).area < .93*in_bounds.area):
+        return {}
+
+    def stripe(coords):
+        draw(LineString([point(a,b) for a,b in coords]),available)
+    stripe([(-u,-v),(u,-v),(u,v),(-u,v),(-u,-v)])
+    goal_count=0
+    if football:
+        for yard in range(-50,51,5):
+            at=u*yard/60
+            stripe([(at,-v),(at,v)])
+        for yard in range(-49,50):
+            if yard%5==0:continue
+            at=u*yard/60
+            for offset in (-v+.35,-v*.34,v*.34,v-.7):
+                stripe([(at,offset),(at,offset+.36)])
+        for sign in (-1,1):
+            at=sign*(u+.11)
+            pad=Point(point(at,0)).buffer(.21)
+            if not available.covers(pad):
+                continue
+            gold=(214,175,59)
+            solid("Football goal posts",pad,.145,3.15,gold)
+            bar=LineString([point(at,-2.79),point(at,2.79)]).buffer(.06,cap_style="flat")
+            solid("Football goal crossbars",bar,3.12,3.25,gold,collision=False)
+            for side in (-2.79,2.79):
+                top=Point(point(at,side)).buffer(.055,quad_segs=3)
+                solid("Football goal uprights",top,3.2,6.1,gold,collision=False)
+            goal_count+=1
+    else:
+        stripe([(0,-v),(0,v)])
+        radius=min(9.15,.30*v)
+        stripe([(radius*math.cos(i*math.tau/40),radius*math.sin(i*math.tau/40)) for i in range(41)])
+        for sign in (-1,1):
+            goal=sign*u
+            for depth, span in ((min(5.5,.18*u),min(9.16,.35*v)),(min(16.5,.37*u),min(20.16,.78*v))):
+                stripe([(goal,-span),(goal-sign*depth,-span),(goal-sign*depth,span),(goal,span)])
+            half=min(3.66,.16*v)
+            ends=[Point(point(goal,side)).buffer(.075,quad_segs=3) for side in (-half,half)]
+            if not all(available.covers(post) for post in ends):
+                continue
+            for post in ends:
+                solid("Soccer goal posts",post,.145,2.50,(213,215,211))
+            bar=LineString([point(goal,-half),point(goal,half)]).buffer(.055,cap_style="flat")
+            solid("Soccer goal crossbars",bar,2.40,2.53,(213,215,211),collision=False)
+            goal_count+=1
+
+    return dict(model="marked American football field" if football else "marked soccer pitch",
+                dimensionsM=[round(2*u,2),round(2*v,2)], goals=goal_count,
+                markedFraction=round(in_bounds.area/playable.area,3),
+                layoutSource="mapped pitch dimensions and orientation; markings and goal positions inferred")
+
+
 def play_swings(center, along, free, solid, nav):
     """Try a second play piece where the mapped footprint has an open runout."""
     dx, dz = along
@@ -140,29 +236,38 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
                 continue
         if cemetery:
             interior_walk = paths.intersection(p.buffer(-1.0)).intersection(play)
-            if interior_walk.area < 8 or lawn is None:
+            if lawn is None:
                 continue
             greens = available.intersection(lawn)
             if hard is not None:
                 greens = greens.difference(hard)
             usable_lawn = [part for part in pieces(greens, "Polygon") if part.area >= 12]
+            if interior_walk.area < 8 and not usable_lawn:
+                continue
             for part in usable_lawn:
                 flat("Park activity surfaces", part, .147, (111, 134, 89), 6, False)
-            entry = interior_walk.representative_point()
+            plot = union_all(usable_lawn)
+            markers, inferred = grave_markers(t.get("_osm", "way/"+str(key)), p, plot, paths, hard, nav,
+                                              tags, nodes, solid, group, face)
+            entry = interior_walk.representative_point() if interior_walk.area >= 8 else plot.representative_point()
             facilities.append(dict(osm=key, kind=what, sport="", name=t.get("name", ""),
-                                  model="cemetery grounds and mapped walks", x=round(entry.x,2), z=round(entry.y,2),
+                                  model="cemetery grounds and blank grave markers", x=round(entry.x,2), z=round(entry.y,2),
                                   walkAreaM2=round(interior_walk.area), lawnAreaM2=round(sum(p.area for p in usable_lawn)),
-                                  layoutSource="mapped boundary, mapped paths and existing vegetation cover"))
+                                  mappedMarkers=markers,inferredMarkers=inferred,
+                                  layoutSource="mapped boundary and available vegetation; marker rows inferred and uninscribed"))
             continue
         sport=t.get("sport","")
         surface=t.get("surface","")
-        tone=(97,125,83) if surface=="grass" or sport in ("soccer","rugby","bowls","baseball") else (117,143,125) if sport=="tennis" else (142,128,113) if what=="playground" else (138,138,130)
+        grass_pitch = surface=="grass" or (not surface and sport in ("american_football","soccer","rugby","bowls","baseball","softball"))
+        tone=(97,125,83) if grass_pitch else (117,143,125) if sport=="tennis" else (142,128,113) if what=="playground" else (138,138,130)
+        if what == "track" and sport == "running" and p.interiors:
+            tone = (125,83,77) if surface not in ("paved","asphalt","concrete") else (116,117,113)
         if sport == "basketball":
             fallback = (135, 120, 104) if surface == "clay" else (130, 132, 127)
             sampled = cover.surface_color(available) if cover is not None else None
             tone = tuple(round(.65 * base + .35 * pixel) for base, pixel in zip(fallback, sampled)) if sampled else fallback
         for part in pieces(available,"Polygon"):
-            flat("Park activity surfaces",part,.145,tone,6 if surface=="grass" else 4 if sport=="basketball" and surface!="clay" else 0,True)
+            flat("Park activity surfaces",part,.145,tone,6 if grass_pitch else 4 if sport=="basketball" and surface!="clay" else 0,True)
         rect=list(p.minimum_rotated_rectangle.exterior.coords)
         a,b=max(zip(rect,rect[1:]),key=lambda e:math.dist(*e))
         if b < a:
@@ -175,9 +280,17 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
         def stripe(a,b):
             for part in pieces(LineString([pt(*a),pt(*b)]).buffer(.045,cap_style="flat").intersection(available),"Polygon"):
                 flat("Park court lines",part,.157,(217,214,194),0,False)
+        def field_stripe(line, drawing_area):
+            paint=line.buffer(.055,cap_style="flat").intersection(drawing_area)
+            for part in pieces(paint,"Polygon"):
+                flat("Park court lines",part,.157,(224,221,202),0,False)
         detail = {}
         model="mapped surface"
-        if sport=="basketball":
+        if what=="track" and sport=="running":
+            detail=running_lanes(p,t,available,field_stripe)
+        elif what=="pitch" and sport in ("soccer","american_football"):
+            detail=field_layout(sport,(length,width),pt,p,available,play,field_stripe,solid)
+        elif sport=="basketball":
             detail = basketball((length, width), pt, available, paths, flat, solid, pieces, group, face, nav) or {}
         elif sport=="tennis" and 20<=length<=48 and 8<=width<=29:
             u=min(11.885,length*.46);v=min(5.485,width*.46)

@@ -74,11 +74,18 @@ def curb_edges(road, sidewalks, crossings, vehicle_access, bounds):
     return [line for line in getattr(merged, "geoms", (merged,)) if line.length >= .7]
 
 
+def surface_entrance(tags):
+    return (tags.get("entrance") not in (None,"no","garage")
+            and tags.get("door") not in ("garage","overhead","roll-up","rolling_shutter")
+            and tags.get("barrier")!="garage_door"
+            and tags.get("level","0") in ("","0") and tags.get("location")!="underground")
+
+
 def entrance_links(nodes,tags,walks,buildings,roads,water):
     if walks.is_empty:return Polygon()
     links=[]
     for node,t in tags.items():
-        if t.get("entrance") not in ("yes","main","shop") or t.get("access") in ("no","private"):continue
+        if not surface_entrance(t) or t.get("entrance") not in ("yes","main","shop") or t.get("access") in ("no","private"):continue
         door=Point(nodes[node])
         if not .3<walks.distance(door)<14:continue
         at=nearest_points(door,walks)[1]

@@ -6,6 +6,9 @@ from PIL import Image
 KINDS=("brick","commonbrick","paintedbrick","clapboard","stone","stucco","metal","gravel","earth","boardwalk","hedge","bark","mulch")
 
 def tiles(kind):
+    if kind == "commonbrick":
+        from regional_commonbrick import maps
+        return maps()
     size=256
     rng=np.random.default_rng(786+KINDS.index(kind))
     y,x=np.indices((size,size),dtype=float)/size
@@ -17,16 +20,15 @@ def tiles(kind):
         return (1-v)*((1-u)*table[iy,ix]+u*table[iy,(ix+1)%n])+v*((1-u)*table[(iy+1)%n,ix]+u*table[(iy+1)%n,(ix+1)%n])
     broad=noise(8); fine=noise(64)
     rough=.79+grain*.025
-    if kind in ("brick","commonbrick","paintedbrick","stone"):
+    if kind in ("brick","paintedbrick","stone"):
         stone=kind=="stone"
         rows=8 if stone else 24
         course=np.floor(y*rows).astype(int)
-        headers=(course%6==0) if kind=="commonbrick" else np.zeros_like(x,dtype=bool)
-        cols=np.where(headers,16,4 if stone else 8)
+        cols=4 if stone else 8
         a=x*cols+(course%2)*.5; b=y*rows
         edge=np.minimum(np.minimum(a%1,1-a%1)/cols,np.minimum(b%1,1-b%1)/rows)
         block=np.clip((edge-.0016)*580,0,1)
-        colors={"brick":(138,81,65),"commonbrick":(126,78,64),"paintedbrick":(188,177,158),"stone":(159,153,137)}
+        colors={"brick":(138,81,65),"paintedbrick":(188,177,158),"stone":(159,153,137)}
         base=np.array(colors[kind]); mortar=np.array((166,152,131) if kind=="brick" else (138,132,118))
         per=rng.normal(0,8,(rows,16))[course,np.floor(a).astype(int)%cols]
         rgb=mortar+(base-mortar)*block[:,:,None]

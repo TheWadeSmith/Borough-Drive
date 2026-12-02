@@ -42,17 +42,24 @@ public sealed class OneWaySigns : MonoBehaviour
         float keep=map.drivingSide=="left"?-1:1;
         // Signal, stop and yield masts arrive with traffic. Their mapped spots stay reserved.
         var routes=session.Location.Load<TextAsset>("TrafficRoutes");
-        var masts=JsonUtility.FromJson<CircuitSet>(routes.text).controls??System.Array.Empty<RoadControl>();
-        foreach(var site in sites){
+        var traffic=JsonUtility.FromJson<CircuitSet>(routes.text);
+        var mounts=new List<Vector2>();
+        foreach(var control in traffic.controls??System.Array.Empty<RoadControl>())mounts.Add(control.VisualPole);
+        foreach(var sign in traffic.speedSigns??System.Array.Empty<SpeedLimitSign>())
+            if(TrafficSignals.ValidSpeedSign(sign,map))mounts.Add(new Vector2(sign.x,sign.z));
+        // A locally obstructed post still owns its index on both peers.
+        int first=furniture.ReserveRoadFixtures(sites.Count);
+        for(int i=0;i<sites.Count;i++){
+            var site=sites[i];
             // Dual carriageways meet at several points. One sign serves the same entry.
             if(posts.Exists(p=>p.kind==site.kind&&Vector2.Dot(p.travel,site.travel)>.75f&&(p.junction-site.junction).sqrMagnitude<14*14))continue;
-            if(Place(session,furniture,graph,site,keep,masts))Physics.SyncTransforms();
+            if(Place(session,furniture,graph,site,keep,mounts,first+i))Physics.SyncTransforms();
         }
         Debug.Log($"One-way signs {session.DistrictName}: {posts.FindAll(p=>p.kind==OneWayPlan.Kind.OneWay).Count} one way, "+
             $"{posts.FindAll(p=>p.kind==OneWayPlan.Kind.DoNotEnter).Count} do not enter, from {Planned} planned sites.");
     }
     // Nearest clear spot: step into the arm past the cross street, then out from its curb.
-    bool Place(DistrictSession session,DistrictFurniture furniture,StreetGraph graph,OneWayPlan.Site site,float keep,RoadControl[] masts){
+    bool Place(DistrictSession session,DistrictFurniture furniture,StreetGraph graph,OneWayPlan.Site site,float keep,List<Vector2> mounts,int id){
         bool entry=site.kind==OneWayPlan.Kind.DoNotEnter;
         var size=entry?BarSize:ArrowSize;
         float reach=OneWayPlan.Length(site.arm);
@@ -66,7 +73,7 @@ public sealed class OneWaySigns : MonoBehaviour
             foreach(float side in new[]{1f,-1f})foreach(float margin in new[]{.75f,1.4f,2.2f,3.1f}){
                 var at=centre+kerbSide*(side*(site.roadHalf+margin));
                 if(Mathf.Abs(at.x)>session.Map.halfX-2||Mathf.Abs(at.y)>session.Map.halfZ-2)continue;
-                if(System.Array.Exists(masts,m=>(new Vector2(m.poleX,m.poleZ)-at).sqrMagnitude<MastSpacing*MastSpacing))continue;
+                if(mounts.Exists(m=>(m-at).sqrMagnitude<MastSpacing*MastSpacing))continue;
                 // The bar faces the junction. Arrow plates run along the street they describe.
                 var facing=entry?Quaternion.LookRotation(new Vector3(into.x,0,into.y))
                     :Quaternion.LookRotation(Vector3.Cross(new Vector3(travel.x,0,travel.y),Vector3.up));
@@ -74,7 +81,7 @@ public sealed class OneWaySigns : MonoBehaviour
                 if(!StreetFurnitureClearance.PostFits(session.Fixtures,at,centre,into,plate,facing,out float floor))continue;
                 if(OneWayPlan.Misleads(graph,site,at,travel))continue;
                 var root=Create(entry,new Vector3(at.x,floor,at.y),facing,plate);
-                furniture.AddSignPost(root);
+                furniture.AddSignPost(root,id);
                 posts.Add(new Post{kind=site.kind,junction=site.junction,travel=site.travel,root=root});
                 return true;
             }
@@ -90,8 +97,7 @@ public sealed class OneWaySigns : MonoBehaviour
         mast.center=Vector3.up*(PlateBottom*.5f);mast.size=new Vector3(PostHalf*2,PlateBottom,PostHalf*2);
         var face=root.AddComponent<BoxCollider>();face.center=plate.center;face.size=plate.size;
         root.AddComponent<SignMount>();
-        var obstacle=root.AddComponent<NavMeshObstacle>();obstacle.shape=NavMeshObstacleShape.Box;
-        obstacle.center=Vector3.up;obstacle.size=new Vector3(.2f,2,.2f);obstacle.carving=true;
+        SignMount.CarvePost(root);
         return root;
     }
     // A post along the origin with one printed plate. 'back' is the artwork on the far face.
@@ -126,6 +132,11 @@ public sealed class OneWaySigns : MonoBehaviour
 public sealed class SignMount : MonoBehaviour, IShearingMount
 {
     const float Mass=14;
+    internal static void CarvePost(GameObject root,float width=.2f){
+        // Attach to the fracture root so a broken or unloaded post releases its space.
+        var obstacle=root.AddComponent<NavMeshObstacle>();obstacle.shape=NavMeshObstacleShape.Box;
+        obstacle.center=Vector3.up;obstacle.size=new Vector3(width,2,width);obstacle.carving=true;
+    }
     public float Threshold=>4.6f;
     public float ResidualSpeed(float closing,float carMass)=>BreakawayPole.Residual(closing,Threshold,carMass,Mass);
 }

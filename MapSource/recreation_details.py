@@ -1,0 +1,132 @@
+"""Mapped cover structures and restrained cemetery scenery."""
+from math import cos, floor, hypot, sin, tau
+from random import Random
+from zlib import crc32
+
+from shapely import union_all
+from shapely.geometry import Point, Polygon, box
+from shapely.strtree import STRtree
+
+
+def cover_kind(tags):
+    if tags.get("shelter_type") == "gazebo" or tags.get("leisure") == "bandstand" or tags.get("building") == "gazebo":
+        return "gazebo"
+    if tags.get("shelter_type") in ("picnic_shelter", "pavilion") or (
+        tags.get("building") == "pavilion" and tags.get("amenity") == "shelter"):
+        return "picnic shelter"
+    return None
+
+
+def without_duplicate_shells(buildings, outlines, active):
+    """Restore ownership to explicit mapped open shelters over supplemental outlines."""
+    index = STRtree([p for _, tags, p in outlines if cover_kind(tags) and
+                     active.covers(p.representative_point()) and
+                     tags.get("location") != "underground" and tags.get("indoor") != "yes" and
+                     tags.get("level", "0") in ("0", "")])
+    result = []
+    for row in buildings:
+        _, tags, shell = row
+        duplicate = False
+        if tags.get("_osm", "").startswith(("usa-structures/", "overture/", "ms-footprint/")):
+            for i in index.query(shell, predicate="intersects"):
+                roof = index.geometries[i]
+                area = roof.intersection(shell).area
+                if (area >= .60 * shell.area and area >= .75 * roof.area
+                        and roof.covers(shell.centroid) and shell.covers(roof.centroid)):
+                    duplicate = True
+                    break
+        if not duplicate:
+            result.append(row)
+    return result
+
+
+def shelter_ring(kind, width, depth):
+    if kind == "gazebo":
+        return [(width * .5 * cos(tau * (i + .5) / 8),
+                 depth * .5 * sin(tau * (i + .5) / 8)) for i in range(8)]
+    return [(x * width * .5, z * depth * .5) for x, z in ((-1, -1),(1, -1),(1, 1),(-1, 1))]
+
+
+def grave_markers(key, site, lawn, paths, hard, obstacles, tags, nodes, solid, group, face):
+    """Fit discrete rows to vegetated plots inside a mapped cemetery boundary."""
+    if lawn.is_empty:
+        return 0, 0
+    boundary = site.buffer(-2.5)
+    reserved = [paths.buffer(1.6), *obstacles]
+    if hard is not None:
+        reserved.append(hard.buffer(.65))
+    available = lawn.intersection(boundary).difference(union_all(reserved))
+    if available.area < 12:
+        return 0, 0
+    corners = tuple(site.minimum_rotated_rectangle.exterior.coords)
+    a, b = max(zip(corners, corners[1:]), key=lambda edge: hypot(edge[1][0]-edge[0][0], edge[1][1]-edge[0][1]))
+    if b < a:
+        a, b = b, a
+    dx, dz = b[0]-a[0], b[1]-a[1]
+    length = hypot(dx, dz)
+    dx, dz = dx/length, dz/length
+    center = site.centroid
+
+    def world(u, v):
+        return center.x+dx*u-dz*v, center.y+dz*u+dx*v
+
+    def local(x, z):
+        x, z = x-center.x, z-center.y
+        return x*dx+z*dz, -x*dz+z*dx
+
+    def foot(u, v, w, d):
+        return Polygon([world(u+x*w/2, v+z*d/2) for x, z in ((-1,-1),(1,-1),(1,1),(-1,1))])
+
+    markers = []
+
+    def emit(u, v, seed):
+        random = Random(seed)
+        w, d = random.uniform(.52,.78), random.uniform(.20,.32)
+        base = foot(u,v,w+.16,d+.17)
+        if not available.covers(base) or any(p.distance(base) < 1.7 for p in markers):
+            return False
+        c = random.choice(((153,151,143),(170,165,149),(119,122,123)))
+        top = random.uniform(.61,.98)
+        solid("Cemetery marker bases",base,.105,.25,c,collision=True)
+        solid("Cemetery marker bodies",foot(u,v,w,d),.24,top-.15,c,collision=True)
+        # Offset shoulders leave a softly arched silhouette above the stone body.
+        outline = ((-.50,top-.16),(-.50,top-.13),(-.29,top-.045),(0,top),
+                   (.29,top-.045),(.50,top-.13),(.50,top-.16))
+        def section(side):
+            return [(x,y,z) for fraction,y in outline
+                    for x,z in [world(u+fraction*w,v+side*d/2)]]
+        front, back = section(-1), section(1)
+        span = [i for j in range(1,len(front)-1) for i in (0,j,j+1)]
+        g = group("Cemetery marker carved tops",world(u,v),False)
+        def side(vertices, order):
+            face(g,vertices,[(x,z) for x,_,z in vertices],c,0,order)
+        reverse = [i for j in range(1,len(front)-1) for i in (0,j+1,j)]
+        side(front,span)
+        side(back,reverse)
+        for i in range(len(front)-1):
+            side([front[i],back[i],back[i+1],front[i+1]],[0,1,2,0,2,3])
+        markers.append(base)
+        return True
+
+    observed = 0
+    for node, t in sorted(tags.items()):
+        if t.get("cemetery") != "grave" and t.get("historic") not in ("grave","tomb"):
+            continue
+        if node not in nodes or not site.covers(Point(nodes[node])):
+            continue
+        observed += emit(*local(*nodes[node]),crc32(node.encode()))
+
+    # Use a bounded sample of plots, with aisles and empty pockets between rows.
+    left,bottom,right,top = available.bounds
+    limits = [local(x,z) for x,z in box(left,bottom,right,top).exterior.coords]
+    nearby = []
+    for row in range(floor(min(v for _,v in limits)/4.8), floor(max(v for _,v in limits)/4.8)+1):
+        for column in range(floor(min(u for u,_ in limits)/3.0), floor(max(u for u,_ in limits)/3.0)+1):
+            seed = crc32(f"{key}/{row}/{column}".encode())
+            u, v = column*3.0, row*4.8
+            if seed%11 >= 4 and available.covers(Point(world(u,v))):
+                nearby.append((seed,u,v))
+    inferred = 0
+    for seed,u,v in sorted(nearby)[:144]:
+        inferred += emit(u,v,seed)
+    return observed,inferred

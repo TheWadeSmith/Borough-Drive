@@ -1,0 +1,50 @@
+"""Seal the reviewed installed sources for the regional catalog."""
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+source = Path(__file__).resolve().parents[2] / "MapSource"
+sys.path.insert(0, str(source))
+from regional_catalog import MANIFEST, SEAL, MATERIALS, OBJECTS, identity
+
+assets = {}
+files = {}
+license_record = dict(license="LicenseRef-Borough-Drive-Project", attribution="Borough Drive",
+                      redistribution="Borough Drive game worker and baked area exports",
+                      sourceType="project-authored")
+
+
+def add(key, kind, engine_id, paths, **metadata):
+    for path in paths:
+        files[path] = hashlib.sha256((source / path).read_bytes()).hexdigest()
+    assets[key] = dict(kind=kind, engineId=engine_id, files=paths, provenance=license_record, **metadata)
+
+
+for part, (pixels, paths, role) in {
+    "commonbrick": (512, ["regional_commonbrick.py", "finish_tiles.py"], "shared common-bond field"),
+    "brick": (256, ["finish_tiles.py"], "generic running-bond field, optional for uninventoried red masonry"),
+    "bevelsiding": (512, [], "painted wood wall"),
+    "cutstone": (512, [], "sills, steps and plinths"),
+    "weathertrim": (512, [], "painted joinery"),
+    "shopframe": (512, [], "metal frames and fittings"),
+    "seamroof": (512, [], "seamed metal cladding"),
+}.items():
+    if not paths:
+        paths = [f"StreetFinishes/{part}-{channel}.png" for channel in ("color", "normal", "surface")]
+    add("material." + part, "material", part, paths, role=role, pixels=[pixels, pixels],
+        repeatMetres=[1.92, 1.92], texelsPerMetre=round(pixels / 1.92, 2))
+
+mesh = "RegionalKits/SiteStructures/meshes.json"
+kit = json.loads((source / mesh).read_bytes())
+assert set(OBJECTS) == kit["parts"].keys() == kit["spec"].keys()
+for part in OBJECTS:
+    add(identity(part), "object", part, [mesh], units="m", dimensionsWdh=kit["spec"][part]["dimensions"],
+        triangles=len(kit["parts"][part]), surfaceIds=sorted({surface for surface, _ in kit["parts"][part]}),
+        approximation="authored representative geometry; site evidence controls occurrence and placement")
+document = dict(schema=1, revision=1, assets=assets, files=files,
+                bindings={slot: allowed[0] for slot, allowed in MATERIALS.items()})
+raw = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")
+(source / MANIFEST).write_bytes(raw)
+(source / SEAL).write_text(hashlib.sha256(raw).hexdigest() + "\n", encoding="ascii", newline="\n")
+print(len(assets), "installed assets;", len(files), "pinned dependencies")

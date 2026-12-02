@@ -71,6 +71,10 @@ def run(c):
         raise ValueError(f"Check coordinates, size (240–{max_side} metres) and population (1–100 per zone).")
     if not c["name"].strip():raise ValueError("A display name is required.")
     job=os.environ.get("BOROUGH_AREA_JOB")
+    if c.get("catalogIdentity"):
+        from regional_catalog import for_bake
+        selected=for_bake(job,c["catalogIdentity"])
+        activity(f"Regional asset catalog revision {selected.revision} · {selected.origin}")
     source=Path(job)/"Source" if job else ROOT/"MapSource"/"Locations"/slug;source.mkdir(parents=True,exist_ok=True)
     outline=edited_boundary(c)
     municipality=None

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using UnityEngine;
 using Debug=UnityEngine.Debug;
@@ -10,7 +11,7 @@ sealed class AreaBuildJob : MonoBehaviour
 {
     readonly ConcurrentQueue<string> output=new();
     Process worker;
-    Task<(ProcessStartInfo Start,string CacheNote)> setup;
+    Task<(ProcessStartInfo Start,string CacheNote,string Request,string ReuseKey)> setup;
     Task<DriveLocation> verification;
     DriveLocation replacement;
     GeneratedArea prepared;
@@ -39,18 +40,14 @@ sealed class AreaBuildJob : MonoBehaviour
     }
 
     public void StartBuild(string tools,string request,DriveLocation edit,string name,bool quick,int width,int depth,
-        bool town,bool localOnly,bool reuseSources,string reuseKey,string cacheRoot,string surveyFolder,Action<string> seed){
+        bool town,bool localOnly,bool reuseSources,string cacheRoot,string surveyFolder,
+        Func<string,(string Json,string ReuseKey)> selectRequest,Action<string> seed){
         if(Busy)throw new InvalidOperationException("An area is already building.");
         if(edit!=null)session.CheckSavedAreaMutation(edit);
         ReleaseUnusedPreparation();
         Result=null;Message="";Unread=false;Name=name;replacement=edit;Rerender=edit!=null;cancelled=false;
         RequestJson=request;RequestTarget=edit;RequestReuseSources=reuseSources;RequestCacheRoot=cacheRoot;
         Progress=new AreaBuildProgress(quick,width,depth,town);
-        if(edit==null&&reuseSources&&LocationCatalog.FindSavedRequest(reuseKey) is DriveLocation cached){
-            Complete(cached,"Opened the matching saved area.",false);
-            return;
-        }
-
         string userFolder=LocationCatalog.UserFolder,gameFolder=LocationCatalog.Folder;
         directory=Path.Combine(userFolder,".building",Guid.NewGuid().ToString("N"));
         string stage=directory;
@@ -59,11 +56,9 @@ sealed class AreaBuildJob : MonoBehaviour
             if(!File.Exists(exe))throw new FileNotFoundException("AreaBuilder is missing. Extract the full Windows game ZIP.");
             Directory.CreateDirectory(stage);
             string config=Path.Combine(stage,"request.json");
-            File.WriteAllText(config,request);
-            seed?.Invoke(stage);
-            var start=new ProcessStartInfo(exe,"-B -X utf8 -u \""+Path.Combine(tools,"MapSource","create_location.py")+"\" \""+config+"\""){
-                WorkingDirectory=tools,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
-                StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8};
+            string source=Path.Combine(tools,"MapSource");
+            var start=new ProcessStartInfo(exe){
+                WorkingDirectory=tools,UseShellExecute=false,CreateNoWindow=true};
             start.EnvironmentVariables["BOROUGH_AREA_JOB"]=stage;
             start.EnvironmentVariables["BOROUGH_SURVEY_PHOTOS"]=surveyFolder;
             start.EnvironmentVariables["BOROUGH_PHOTO_SOURCES"]=localOnly?"local":"all";
@@ -72,9 +67,48 @@ sealed class AreaBuildJob : MonoBehaviour
                 string key=Environment.GetEnvironmentVariable("MAPILLARY_ACCESS_TOKEN",EnvironmentVariableTarget.User);
                 if(!string.IsNullOrEmpty(key))start.EnvironmentVariables["MAPILLARY_ACCESS_TOKEN"]=key;
             }
+            foreach(string setting in new[]{"BOROUGH_REGIONAL_CATALOG","BOROUGH_REGIONAL_CATALOG_SHA256"}){
+                if(!string.IsNullOrEmpty(start.EnvironmentVariables[setting]))continue;
+                string value=Environment.GetEnvironmentVariable(setting,EnvironmentVariableTarget.User);
+                if(!string.IsNullOrEmpty(value))start.EnvironmentVariables[setting]=value;
+            }
 #endif
-            return (start,AreaSourceCache.Configure(start,cacheRoot,reuseSources,userFolder,gameFolder));
+            string note=AreaSourceCache.Configure(start,cacheRoot,reuseSources,userFolder,gameFolder);
+            string identity=SnapshotCatalog(start,source,stage);
+            var (json,reuseKey)=selectRequest(identity);
+            File.WriteAllText(config,json);
+            seed?.Invoke(stage);
+            start.Arguments="-B -X utf8 -u \""+Path.Combine(source,"create_location.py")+"\" \""+config+"\"";
+            start.RedirectStandardOutput=true;
+            start.RedirectStandardError=true;
+            start.StandardOutputEncoding=System.Text.Encoding.UTF8;
+            start.StandardErrorEncoding=System.Text.Encoding.UTF8;
+            return (start,note,json,reuseKey);
         });
+    }
+
+    static string SnapshotCatalog(ProcessStartInfo start,string source,string stage){
+        start.Arguments="-B -X utf8 \""+Path.Combine(source,"regional_catalog.py")+"\" snapshot \""+stage+"\"";
+        using var probe=Process.Start(start);
+        if(probe==null)throw new IOException("Could not check the regional asset catalog.");
+        if(!probe.WaitForExit(10000)){
+            probe.Kill();
+            probe.WaitForExit(1500);
+            throw new IOException("The regional asset catalog check timed out.");
+        }
+        string stamp=Path.Combine(stage,"regional-catalog-identity.txt");
+        if(probe.ExitCode!=0){
+            string diagnostic=Path.Combine(stage,"regional-catalog-error.txt");
+            if(File.Exists(diagnostic)&&new FileInfo(diagnostic).Length is >0 and <=2048)
+                throw new IOException(File.ReadAllText(diagnostic));
+            throw new IOException("Could not check the regional asset catalog. Extract the full Windows game ZIP.");
+        }
+        if(!File.Exists(stamp)||new FileInfo(stamp).Length>100)
+            throw new IOException("The regional asset catalog check did not return an identity.");
+        string identity=File.ReadAllText(stamp);
+        if(!Regex.IsMatch(identity,@"\A[0-9]{1,10}:[0-9a-f]{64}\z"))
+            throw new IOException("The regional asset catalog check returned an invalid revision.");
+        return identity;
     }
 
     void StartWorker(ProcessStartInfo start){
@@ -139,8 +173,13 @@ sealed class AreaBuildJob : MonoBehaviour
                     Fail(Message);
                     return;
                 }
-                var (start,note)=ready.GetAwaiter().GetResult();
+                var (start,note,request,reuseKey)=ready.GetAwaiter().GetResult();
+                RequestJson=request;
                 if(note!=null)Progress.Receive("BD_ACTIVITY\t"+note);
+                if(replacement==null&&RequestReuseSources&&LocationCatalog.FindSavedRequest(reuseKey) is DriveLocation cached){
+                    Complete(cached,"Opened the matching saved area.",false);
+                    return;
+                }
                 StartWorker(start);
                 return;
             }

@@ -109,7 +109,7 @@ public sealed partial class DriveTitle
         }catch(Exception error) when(error is IOException||error is UnauthorizedAccessException){return null;}
         if(!Regex.IsMatch(revision,@"\A[0-9A-F]{64}\z"))return null;
         var canonical=request.Copy();
-        canonical.id=null;canonical.reuseKey=null;
+        canonical.id=null;canonical.reuseKey=null;canonical.catalogIdentity=null;
         canonical.name=CacheLabel(request.name);canonical.region=CacheLabel(request.region);
         canonical.municipality=CacheLabel(request.municipality);canonical.countryCode=CacheLabel(request.countryCode);
         canonical.boundary=CanonicalOutline(request.boundary);
@@ -117,6 +117,13 @@ public sealed partial class DriveTitle
         void Add(string value)=>hash.AppendData(Encoding.UTF8.GetBytes(value+"\n"));
         Add("Borough area request 3");Add(Application.version);Add(revision);Add(JsonUtility.ToJson(canonical));
         return LocationCatalog.Hex(hash.GetHashAndReset());
+    }
+
+    static string AreaRequestWithCatalog(string requestKey,string identity){
+        if(requestKey==null)return null;
+        using var hash=SHA256.Create();
+        return LocationCatalog.Hex(hash.ComputeHash(Encoding.UTF8.GetBytes(
+            "Borough area catalog 1\n"+requestKey+"\n"+identity)));
     }
 
     void OpenAreaCache(){

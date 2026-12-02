@@ -1,0 +1,560 @@
+{
+  "assets": {
+    "material.bevelsiding": {
+      "engineId": "bevelsiding",
+      "files": [
+        "StreetFinishes/bevelsiding-color.png",
+        "StreetFinishes/bevelsiding-normal.png",
+        "StreetFinishes/bevelsiding-surface.png"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "painted wood wall",
+      "texelsPerMetre": 266.67
+    },
+    "material.brick": {
+      "engineId": "brick",
+      "files": [
+        "finish_tiles.py"
+      ],
+      "kind": "material",
+      "pixels": [
+        256,
+        256
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "generic running-bond field, optional for uninventoried red masonry",
+      "texelsPerMetre": 133.33
+    },
+    "material.commonbrick": {
+      "engineId": "commonbrick",
+      "files": [
+        "regional_commonbrick.py",
+        "finish_tiles.py"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "shared common-bond field",
+      "texelsPerMetre": 266.67
+    },
+    "material.cutstone": {
+      "engineId": "cutstone",
+      "files": [
+        "StreetFinishes/cutstone-color.png",
+        "StreetFinishes/cutstone-normal.png",
+        "StreetFinishes/cutstone-surface.png"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "sills, steps and plinths",
+      "texelsPerMetre": 266.67
+    },
+    "material.seamroof": {
+      "engineId": "seamroof",
+      "files": [
+        "StreetFinishes/seamroof-color.png",
+        "StreetFinishes/seamroof-normal.png",
+        "StreetFinishes/seamroof-surface.png"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "seamed metal cladding",
+      "texelsPerMetre": 266.67
+    },
+    "material.shopframe": {
+      "engineId": "shopframe",
+      "files": [
+        "StreetFinishes/shopframe-color.png",
+        "StreetFinishes/shopframe-normal.png",
+        "StreetFinishes/shopframe-surface.png"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "metal frames and fittings",
+      "texelsPerMetre": 266.67
+    },
+    "material.weathertrim": {
+      "engineId": "weathertrim",
+      "files": [
+        "StreetFinishes/weathertrim-color.png",
+        "StreetFinishes/weathertrim-normal.png",
+        "StreetFinishes/weathertrim-surface.png"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "painted joinery",
+      "texelsPerMetre": 266.67
+    },
+    "object.backstop": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        2.476,
+        0.08,
+        3.09
+      ],
+      "engineId": "backstop",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "seamroof",
+        "shopframe"
+      ],
+      "triangles": 180,
+      "units": "m"
+    },
+    "object.bike-rack": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        0.813,
+        0.053,
+        0.8565
+      ],
+      "engineId": "bike_rack",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "shopframe"
+      ],
+      "triangles": 60,
+      "units": "m"
+    },
+    "object.bleachers": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        3.26,
+        1.41,
+        1.09
+      ],
+      "engineId": "bleachers",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "shopframe",
+        "weathertrim"
+      ],
+      "triangles": 108,
+      "units": "m"
+    },
+    "object.boarding-shelter": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        3.78,
+        1.56,
+        2.45
+      ],
+      "engineId": "boarding_shelter",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "seamroof",
+        "shopframe",
+        "weathertrim"
+      ],
+      "triangles": 108,
+      "units": "m"
+    },
+    "object.carriage-doors": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        2.98,
+        0.5,
+        2.44
+      ],
+      "engineId": "carriage_doors",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "cutstone",
+        "seamroof",
+        "weathertrim",
+        "windowglass"
+      ],
+      "triangles": 144,
+      "units": "m"
+    },
+    "object.cellar-hatch": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        1.4,
+        1.28,
+        0.8
+      ],
+      "engineId": "cellar_hatch",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "cutstone",
+        "seamroof",
+        "shopframe"
+      ],
+      "triangles": 76,
+      "units": "m"
+    },
+    "object.dock": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        6.67,
+        1.98,
+        4.35
+      ],
+      "engineId": "dock",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "cutstone",
+        "seamroof",
+        "shopframe"
+      ],
+      "triangles": 132,
+      "units": "m"
+    },
+    "object.dugout": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        5.2,
+        1.8,
+        2.39
+      ],
+      "engineId": "dugout",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "bevelsiding",
+        "seamroof",
+        "shopframe",
+        "weathertrim"
+      ],
+      "triangles": 120,
+      "units": "m"
+    },
+    "object.garage-overhead": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        2.98,
+        0.5,
+        2.44
+      ],
+      "engineId": "garage_overhead",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "cutstone",
+        "seamroof",
+        "shopframe",
+        "windowglass"
+      ],
+      "triangles": 168,
+      "units": "m"
+    },
+    "object.handrail": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        1.5,
+        0.068,
+        0.928
+      ],
+      "engineId": "handrail",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "shopframe"
+      ],
+      "triangles": 36,
+      "units": "m"
+    },
+    "object.refuse-screen": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        2.42,
+        1.44,
+        1.48
+      ],
+      "engineId": "refuse_screen",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "bevelsiding",
+        "seamroof",
+        "shopframe"
+      ],
+      "triangles": 60,
+      "units": "m"
+    },
+    "object.side-gate": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        1.64,
+        0.99,
+        1.5
+      ],
+      "engineId": "side_gate",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "shopframe"
+      ],
+      "triangles": 84,
+      "units": "m"
+    },
+    "object.team-bench": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        3.4,
+        0.39,
+        0.49
+      ],
+      "engineId": "team_bench",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "shopframe",
+        "weathertrim"
+      ],
+      "triangles": 48,
+      "units": "m"
+    },
+    "object.trail-kiosk": {
+      "approximation": "authored representative geometry; site evidence controls occurrence and placement",
+      "dimensionsWdh": [
+        1.56,
+        0.47,
+        2.24
+      ],
+      "engineId": "trail_kiosk",
+      "files": [
+        "RegionalKits/SiteStructures/meshes.json"
+      ],
+      "kind": "object",
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "surfaceIds": [
+        "seamroof",
+        "shopframe",
+        "weathertrim"
+      ],
+      "triangles": 60,
+      "units": "m"
+    }
+  },
+  "bindings": {
+    "mid-atlantic.brick-wall": "material.commonbrick",
+    "mid-atlantic.wood-wall": "material.bevelsiding"
+  },
+  "files": {
+    "RegionalKits/SiteStructures/meshes.json": "99cc433be312282c9c3762fafef69c6329a1f5ea1f807e84c33d1589c1865684",
+    "StreetFinishes/bevelsiding-color.png": "2826ee2fabc85c5f7105adb0256064e1f845d7b4b4f7559603e1a7629709d80b",
+    "StreetFinishes/bevelsiding-normal.png": "da0d7c94d5fedbe242774eb1ddad3f5dbf36d786216131947b3d210bb7b768d1",
+    "StreetFinishes/bevelsiding-surface.png": "682d640173366aaeac98a218aaae02881d9355a57ab418f1307447ad6cf9338d",
+    "StreetFinishes/cutstone-color.png": "7966041f28e6a082587b7d88f0a9f82e89f81b54c7a3bd93303d5f2a8fbf9c3b",
+    "StreetFinishes/cutstone-normal.png": "e828a05b25e501e635b353ab3ee1b0a433cf2957761cb638e16956e856c893b5",
+    "StreetFinishes/cutstone-surface.png": "eebd8d1c69f6a18eb42a1b2fea581383a6ba9cbc8633fe02f9a6891265604b84",
+    "StreetFinishes/seamroof-color.png": "0b775920ba9082a220116b9eb835bd11d7124c461147838038f2ffb91f21448b",
+    "StreetFinishes/seamroof-normal.png": "175850d23646d215fd10090d8cda402fb0a8e65016fc7531504fd5e6f3bb9b8e",
+    "StreetFinishes/seamroof-surface.png": "267c44995e70eea0369a570a6c6190feed0231d6c2944725b5fdc5010d4a897f",
+    "StreetFinishes/shopframe-color.png": "c418cead53b8f42a3972d15f60a77b449c53c0670fc2472344daa4e69b7b703f",
+    "StreetFinishes/shopframe-normal.png": "d6392ea57fbe75a0c3552859be050bfc74ca3b72150cda24794703878e8a8a55",
+    "StreetFinishes/shopframe-surface.png": "82b374380ea2c29050befa7a3177a14dff314962858e5487e273a333e3f135f7",
+    "StreetFinishes/weathertrim-color.png": "92e426fe1e3d8b68da7eadd05663e81cdd84900223d6ab63fd854df286b7f6c5",
+    "StreetFinishes/weathertrim-normal.png": "9f9c716d04b36c9670d8be318700037b2fa34fc3301cc1f319f8d8cc02ba456a",
+    "StreetFinishes/weathertrim-surface.png": "4a2046c274922a0d136036837fd178df8383b641c03799d21cec65307883650a",
+    "finish_tiles.py": "e9df1b25de48806da882bd7f28d7c8b253708ffe6abf1143f8bc8b11d4aafc2d",
+    "regional_commonbrick.py": "96d6c0ba7b772d79243ca870105fd41e71c8cafc0d3e9e1eb5c3182df4309e0b"
+  },
+  "revision": 1,
+  "schema": 1
+}

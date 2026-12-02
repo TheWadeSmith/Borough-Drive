@@ -13,7 +13,7 @@ public partial class DriveLink : MonoBehaviour
     public const int Port=47778;
     const int FrameSize=131+DriverPresence.Size+FlightPose.Bytes,MaxFrame=FrameSize+317+StreetTraffic.Slots*49+ParkedFleetResources.RecordBytes+48+129+255*21+PedestrianCrowd.MaxRecords*(25+11*14);
     const uint Magic=0x33445242;
-    const ushort Version=37;
+    const ushort Version=38;
     // Host publishes its selected pack. Guest publishes a suggestion only on
     // confirmation, and echoes whether it has the exact pack the host selected.
     internal ulong? TravelChoice {get;set;}
@@ -445,8 +445,16 @@ public class RemoteCoupe : MonoBehaviour
                 avatar.rotation=Quaternion.Euler(0,s.driver.yaw,0);
                 bool down=session.Link.IsHost?session.Foot.PeerHealth<=0:s.driver.hp==0;
                 if(down&&walking)driverRig.DriverFall(session.Foot.PeerImpulse,session.Link.IsHost);
-                else{driverRig.Upright();if(walking){gait+=s.driver.speed*Time.fixedDeltaTime*(2*Mathf.PI/WalkerRig.Stride(s.driver.speed));driverRig.Walk(gait,s.driver.speed,-.035f,false,0,avatar.InverseTransformDirection((avatar.position-previousFoot).normalized));}
-                    else driverRig.Boarding(s.driver.seated,s.driver.door,seatModel);}
+                else{
+                    driverRig.Upright();
+                    if(walking){
+                        if(s.driver.jumpPose>0)driverRig.Airborne(s.driver.jumpPose);
+                        else{
+                            gait+=s.driver.speed*Time.fixedDeltaTime*(2*Mathf.PI/WalkerRig.Stride(s.driver.speed));
+                            driverRig.Walk(gait,s.driver.speed,-.035f,false,0,avatar.InverseTransformDirection((avatar.position-previousFoot).normalized));
+                        }
+                    }else driverRig.Boarding(s.driver.seated,s.driver.door,seatModel);
+                }
             }
         }
         bool armed=s.driver.mode==DriverMode.Walking&&(session.Link.IsHost?session.Foot.PeerHealth:s.driver.hp)>0;

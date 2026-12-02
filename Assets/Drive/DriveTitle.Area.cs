@@ -10,7 +10,7 @@ using Debug=UnityEngine.Debug;
 public sealed partial class DriveTitle
 {
     [Serializable] sealed class Request {
-        public string id,name,region,municipality,countryCode,reuseKey;
+        public string id,name,region,municipality,countryCode,reuseKey,catalogIdentity;
         public double latitude,longitude;
         public int width,depth,perZone;
         public bool quickBuild,localPhotosOnly,wholeTown;
@@ -150,11 +150,15 @@ public sealed partial class DriveTitle
     }
     void SubmitAreaRequest(Request request,DriveLocation target,bool reuse,string cacheRoot){
         string tools=ToolFolder();
-        request.reuseKey=AreaRequestKey(request,tools);
+        string requestKey=AreaRequestKey(request,tools);
         string oldArchive=target?.area?.path;
         Job.StartBuild(tools,JsonUtility.ToJson(request),target,request.name,request.quickBuild,request.width,request.depth,request.wholeTown,
-            request.localPhotosOnly,reuse,request.reuseKey,cacheRoot,SurveyPhotoFolder,
-            oldArchive==null?null:dir=>KeepRegisteredFacades(oldArchive,request,dir));
+            request.localPhotosOnly,reuse,cacheRoot,SurveyPhotoFolder,identity=>{
+                var selected=request.Copy();
+                selected.catalogIdentity=identity;
+                selected.reuseKey=AreaRequestWithCatalog(requestKey,identity);
+                return (JsonUtility.ToJson(selected),selected.reuseKey);
+            },oldArchive==null?null:dir=>KeepRegisteredFacades(oldArchive,request,dir));
         ShowAreaActivity();
     }
     void EditFailedArea(){

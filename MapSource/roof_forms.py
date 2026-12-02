@@ -52,13 +52,14 @@ def bearing(value):
         return math.radians(compass.index(value)*22.5) if value in compass else None
 
 
-def build(poly,eave,top,tags,group,face,wall=None,wall_mode=0):
+def build(poly,eave,top,tags,group,face,wall=None,wall_mode=0,wall_layer=None):
     form=tags.get("roof:shape")
     if form not in SHAPES or top-eave<.1 or poly.area<.1:return False
     poly=orient(poly,1)
     finish=roof_finish(tags,pitched=True)
     col=roof_color(tags,FINISH_TONES[finish])
     g=group("Shaped roofs",poly.centroid.coords[0],True)
+    gables=group(wall_layer,poly.centroid.coords[0],True) if wall_layer else g
     delta=top-eave
     def panels(geometry,height):
         for patch in shapely.get_parts(geometry):
@@ -83,6 +84,8 @@ def build(poly,eave,top,tags,group,face,wall=None,wall_mode=0):
     length,width=u1-u0,v1-v0
     if min(length,width)<.1:return False
     def world(u,v):return (rx*u+nx*v,rz*u+nz*v)
+    shell_edges=[(a,b,LineString([a,b])) for ring in (poly.exterior,*poly.interiors)
+                 for a,b in zip(ring.coords,list(ring.coords)[1:])]
     def facet(vertices):
         a,b,c=vertices[:3]
         den=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
@@ -95,14 +98,22 @@ def build(poly,eave,top,tags,group,face,wall=None,wall_mode=0):
         shape=Polygon([world(u,v) for u,v,h in vertices])
         panels(poly.intersection(shape),height)
         # Join raised ends and clipped-in wings to the top of the vertical shell.
-        for ring in (poly.exterior,*poly.interiors):
-            for line in shapely.get_parts(LineString(ring).intersection(shape)):
+        for a_edge,b_edge,shell_edge in shell_edges:
+            span=shell_edge.length
+            if span<.001:continue
+            dx,dz=(b_edge[0]-a_edge[0])/span,(b_edge[1]-a_edge[1])/span
+            for line in shapely.get_parts(shell_edge.intersection(shape)):
                 if line.geom_type!="LineString":continue
                 for a0,b0 in zip(line.coords,list(line.coords)[1:]):
                     h0,h1=height(*a0),height(*b0)
                     if max(h0,h1)<.001:continue
                     pts=[(a0[0],eave,a0[1]),(a0[0],eave+delta*h0,a0[1]),(b0[0],eave+delta*h1,b0[1]),(b0[0],eave,b0[1])]
-                    face(g,pts,[(0,0),(0,h0*delta),(math.dist(a0,b0),h1*delta),(math.dist(a0,b0),0)],wall or col,wall_mode,[0,1,2,0,2,3])
+                    # Keep one origin and direction across all facets on a shell edge.
+                    u0=(a0[0]-a_edge[0])*dx+(a0[1]-a_edge[1])*dz
+                    u1=(b0[0]-a_edge[0])*dx+(b0[1]-a_edge[1])*dz
+                    v=eave if wall_layer else 0
+                    uv=[(u0,v),(u0,v+h0*delta),(u1,v+h1*delta),(u1,v)]
+                    face(gables,pts,uv,wall or col,0 if wall_layer else wall_mode,[0,1,2,0,2,3])
     if form in ("mansard","cone","dome","pyramidal"):
         if form!="mansard" and poly.equals(poly.convex_hull):
             center=poly.centroid

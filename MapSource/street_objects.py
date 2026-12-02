@@ -6,8 +6,10 @@ from PIL import Image,ImageDraw,ImageFont
 from shapely.geometry import Point,LineString,Polygon,MultiPoint
 from shapely.affinity import translate
 from furniture_space import STREET_FITTINGS
+from mapped_utilities import flag_cloth, flag_identity, ground_flagpole
 from shapely.ops import nearest_points
 from shapely.strtree import STRtree
+from recreation_details import cover_kind, shelter_ring
 
 def category(t):
     if t.get("_residential_accessory"):return None
@@ -25,14 +27,15 @@ def category(t):
     if t.get("leisure")=="picnic_table":return "picnic table"
     if t.get("tourism")=="information" and t.get("information") in ("guidepost","route_marker","map"):return "trail sign"
     if t.get("playground") in ("swing","structure","frame","climbingframe"):return "play frame"
-    if t.get("shelter_type")=="gazebo" or t.get("leisure")=="bandstand":return "gazebo"
-    if t.get("shelter_type")=="picnic_shelter":return "picnic shelter"
+    shelter=cover_kind(t)
+    if shelter:return shelter
     if t.get("highway")=="bus_stop" or (t.get("public_transport")=="platform" and t.get("bus")=="yes"):return "bus stop"
     if amen=="shelter" or t.get("shelter_type"):return "shelter"
     if amen in ("fountain","drinking_water","bench","bicycle_parking","waste_basket"):return {"drinking_water":"drinking fountain","bicycle_parking":"bicycle rack","waste_basket":"litter bin"}.get(amen,amen)
     if amen=="post_box":return "mailbox"
     if amen=="recycling" and t.get("recycling_type")=="container":return "recycling bin"
-    if t.get("man_made") in ("flagpole","planter"):return t["man_made"]
+    if t.get("man_made")=="flagpole":return "flagpole" if ground_flagpole(t) else None
+    if t.get("man_made")=="planter":return "planter"
     if t.get("emergency")=="fire_hydrant":return "fire hydrant"
     if art=="mural":return "mural"
     if art=="relief":return "relief"
@@ -61,7 +64,7 @@ def owns_footprint(t,category):
     # A mural or historic designation attached to an occupied building describes
     # a feature of that building. Retain the building and mount the feature on its wall.
     if category in ("mural","plaque","relief","fence marker") and t.get("building") not in (None,"no","roof"):return False
-    return t.get("building") in (None,"no","yes","shelter","roof","carport","hut","shed","statue","monument","memorial")
+    return t.get("building") in (None,"no","yes","shelter","roof","carport","hut","shed","statue","monument","memorial","gazebo","pavilion")
 
 def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,ground,group,face,nav,solid,number,landmark_mask=None,park_paths=None,site_parts=None,transit_labels=(),clearance=None):
     stone=(155,149,135);bronze=(86,84,68);metal=(62,74,74);pale=(193,191,174);wood=(128,92,62)
@@ -69,7 +72,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
     road_tree=STRtree([r[2] for r in roads]);solid_tree=STRtree([p for _,_,p in buildings])
     tube_stations={t.get("name") for t in node_tags.values() if "London Underground" in (t.get("operator",""),t.get("network",""))}
     from shapely.ops import nearest_points
-    park_areas=STRtree([p for _,t,p in polygons if t.get("leisure") in ("park","garden","nature_reserve")])
+    park_areas=STRtree([p for _,t,p in polygons if t.get("leisure") in ("park","garden","nature_reserve","recreation_ground") or t.get("landuse")=="recreation_ground"])
     sights=STRtree([p for _,t,p in polygons if t.get("leisure") in ("pitch","garden","playground") or t.get("natural")=="water"])
     replaced_racks={r["feature"] for r in site_parts.rows if r["part"]=="bike_rack"} if site_parts else set()
     candidates=[]
@@ -145,8 +148,9 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             target=nearest_points(q,feature)[1]
             dist=q.distance(target)
             if 1.<dist<45:nx,nz=(target.x-q.x)/dist,(target.y-q.y)/dist
-        if park_paths is not None and in_park and kind in ("bench","picnic table","trail sign"):
-            radius={"bench":.84,"picnic table":1.35,"trail sign":.23}[kind]
+        park_fitting=park_paths is not None and in_park and kind in ("bench","picnic table","trail sign","litter bin","drinking fountain")
+        if park_fitting:
+            radius={"bench":.84,"picnic table":1.35,"trail sign":.23,"litter bin":.36,"drinking fountain":.55}[kind]
             if park_paths.distance(q)<radius:
                 near=nearest_points(q,park_paths.boundary)[1]
                 vx,vz=(near.x-q.x,near.y-q.y) if park_paths.covers(q) else (q.x-near.x,q.y-near.y)
@@ -323,13 +327,38 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                     nav.append(bench_line.buffer(.24,cap_style="flat"))
                 else:nav.append(outline)
                 break
+        elif kind in ("gazebo","picnic shelter"):
+            if shape.geom_type=="Point":
+                width,depth=(4.4,4.4) if kind=="gazebo" else (6.0,4.0)
+            ring=shelter_ring(kind,width,depth)
+            eaves=Polygon([(x,z) for x,_,z in [world((u,0,v)) for u,v in ring]])
+            keepout=clearance.protected if clearance else road_area
+            posts=[(x*.84,z*.84) for i,(x,z) in enumerate(ring) if kind!="gazebo" or width>10 or i%2==0]
+            post_width=max(.13,min(.28,width*.016))
+            feet=[Point((a,c)).buffer(post_width*.8) for a,_,c in [world((x,0,z)) for x,z in posts]]
+            if not area.covers(eaves) or keepout.intersects(eaves) or len(solid_tree.query(eaves,predicate="intersects")):
+                continue
+            if any(park_paths is not None and park_paths.intersects(p) for p in feet):
+                continue
+            peak=min(9,max(2.9,number(t.get("height"),3.65 if kind=="gazebo" else 3.9)))
+            eave=max(2.35,peak-min(1.25,max(.6,depth*.24)))
+            roof=(86,103,93)
+            roof_edges=[(x,eave,z) for x,z in ring]
+            ridge=[(x*.60,peak,0) for x,_ in ring] if kind=="picnic shelter" else [(0,peak,0)]*len(ring)
+            for i,a in enumerate(roof_edges):
+                j=(i+1)%len(ring);b=roof_edges[j]
+                top=[ridge[j],ridge[i]] if ridge[j]!=ridge[i] else [ridge[i]]
+                polygon([a,b,*top],roof,(0,1,0),True)
+                polygon([(a[0],eave-.13,a[2]),(b[0],eave-.13,b[2]),b,a],pale,
+                        ((a[0]+b[0])*.5,0,(a[2]+b[2])*.5))
+            for x,z in posts:
+                box(x,(eave+.10)*.5,z,post_width,eave-.10,post_width,wood,True)
+                obstacle(post_width+.08,post_width+.08,x,z)
+            ranges["profile"]="octagonal open shelter" if kind=="gazebo" else "gabled open pavilion"
         elif kind in roof_types or attached_roof:
             if kind=="bus stop":width,depth=3.35,1.45
             z0=-1.0 if kind=="bus stop" else 0
             box(0,2.64,z0,width+.20,.15,depth+.22,(83,94,92),True);box(0,2.53,z0,width,.07,depth,(161,177,172))
-            if kind in ("gazebo","picnic shelter"):
-                for side in (-1,1):
-                    polygon([(-width*.53,2.70,z0+side*depth*.54),(width*.53,2.70,z0+side*depth*.54),(width*.50,3.45,z0),(-width*.50,3.45,z0)],(86,104,93),(0,1,side))
             for x in (-width*.44,width*.44):
                 for z in (z0-depth*.38,z0+depth*.38):
                     box(x,1.36,z,.068,2.46,.07,metal,True);obstacle(.12,.12,x,z)
@@ -370,8 +399,16 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             box(0,.71,0,.77,1.12,.69,(65,106,84),True)
             box(0,1.29,0,.82,.09,.73,(67,86,80));box(0,1.345,0,.39,.015,.20,metal);obstacle(.77,.69)
         elif kind=="flagpole":
-            tube((0,.14,0),(0,.37,0),.18,stone,solid=True)
-            tube((0,.36,0),(0,6.2,0),.067,pale,.034,True);ball(0,6.23,0,.069,.069,.069,bronze);obstacle(.30,.30)
+            height=max(2.5,min(40,number(t.get("height"),7.5)))
+            tube((0,-.22,0),(0,.32,0),.18,stone,solid=True)
+            tube((0,.31,0),(0,height,0),.067,pale,.034,True)
+            ball(0,height+.04,0,.069,.069,.069,bronze);obstacle(.36,.36)
+            flag_identity_at_pole=flag_identity(t)
+            if flag_identity_at_pole:
+                length=min(2.7,height*.26)
+                projection=LineString([q,(q.x-nx*length,q.y-nz*length)]).buffer(.21)
+                if not road_area.intersects(projection) and not len(solid_tree.query(projection,predicate="intersects")):
+                    flag_cloth(polygon,flag_identity_at_pole,height)
         elif kind=="planter":
             w,d=(width,depth) if shape.geom_type=="Polygon" else (1.15,.75)
             box(0,.40,0,w,.54,d,stone,True);box(0,.68,0,w*.89,.035,d*.82,(76,67,51))
@@ -525,17 +562,23 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                     tube(bend(i),bend(i+1),.095,bronze,solid=True,sides=6)
             obstacle(w,d)
             if label and base>.38:sign(label,"",0,.36,d*.5+.01,min(w-.07,1.22),.18,"plaque")
+        if park_fitting and any(park_paths.intersects(obstacle) for obstacle in nav[nav_start:]):
+            del labels[label_start:];del nav[nav_start:]
+            continue
         if clearance and kind in STREET_FITTINGS and faces:
             projected=[(x,z) for _,_,pts,_,_,_ in faces for x,y,z in pts]
             for panel,*_ in labels[label_start:]:
                 for side in (-.5,.5):
                     projected.append((panel["x"]+nz*panel["w"]*side,panel["z"]-nx*panel["w"]*side))
             outline=MultiPoint(projected).convex_hull.buffer(.06)
-            shift=clearance.place(outline,q,(nx,nz),solid_tree,shape.geom_type=="Point" and not attached_roof)
+            shift=clearance.place(outline,q,(nx,nz),solid_tree,shape.geom_type=="Point" and not attached_roof and kind!="flagpole")
             if shift is None:
                 del labels[label_start:];del nav[nav_start:]
                 continue
             dx,dz=shift
+            if park_fitting and (dx or dz) and any(park_paths.intersects(translate(p,dx,dz)) for p in nav[nav_start:]):
+                del labels[label_start:];del nav[nav_start:]
+                continue
             if dx or dz:
                 q=translate(q,dx,dz)
                 faces=[(layer,coll,[(x+dx,y,z+dz) for x,y,z in pts],col,mode,inds) for layer,coll,pts,col,mode,inds in faces]
@@ -545,6 +588,8 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                     panel["x"]+=dx;panel["z"]+=dz
                     panel["y"]+=ground.height(panel["x"],panel["z"])-old
             clearance.occupied.append(translate(outline,dx,dz))
+        if kind=="flagpole" and not clearance and road_area.intersects(q.buffer(.25)):
+            del nav[nav_start:];continue
         for part_args in parts_to_emit:site_parts.put(*part_args,walkable=True)
         for layer,coll,pts,col,mode,inds in faces:
             batch=group(layer,q.coords[0],coll)

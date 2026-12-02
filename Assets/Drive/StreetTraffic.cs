@@ -15,8 +15,15 @@ using UnityEngine;
     }
 }
 [Serializable] public class LaneStop {public float at;public int control;}
-[Serializable] public class RoadControl {public float x,z,poleX,poleZ,yaw;public int group,phase,kind;}
-[Serializable] public class CircuitSet {public TrafficCircuit[] routes; public RoadControl[] controls;}
+[Serializable] public class RoadControl {
+    public float x,z,poleX,poleZ,yaw,mastX,mastZ,mastSpan,mastHeight;
+    public int group,phase,kind;
+    public bool Overhead=>kind==0&&mastSpan>=1.5f&&mastSpan<=11&&mastHeight>=5&&mastHeight<=8
+        &&(new Vector2(mastX-poleX,mastZ-poleZ)).sqrMagnitude<45*45;
+    public Vector2 VisualPole=>Overhead?new Vector2(mastX,mastZ):new Vector2(poleX,poleZ);
+}
+[Serializable] public class SpeedLimitSign {public float x,z,yaw;public int mph;}
+[Serializable] public class CircuitSet {public TrafficCircuit[] routes; public RoadControl[] controls; public SpeedLimitSign[] speedSigns;}
 
 public sealed partial class StreetTraffic : MonoBehaviour
 {
@@ -97,7 +104,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
             if(weights.Count>0)laneCapacity=Mathf.Clamp(Mathf.FloorToInt(.48f/weights[(int)((weights.Count-1)*.98f)]),3,Capacity);
         }
         clearance=TrafficSignals.PlaceStopLines(controls,routes,owner.Map);
-        signals=new TrafficSignals(transform,controls,owner.Map.ground,owner.Furniture);
+        signals=new TrafficSignals(transform,controls,owner.Map.ground,owner.Furniture,data.speedSigns);
 
 
         SetDensity(PopulationScale.Traffic,false);

@@ -13,14 +13,15 @@ from street_carpentry import Elevation
 def sites():return json.loads((Path(__file__).parent/"RegionalKits/SiteStructures/meshes.json").read_text(encoding="utf8"))
 
 class Fixture:
-    def __init__(self,group,face):
+    def __init__(self,group,face,catalog=None):
         self.group,self.face=group,face
+        self.catalog=catalog
         self.rows=[]
-    @staticmethod
-    def footprint(kind,center,axis,scale):
+    def footprint(self,kind,center,axis,scale):
+        part,_=self.catalog.object(kind) if self.catalog else (kind,None)
         dx,dz=axis
         return MultiPoint([(center[0]+dx*x*scale[0]+dz*z*scale[2],center[1]+dz*x*scale[0]-dx*z*scale[2])
-                           for _,tri in sites()["parts"][kind] for x,y,z,u,v in tri]).convex_hull.buffer(.06)
+                           for _,tri in sites()["parts"][part] for x,y,z,u,v in tri]).convex_hull.buffer(.06)
 
     def put(self,kind,center,along,scale,feature,why,approach=None,height=0,slope=0,walkable=False):
         cx,cz=center;dx,dz=along; mag=math.hypot(dx,dz);dx/=mag;dz/=mag
@@ -30,7 +31,9 @@ class Fixture:
             return self.group(name,where,walkable)
         wall=Elevation(((cx,cz),(cx+dx,cz+dz)),bucket,self.face)
         extent=[float("inf"),float("inf"),-float("inf"),-float("inf")]
-        for material,tri in sites()["parts"][kind]:
+        part,asset_id=self.catalog.object(kind) if self.catalog else (kind,None)
+        triangles=sites()["parts"][part]
+        for material,tri in triangles:
             pts=[];uv=[]
             for x,y,z,u,v in tri:
                 x*=sx;z*=sd
@@ -42,6 +45,9 @@ class Fixture:
         footprint=[xy(l,b),xy(l,t),xy(r,t),xy(r,b)]
         row=dict(part=kind,feature=str(feature),x=round(cx,3),z=round(cz,3),footprint=footprint,
                  front=[round(dz,4),round(-dx,4)],groundContactM=height,source=why)
+        if asset_id:
+            self.catalog.include_object(asset_id)
+            row["catalogGeometry"]={"id":asset_id,"shapeEvidence":"inferred"}
         if approach:row["approach"]=approach
         self.rows.append(row);return row
 

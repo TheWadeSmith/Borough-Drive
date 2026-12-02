@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Borough Drive regional asset catalog v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "revision",
+    "assets",
+    "files",
+    "bindings"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9999999999
+    },
+    "assets": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "patternProperties": {
+        "^material\\.[a-z][a-z0-9-]*$": {
+          "type": "object",
+          "required": [
+            "kind",
+            "engineId",
+            "files",
+            "provenance",
+            "role",
+            "pixels",
+            "repeatMetres",
+            "texelsPerMetre"
+          ],
+          "properties": {
+            "kind": {
+              "const": "material"
+            },
+            "engineId": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.(?:png|json|py)$"
+              }
+            },
+            "provenance": {
+              "type": "object",
+              "required": [
+                "license",
+                "attribution",
+                "redistribution",
+                "sourceType"
+              ],
+              "properties": {
+                "license": {
+                  "const": "LicenseRef-Borough-Drive-Project"
+                },
+                "attribution": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "redistribution": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sourceType": {
+                  "const": "project-authored"
+                }
+              },
+              "additionalProperties": false
+            },
+            "role": {
+              "type": "string",
+              "minLength": 1
+            },
+            "pixels": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "repeatMetres": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "texelsPerMetre": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "^object\\.[a-z][a-z0-9-]*$": {
+          "type": "object",
+          "required": [
+            "kind",
+            "engineId",
+            "files",
+            "provenance",
+            "units",
+            "dimensionsWdh",
+            "triangles",
+            "surfaceIds",
+            "approximation"
+          ],
+          "properties": {
+            "kind": {
+              "const": "object"
+            },
+            "engineId": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.(?:png|json|py)$"
+              }
+            },
+            "provenance": {
+              "type": "object",
+              "required": [
+                "license",
+                "attribution",
+                "redistribution",
+                "sourceType"
+              ],
+              "properties": {
+                "license": {
+                  "const": "LicenseRef-Borough-Drive-Project"
+                },
+                "attribution": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "redistribution": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sourceType": {
+                  "const": "project-authored"
+                }
+              },
+              "additionalProperties": false
+            },
+            "units": {
+              "const": "m"
+            },
+            "dimensionsWdh": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "triangles": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "surfaceIds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              }
+            },
+            "approximation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.(?:png|json|py)$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      }
+    },
+    "bindings": {
+      "type": "object",
+      "required": [
+        "mid-atlantic.brick-wall",
+        "mid-atlantic.wood-wall"
+      ],
+      "properties": {
+        "mid-atlantic.brick-wall": {
+          "enum": [
+            "material.commonbrick",
+            "material.brick"
+          ]
+        },
+        "mid-atlantic.wood-wall": {
+          "const": "material.bevelsiding"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
