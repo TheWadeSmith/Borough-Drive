@@ -2,8 +2,100 @@
 import opening_clearance as clearance
 import math
 from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry.polygon import orient
 
-def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None,home_plan=None,porch=None):
+def opening_clear(edge, center, half_width, bottom, top, depth, ground, datum, *, entrance=False):
+    """Check the world-space opening against grade using the reference facade datum."""
+    (x,z),(xx,zz)=edge
+    span=math.dist(*edge)
+    dx,dz=(xx-x)/span,(zz-z)/span
+    for u in (center-half_width,center,center+half_width):
+        wx,wz=x+u*dx+depth*dz,z+u*dz-depth*dx
+        grade=ground(wx,wz)
+        if entrance:
+            blend=min(1,max(0,(bottom-.22)/.12))
+            threshold=bottom+blend*(datum-grade)
+            if not .04<=threshold<=.30 or top+datum-grade<1.98:return False
+        elif bottom+datum-grade<.10:
+            return False
+    return True
+
+
+def entrance_wall_ring(poly, doors):
+    """OSM often inserts an entrance as a vertex in a straight wall."""
+    ring=list(orient(poly,1).exterior.coords)[:-1]
+    if doors:
+        points={(round(p.x,2),round(p.y,2)) for p in doors}
+        ring=[q for i,q in enumerate(ring) if
+              (round(q[0],2),round(q[1],2)) not in points or
+              LineString([ring[i-1],ring[(i+1)%len(ring)]]).distance(Point(q))>.012]
+    return [*ring,ring[0]]
+
+
+def door_half_width(edge,u):
+    """A centered frame needs a corner reveal and space for a 0.60 m leaf."""
+    half=min(.53,u-.025,math.dist(*edge)-u-.025)
+    return half if half>=.345 else None
+
+
+def confirmed_threshold(edge, u, edge_top, ground, datum):
+    """Keep the documented bay and fit its threshold to the exposed wall."""
+    wall=LineString(edge)
+    p=wall.interpolate(u)
+    a,b=edge
+    nx,nz=(b[1]-a[1])/wall.length,(a[0]-b[0])/wall.length
+    span=door_half_width(edge,u)
+    if span is None:return None
+    face_grade=max(ground(q.x+nx*.10,q.y+nz*.10)
+                   for q in (wall.interpolate(u-span),p,wall.interpolate(u+span)))
+    desired=max(datum+.26,face_grade+.08)
+    ceiling=datum+edge_top-1.89
+    return min(desired,ceiling) if ceiling>=face_grade+.06 else None
+
+
+def entry_steps(edge, u, threshold, ground, blocked, group, face, footprints):
+    """Build a level landing and short steps only where the complete run fits."""
+    from street_carpentry import Elevation
+    kit=Elevation(edge,group,face)
+    half=min(.65,u-.03,kit.span-u-.03)
+    if half<.46:return 0
+    x,z=kit.a
+    def point(offset,depth):
+        along=u+offset
+        return x+kit.dx*along+kit.dz*depth,z+kit.dz*along-kit.dx*depth
+    def grade(depth):
+        # Most district paving and finish layers sit about 0.12 m
+        # above the sampled terrain, including beneath a partly paved stoop.
+        heights=[ground(*point(offset,depth))+.10 for offset in (-half,0,half)]
+        return min(heights),max(heights)
+    for count in range(1,5):
+        depths=[.74+i*.29 for i in range(count)]
+        nose=depths[-1]
+        toe_low,toe_high=grade(nose+.05)
+        riser=(threshold-toe_high)/count
+        if not .045<=riser<=.18 or riser+toe_high-toe_low>.205:continue
+        far_low,far_high=grade(nose+.38)
+        if max(abs(toe_high-far_low),abs(far_high-toe_low))>.18:continue
+        surfaces=[threshold-i*riser for i in range(count)]
+        start=[.015,*depths[:-1]]
+        if any(max(grade(d)[1] for d in (lo,(lo+hi)*.5,hi))>top-.015
+               for lo,hi,top in zip(start,depths,surfaces)):
+            continue
+        def outline(end):
+            return Polygon([point(offset,depth) for offset,depth in
+                            ((-half,.015),(half,.015),(half,end),(-half,end))])
+        if blocked(outline(nose+.38)):continue
+        kit.collision=True
+        kit.closed_blocks=True
+        for lo,hi,top in zip(start,depths,surfaces):
+            bottom=min(grade(lo)[0],grade((lo+hi)*.5)[0],grade(hi)[0],top)-.20
+            kit.block(u-half,u+half,bottom,top,lo,hi,"cutstone")
+        if footprints is not None:footprints.append(outline(nose+.38))
+        return count
+    return 0
+
+
+def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None,home_plan=None,porch=None,wall_datum=None,confirmed_doors=(),step_blocked=None,absolute_face=None):
     fronts=[edge for edge,(front,party) in edges.items() if front and not party and edge!=painted and math.dist(*edge)>2.]
     exposed=[edge for edge,(_,party) in edges.items() if not party and edge!=painted and math.dist(*edge)>.10]
     if not exposed:return
@@ -43,29 +135,31 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
     if garage_entries:openings={};garage_id=None
     if not openings or any(abs(u-door)<garage_half+.77 for edge,u in openings.items() for door in entrances.get(edge,())):
         openings={};garage_id=None
+    emitted_garage=False
     for edge in exposed:
-        if survey_roof:roof_height=survey_roof.wall_height(*edge)
-        inferred=max(1,min(3,round((roof_height-.35)/2.9)))
+        edge_top=survey_roof.wall_height(*edge) if survey_roof else roof_height
+        if edge_top<.60:continue
+        inferred=max(1,min(3,round((edge_top-.35)/2.9)))
         levels=min(floors,inferred) if floors>0 else inferred
         if home_plan and home_plan.family=="manufactured home":levels=1
-        pitch=(roof_height-.35)/levels
+        pitch=(edge_top-.35)/levels
         a,b=edge;span=math.dist(a,b)
         dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span;nx,nz=dz,-dx
         g=group("Residential joinery",middle(edge).coords[0],False)
-        def panel(l,r,lo,hi,depth,tint,mode=0):
+        def panel(l,r,lo,hi,depth,tint,mode=0,emit=face):
             l,r=max(0,l),min(span,r)
             if r<=l or hi<=lo:return
             uv=[(l,lo),(l,hi),(r,hi),(r,lo)]
             coords=[(a[0]+u*dx+depth*nx,h,a[1]+u*dz+depth*nz) for u,h in uv]
-            face(g,coords,uv,tint,mode,[0,1,2,0,2,3])
+            emit(g,coords,uv,tint,mode,[0,1,2,0,2,3])
         def shelf(l,r,h,near,far,tint):
             l,r=max(0,l),min(span,r)
             if r<=l:return
             coords=[(a[0]+u*dx+n*nx,h,a[1]+u*dz+n*nz) for u,n in ((l,near),(l,far),(r,far),(r,near))]
             face(g,coords,[(l,near),(l,far),(r,far),(r,near)],tint,0,[0,2,1,0,3,2])
         panel(0,span,.10,.34,.025,(148,147,136))
-        if not survey_roof:panel(0,span,max(.6,roof_height-.14),roof_height,.09,trim)
-        for side in (.06,span-.12):panel(side,side+.075,.35,roof_height,.045,trim)
+        if not survey_roof:panel(0,span,max(.6,edge_top-.14),edge_top,.09,trim)
+        for side in (.06,span-.12):panel(side,side+.075,.35,edge_top,.045,trim)
         bay_pitch=home_plan.bay_pitch if home_plan else 3.15
         bays=max(1,round(span/(bay_pitch if edge in fronts else 4.5)));width=span/bays
         porch_wall=LineString(porch) if porch else None
@@ -76,15 +170,33 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
         doors=sorted(set(entrances.get(edge,())))
         if center is not None:clearance.reserve(edge,"garage door",center-garage_half-.12,center+garage_half+.12,.1,2.58)
         for v,half in vehicle_bays:clearance.reserve(edge,"vehicle opening",v-half-.12,v+half+.12,.1,3.0)
-        for d in doors:clearance.reserve(edge,"door and hood",d-.77,d+.77,.1,2.52)
+        confirmed={}
+        for d in doors:
+            pt=line.interpolate(d)
+            if wall_datum is not None and absolute_face is not None and any(pt.distance(p)<.05 for p in confirmed_doors):
+                half=door_half_width(edge,d)
+                threshold=confirmed_threshold(edge,d,edge_top,ground.height,wall_datum)
+                if half is None or threshold is None:
+                    confirmed[d]=None
+                    continue
+                if covered:
+                    threshold=min((2*ground.height(pt.x,pt.y)+wall_datum)/3+.26,wall_datum+edge_top-1.89)
+                confirmed[d]=(threshold,half)
+                clearance.reserve(edge,"mapped door",d-half,d+half,threshold-wall_datum,threshold-wall_datum+1.88)
+            else:
+                clearance.reserve(edge,"door and hood",d-.77,d+.77,.1,2.52)
         for level in range(levels if span>=1.9 else 0):
             for i in range(bays):
                 u=(i+.5)*width
                 hw=min(.59,width*.24)
-                bottom=.35+level*pitch+max(.52,pitch*.25);top=min(roof_height-.26,bottom+1.26)
+                bottom=.35+level*pitch+max(.52,pitch*.25);top=min(edge_top-.26,bottom+1.26)
+                if top-bottom<.36:continue
                 shutters=(not home_plan and edge in fronts and width>2.75 and span>5
                           and (level or all(abs(u-d)>1.8 for d in doors)))
                 outer=hw+(.38 if shutters else .095)
+                if wall_datum is not None and not opening_clear(
+                        edge,u,hw+.095,bottom-.095,top,.095,ground.height,wall_datum):
+                    continue
                 if not clearance.window(edge,u-outer,u+outer,bottom-.095,top+.075):
                     if not shutters or not clearance.window(edge,u-hw-.095,u+hw+.095,bottom-.095,top+.075):continue
                     shutters=False
@@ -96,12 +208,32 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
                 panel(u-hw,u+hw,(bottom+top)/2-.024,(bottom+top)/2+.024,.083,frames)
                 panel(u-.017,u+.017,bottom,top,.082,frames)
                 panel(u-hw-.095,u+hw+.095,bottom-.095,bottom-.036,.097,trim)
-        if center is not None:
-            left,right=center-garage_half,center+garage_half
-            panel(max(0,left-.12),min(span,right+.12),.16,2.58,.06,trim)
-            panel(max(0,left),min(span,right),.17,2.46,.08,(182,184,175))
-            for i in range(1,5):panel(max(0,left),min(span,right),.17+i*.46,.19+i*.46,.087,(128,135,132))
+        if center is not None and edge_top>=2.64:
+            left,right=max(0,center-garage_half),min(span,center+garage_half)
+            safe=right>left and (wall_datum is None or opening_clear(
+                edge,(left+right)*.5,(right-left)*.5,.23,2.46,.087,ground.height,wall_datum,entrance=True))
+            emitted_garage|=safe
+            if safe:
+                panel(left-.12,right+.12,.16,2.58,.06,trim)
+                panel(left,right,.17,2.46,.08,(182,184,175))
+                for i in range(1,5):panel(left,right,.17+i*.46,.19+i*.46,.087,(128,135,132))
         for door in doors:
+            if door in confirmed:
+                if confirmed[door] is None:continue
+                y,half=confirmed[door]
+                leaf=half-.045
+                panel(door-half,door+half,y,y+1.88,.08,trim,emit=absolute_face)
+                panel(door-leaf,door+leaf,y+.015,y+1.83,.093,(64,84,81),emit=absolute_face)
+                panel(door-leaf*.67,door+leaf*.67,y+1.06,y+1.60,.106,glass,23,emit=absolute_face)
+                panel(door+leaf*.67,door+leaf*.81,y+.85,y+.90,.12,(157,145,113),emit=absolute_face)
+                if step_blocked is not None and not covered:
+                    entry_steps(edge,door,y,ground.height,step_blocked,group,absolute_face,entry_footprints)
+                continue
+            if edge_top<(2.47 if covered else 2.57):continue
+            if wall_datum is not None and not covered and not all(
+                    opening_clear(edge,door,.50,.26,2.32,depth,ground.height,wall_datum,entrance=True)
+                    for depth in (.10,.68)):
+                continue
             # A shallow weather hood and a projecting sill give the entrance
             # visible depth while leaving its footprint and collider intact.
             if not covered:
@@ -121,4 +253,4 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
                         (a[0]+u*dx+d*nx,a[1]+u*dz+d*nz)
                         for u,d in ((left,.02),(right,.02),(right,.68),(left,.68))
                     ]))
-    return garage_id
+    return garage_id if emitted_garage else None

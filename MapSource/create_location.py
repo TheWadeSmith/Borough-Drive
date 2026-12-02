@@ -252,6 +252,9 @@ def run(c):
             elevations=[e for b in architecture for e in b.get("streetElevations",[])]
             report["streetElevationsByEvidence"]=Counter(e["basis"] for e in elevations)
             report["historicInventoryCoverage"]=streets.get("historicFacadeCoverage",[])
+            from traffic_routes import route_evidence_summary
+            evidence=route_evidence_summary(roads["routes"])
+            if evidence:report["trafficRouteEvidence"]=evidence
             archive.writestr("Sources/Generation-report.json",json.dumps(report,indent=2,ensure_ascii=False))
             modeled={r["id"] for r in streets.get("landmarks",[])}
             catalog=ROOT/"MapSource/Landmarks"

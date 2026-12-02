@@ -81,7 +81,7 @@ def surface_entrance(tags):
             and tags.get("level","0") in ("","0") and tags.get("location")!="underground")
 
 
-def entrance_links(nodes,tags,walks,buildings,roads,water):
+def entrance_links(nodes,tags,walks,buildings,roads,water,ground=None):
     if walks.is_empty:return Polygon()
     links=[]
     for node,t in tags.items():
@@ -90,8 +90,19 @@ def entrance_links(nodes,tags,walks,buildings,roads,water):
         if not .3<walks.distance(door)<14:continue
         at=nearest_points(door,walks)[1]
         line=LineString([door,at])
-        if line.intersection(buildings).length>.45 or line.intersects(water) or line.intersects(roads):continue
-        links.append(line.buffer(.85,cap_style="square"))
+        pad=line.buffer(.85,cap_style="square")
+        if line.intersection(buildings).length>.45 or pad.intersects(water) or pad.intersects(roads):continue
+        if ground is not None:
+            run=line.length
+            dx,dz=(at.x-door.x)/run,(at.y-door.y)/run
+            count=max(1,math.ceil(run/.35))
+            step=run/count
+            grades=[[ground(door.x+dx*i*step+dz*u,door.y+dz*i*step-dx*u)
+                     for u in (-.60,0,.60)] for i in range(count+1)]
+            if (any(abs(a-b)>.32*step for row,nxt in zip(grades,grades[1:]) for a,b in zip(row,nxt)) or
+                    any(abs(a-b)>.16*.60 for row in grades for a,b in zip(row,row[1:]))):
+                continue
+        links.append(pad)
     return union_all(links,grid_size=.025).difference(buildings)
 
 def corner_crossings(roads,ways,nodes,walks,existing):

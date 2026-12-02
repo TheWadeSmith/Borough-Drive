@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.13",
+      "title": "Woodland, sheds and regional props",
+      "notes": [
+        "Conifers have fuller crowns, and narrow strips of woodland can carry trees where the canopy and ground clearance support them. Active playing surfaces are kept clear.",
+        "Mapped sheds use small outbuilding exteriors. Create Area fits openings and roof finishes to sloping ground and simplifies uncertain roof shapes.",
+        "The regional catalog adds a reviewed painted wooden bench for sheltered wooden seating. Other mapped benches keep the existing designs.",
+        "Driving GPS in generated areas follows legal road directions and stays inside the playable boundary, including bends and cutouts in a custom outline."
+      ]
+    },
+    {
       "version": "1.23.12",
       "title": "On-foot jumping and neighborhood details",
       "notes": [

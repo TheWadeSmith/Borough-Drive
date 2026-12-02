@@ -150,7 +150,7 @@ def fit(polygon,points):
 
 
 class HouseRoof:
-    def __init__(self,poly,samples):
+    def __init__(self,poly,samples,conservative=False):
         self.cx,self.cz=poly.centroid.coords[0]
         # Fourth-angle averaging is invariant to the starting corner and gives
         # perpendicular frontage and side edges a common horizontal orientation.
@@ -180,6 +180,19 @@ class HouseRoof:
             sections.extend(cross_gables(part,training[in_training]))
         self.parts=sections
         residuals=np.array([abs(self.local_height(x,y)-z) for x,y,z in points])
+        if conservative and len(self.parts)>1:
+            # Extra roofs must improve independent returns, including the small
+            # portion they cover. Sparse or equivocal evidence gets one roof.
+            probe=points[holdout]
+            if len(probe):
+                simple=np.array([abs(first.height(x,y)-z) for x,y,z in probe])
+                gain=np.clip(simple,0,4)-np.clip(residuals[holdout],0,4)
+                supports_detail=(gain>.15).sum()>=3 and gain.mean()>.045
+            else:
+                supports_detail=False
+            if not supports_detail:
+                self.parts=[first]
+                residuals=np.array([abs(first.height(x,y)-z) for x,y,z in points])
         self.error=float(np.mean(np.minimum(residuals,4.)))
         if len(holdout):
             self.error=max(self.error,float(np.mean(np.minimum(residuals[holdout],4.))))

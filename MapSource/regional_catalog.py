@@ -1,11 +1,13 @@
 """Versioned, byte-pinned selections from the installed Create Area asset set."""
 import hashlib
 import json
+import math
 import os
 import re
 import time
 import zlib
 from http.client import HTTPException
+from functools import lru_cache
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -21,6 +23,10 @@ IDENTITY = "regional-catalog-identity.txt"
 ERROR = "regional-catalog-error.txt"
 LIMIT = 96 * 1024
 REFRESH_TIMEOUT = 8
+PROP_KIT = "RegionalKits/ReviewedProps/meshes.json"
+PROP_SOURCE_FILES = (PROP_KIT, "street_objects.py")
+PROP_ASSETS = {"covered-wood-bench": "prop.polyhaven.painted-wooden-bench"}
+PROP_TRIANGLE_LIMIT = 640
 MATERIALS = {
     "mid-atlantic.brick-wall": ("material.commonbrick", "material.brick"),
     "mid-atlantic.wood-wall": ("material.bevelsiding",),
@@ -82,6 +88,45 @@ def verify_bundle(document, root):
             raise ValueError(f"Incompatible site object entry for {key}")
 
 
+    for slot, asset_id in PROP_ASSETS.items():
+        if asset_id not in document["assets"]:
+            continue
+        asset = document["assets"][asset_id]
+        if asset["kind"] != "external-prop" or asset["slot"] != slot or asset["files"] != list(PROP_SOURCE_FILES):
+            raise ValueError("Incompatible reviewed regional prop entry")
+        spec, triangles = reviewed_mesh(root, files[PROP_KIT], asset["engineId"])
+        if (asset["provenance"] != spec["provenance"] or asset["triangles"] != len(triangles)
+                or asset["dimensionsWdh"] != spec["dimensions"]):
+            raise ValueError("Reviewed prop manifest does not match its geometry and rights receipt")
+
+
+@lru_cache(maxsize=16)
+def reviewed_mesh(root, sha, name):
+    raw = (root / PROP_KIT).read_bytes()
+    if len(raw) > 160 * 1024 or digest(raw) != sha:
+        raise ValueError("Reviewed regional prop payload is missing or changed")
+    kit = json.loads(raw)
+    spec, triangles = kit["spec"][name], kit["parts"][name]
+    proof = spec["provenance"]
+    if (kit["units"] != "metres" or proof["sourceType"] != "third-party-reviewed"
+            or proof["license"] not in ("CC0-1.0", "CC-BY-4.0")
+            or not all(proof.get(k) for k in ("sourceUrl", "licenseUrl", "attribution", "modifications", "upstreamSHA256"))
+            or spec["groundContactM"] != 0 or not 0 < len(triangles) <= spec["triangleLimit"] <= PROP_TRIANGLE_LIMIT):
+        raise ValueError("Reviewed regional prop is outside the supported rights or triangle budget")
+    points = []
+    for material, triangle in triangles:
+        if material != "weathertrim" or len(triangle) != 3 or any(
+                len(v) != 5 or not all(math.isfinite(n) for n in v) for v in triangle):
+            raise ValueError("Unsupported reviewed regional prop mesh")
+        points.extend(triangle)
+    width, depth, height = spec["dimensions"]
+    if not (.95 <= width <= 1.35 and .40 <= depth <= .55 and .70 <= height <= 1.05):
+        raise ValueError("Reviewed regional prop is outside slot dimensions")
+    if any(abs(x) > width/2+.001 or abs(z) > depth/2+.001 or y < 0 or y > height+.001 for x,y,z,_,_ in points):
+        raise ValueError("Reviewed regional prop exceeds its declared footprint")
+    return spec, triangles
+
+
 def load_bundle(root):
     """A sealed installation must supply the reviewed manifest and matching payloads."""
     try:
@@ -111,7 +156,7 @@ def load_bundle(root):
         else:
             detail = "invalid manifest or installed source"
         raise ValueError(f"The installed regional catalog failed integrity verification ({detail}). Repair AreaBuilder.") from None
-    return Catalog(document, "bundled", raw)
+    return Catalog(document, "bundled", raw, root)
 
 
 def validate_update(raw, pin, base):
@@ -166,10 +211,11 @@ def from_cache(location, pin):
 
 
 class Catalog:
-    def __init__(self, document=None, origin="compatibility fallback", raw=None):
+    def __init__(self, document=None, origin="compatibility fallback", raw=None, root=ROOT):
         self.document = document
         self.origin = origin
         self.raw = raw
+        self.root = root
         self.revision = document["revision"] if document else 0
         fallback = json.dumps({slot: ids[0] for slot, ids in MATERIALS.items()}, sort_keys=True)
         self.sha256 = digest(raw if raw is not None else fallback.encode())
@@ -195,6 +241,15 @@ class Catalog:
         if self.document:
             return self.document["assets"][key]["engineId"], key
         return logical_part, key
+
+    def reviewed_prop(self, slot):
+        key = PROP_ASSETS.get(slot)
+        assets = self.document["assets"] if self.document else {}
+        if key not in assets:
+            return None
+        entry = assets[key]
+        mesh = reviewed_mesh(self.root, self.document["files"][PROP_KIT], entry["engineId"])
+        return key, mesh[0]["dimensions"], mesh[1]
 
     def include_object(self, key):
         self.used.add(key)
@@ -223,7 +278,7 @@ def select(root=ROOT, environ=None):
     try:
         mode = target(location, pin)
         raw = read_limited(Path(location)) if mode == "local" else from_cache(location, pin)
-        return Catalog(validate_update(raw, pin, bundle.document), "verified " + mode + " update", raw)
+        return Catalog(validate_update(raw, pin, bundle.document), "verified " + mode + " update", raw, root)
     except (OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError, RecursionError):
         bundle.origin = "bundled (update unavailable or rejected)"
         return bundle
@@ -265,7 +320,7 @@ def for_bake(job, expected, root=ROOT):
             approved = os.getenv("BOROUGH_REGIONAL_CATALOG_SHA256", "")
             if pin != approved or origin != "verified " + target(location, approved) + " update":
                 raise ValueError("The selected catalog must match the configured review pin")
-        selected = Catalog(validate_update(raw, pin, bundle.document), origin, raw)
+        selected = Catalog(validate_update(raw, pin, bundle.document), origin, raw, root)
         if selected.identity != expected:
             raise ValueError("Mismatched regional catalog revision")
         return selected

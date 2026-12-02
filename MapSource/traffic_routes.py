@@ -2,8 +2,60 @@
 from collections import defaultdict, deque
 import math
 import random
+import re
 import numpy as np
 from shapely.geometry import Point, LineString
+from carriageways import surface_level
+from street_infrastructure import posted_speed_tag
+
+
+def mapped_route_places(places,nodes,node_tags):
+    """Index named places sharing a surface road node, without a proximity join."""
+    result={}
+    for place in places:
+        osm=place.get("osm","")
+        if not osm.startswith("node/") or not place.get("name","").strip():continue
+        node=osm[5:]
+        tags=node_tags.get(node,{})
+        if node not in nodes or not surface_level(tags) or tags.get("access") in ("no","private"):continue
+        # Saved place coordinates are rounded to centimetres. A relocated pin
+        # with the same ID is evidence for a place, but no longer for this node.
+        if math.dist(nodes[node],(place["x"],place["z"]))<=.02:
+            result[node]=osm
+    return result
+
+
+def road_spans(edges,edgeways,flows,ways,place_nodes):
+    spans=[]
+    for a,b in edges:
+        way=edgeways[a,b]
+        direction=flows[a,b]
+        tags=ways[way][0]
+        if spans and spans[-1]["osmWay"]==way and spans[-1]["direction"]==direction:
+            span=spans[-1]
+            span["toNode"]=b
+        else:
+            span=dict(osmWay=way,direction=direction,fromNode=a,toNode=b)
+            # A bare numeric OSM maxspeed is in km/h. Preserve explicit mph.
+            m=re.fullmatch(r"\s*(\d{1,3}(?:\.\d+)?)\s*(mph|km/h|kmh)?\s*",posted_speed_tag(tags,direction) or "",re.I)
+            if m and (value:=float(m[1]))>0:
+                span["postedSpeed"]=dict(value=int(value) if value.is_integer() else value,
+                                         unit="mph" if (m[2] or "").lower()=="mph" else "km/h")
+            spans.append(span)
+        if surface_level(tags):
+            for node in (a,b):
+                if node not in place_nodes:continue
+                places=span.setdefault("placeIds",[])
+                if place_nodes[node] not in places:places.append(place_nodes[node])
+    return spans
+
+
+def route_evidence_summary(routes):
+    spans=[span for route in routes for span in route.get("roadSpans",())]
+    if not spans:return None
+    return dict(roadSpans=len(spans),spansWithPostedSpeed=sum("postedSpeed" in span for span in spans),
+                spansWithMappedPlace=sum("placeIds" in span for span in spans),
+                mappedPlaces=len({place for span in spans for place in span.get("placeIds",())}))
 
 def controls_for(query,ways,nodes,node_tags,play,roads,buildings,left_hand=False):
     controls=[];clusters=[]
@@ -32,8 +84,9 @@ def controls_for(query,ways,nodes,node_tags,play,roads,buildings,left_hand=False
                     group=cluster,phase=int(abs(np.dot(v,clusters[cluster][1]))<.68),kind={"traffic_signals":0,"stop":1,"give_way":2}[kind]))
     return controls
 
-def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,decks=None,ground=None,public_services=False):
+def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,decks=None,ground=None,public_services=False,*,place_nodes=None):
     edgeways={}
+    flows={}
     graph=defaultdict(dict);rng=random.Random(8201)
     for key,t,_,width,lanes in query:
         if any(t.get(k) in ("private","no","customers","delivery","destination","permit","agricultural") for k in ("access","vehicle","motor_vehicle","motorcar")):continue
@@ -47,6 +100,9 @@ def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,
             if left_hand:offset=-offset
             if one!="-1":graph[a][b]=offset;edgeways[a,b]=key
             if one not in ("yes","1"):graph[b][a]=offset;edgeways[b,a]=key
+            if place_nodes is not None:
+                if one!="-1":flows[a,b]=1
+                if one not in ("yes","1"):flows[b,a]=-1
     valid=roads.buffer(-.78);seeds=list(graph);circuits=[];known=set()
     if not seeds:return []
     # Try small complete blocks explicitly after the original search. Dense OSM
@@ -105,7 +161,10 @@ def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,
             yaw=math.degrees(math.atan2(b.x-a.x,b.y-a.y))
             if abs((yaw-control["yaw"]+180)%360-180)<42:stops.append(dict(at=round(at,3),control=index))
         circuits.append(dict(step=ds,points=[dict(x=round(q.x,2),y=round(q.y,2)) for i in range(count) for q in [line.interpolate(i*ds)]],stops=stops))
-        route_ways=[edgeways[a,b] for a,b in zip(loop,loop[1:]+loop[:1])]
+        route_edges=list(zip(loop,loop[1:]+loop[:1]))
+        route_ways=[edgeways[a,b] for a,b in route_edges]
+        if place_nodes is not None:
+            circuits[-1]["roadSpans"]=road_spans(route_edges,edgeways,flows,ways,place_nodes)
         if decks and any(key in decks for key in route_ways):
             raw=np.array(points+[points[0]])
             distances=np.r_[0,np.cumsum(np.linalg.norm(np.diff(raw,axis=0),axis=1))]
@@ -117,7 +176,7 @@ def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,
             circuits[-1]["elevations"]=heights
         if len(circuits)>=36:break
     if not circuits and not public_services:
-        return bake(query,ways,nodes,play,roads,controls,left_hand,restrictions,decks,ground,True)
+        return bake(query,ways,nodes,play,roads,controls,left_hand,restrictions,decks,ground,True,place_nodes=place_nodes)
     if not circuits:print("No closed traffic circuit. Enlarge this area to include a connected block.")
     print("Directed traffic circuits:",len(circuits))
     return circuits

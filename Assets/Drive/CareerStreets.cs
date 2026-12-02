@@ -12,11 +12,14 @@ public sealed class CareerStreets
         public string name,street; public Vector3 door,curb; public int node;
     }
     public readonly List<Stop> food=new(),homes=new(),curbs=new();
-    readonly StreetGraph graph;
+    readonly StreetGraph graph,navigation;
+    readonly DistrictBoundary.RoadClipper routeBounds;
     readonly Dictionary<Stop,StreetGraph.Snap> curbRoads=new();
     readonly DistrictData map;
-    public CareerStreets(DistrictData data){
+    public CareerStreets(DistrictData data,bool generated=false){
         map=data;graph=new StreetGraph(map.roads);
+        if(generated&&map.Boundary)routeBounds=map.Boundary.MakeRoadClipper();
+        navigation=routeBounds!=null?new StreetGraph(map.roads,routeBounds):graph;
         foreach(var shop in map.shopSigns??Array.Empty<ShopSign>()){
             if(food.Count>=64)break;
             if(shop.kind!="restaurant"||string.IsNullOrWhiteSpace(shop.tenant)||food.Exists(s=>s.name==shop.tenant))continue;
@@ -46,20 +49,30 @@ public sealed class CareerStreets
         }
     }
     public Vector3 Ground(Vector2 p)=>new(p.x,map.ground.Height(p.x,p.y),p.y);
-    public (int node,Vector2 pos,string street,float width,int first,int last) Road(Vector2 p)=>Describe(graph.Nearest(p));
-    (int node,Vector2 pos,string street,float width,int first,int last) Describe(StreetGraph.Snap snap){
+    public (int node,Vector2 pos,string street,float width,int first,int last) Road(Vector2 p)=>Describe(graph,graph.Nearest(p));
+    static (int node,Vector2 pos,string street,float width,int first,int last) Describe(StreetGraph roads,StreetGraph.Snap snap){
         if(snap.segment<0)return(-1,default,"",7,-1,-1);
-        var seg=graph.Segments[snap.segment];
+        var seg=roads.Segments[snap.segment];
         return(snap.t<.5f?seg.a:seg.b,snap.pos,seg.road.name,seg.road.widthMetres,seg.a,seg.b);
     }
     public static Vector2 Flat(Vector3 p)=>new(p.x,p.z);
+    internal bool WalkingRouteInside(Vector3 start,Vector3 finish,Vector3[] corners){
+        if(routeBounds==null)return true;
+        var previous=Flat(start);
+        foreach(var corner in corners){
+            var next=Flat(corner);
+            if(!routeBounds.Covers(previous,next))return false;
+            previous=next;
+        }
+        return routeBounds.Covers(previous,Flat(finish));
+    }
     Stop Place(Vector2 p,string label,float reach){
         // Stops sit on streets a driver can both reach and leave without breaking a one-way rule.
         // A cut-off lane nearby does not rule out a connected street within the same reach.
-        var r=Describe(graph.Nearest(p,connectedOnly:true));if(r.node<0||Vector2.Distance(r.pos,p)>48)return null;
+        var r=Describe(navigation,navigation.Nearest(p,connectedOnly:true));if(r.node<0||Vector2.Distance(r.pos,p)>48)return null;
         var normal=(p-r.pos).normalized;var curb=r.pos+normal*Mathf.Clamp(r.width*.5f-1.15f,1.4f,6.5f);
         // The GPS snaps to the road nearest the curb, so that one has to be connected too.
-        if(!graph.Connected(graph.Nearest(curb).segment))return null;
+        if(!navigation.Connected(navigation.Nearest(curb).segment))return null;
         if(!NavMesh.SamplePosition(Ground(p),out var door,reach,1))return null;
         var walkStart=Ground(curb+normal*2.5f);
         if(!NavMesh.SamplePosition(walkStart,out var walk,5,1))return null;
@@ -68,15 +81,20 @@ public sealed class CareerStreets
         return new Stop{name=label,street=r.street,door=door.position,curb=Ground(curb),node=r.node};
     }
     // Road distance in either direction. Patrol pursuit uses this.
-    public List<Vector3> Route(Vector3 start,Vector3 end)=>Drive(start,end,false,out _);
-    // The player's GPS, fares, estimates and exit stops follow one-way streets. wrongWay is
-    // above zero only where the district offers no legal way between the two points.
+    public List<Vector3> Route(Vector3 start,Vector3 end)=>Drive(start,end,false,out _,out _);
+    // Player GPS, fares and exit stops use the playable legal graph in generated areas.
     // heading, when given, picks the starting road a moving car is already following.
     public List<Vector3> LegalRoute(Vector3 start,Vector3 end,out float wrongWay,Vector3 heading=default)=>
-        Drive(start,end,true,out wrongWay,Flat(heading));
-    public List<Vector3> LegalRoute(Vector3 start,Vector3 end)=>Drive(start,end,true,out _);
-    List<Vector3> Drive(Vector3 start,Vector3 end,bool obeyDirection,out float wrongWay,Vector2 heading=default){
-        var path=graph.Path(graph.Nearest(Flat(start),heading),graph.Nearest(Flat(end)),obeyDirection,out wrongWay);
+        LegalRoute(start,end,out wrongWay,out _,heading);
+    public List<Vector3> LegalRoute(Vector3 start,Vector3 end,out float wrongWay,out bool noLegalPath,Vector3 heading)=>
+        Drive(start,end,true,out wrongWay,out noLegalPath,Flat(heading));
+    public List<Vector3> LegalRoute(Vector3 start,Vector3 end)=>Drive(start,end,true,out _,out _);
+    List<Vector3> Drive(Vector3 start,Vector3 end,bool obeyDirection,out float wrongWay,out bool noLegalPath,Vector2 heading=default){
+        var routes=obeyDirection?navigation:graph;
+        var from=routes.Nearest(Flat(start),heading);
+        var to=routes.Nearest(Flat(end));
+        var path=routes.Path(from,to,obeyDirection,out wrongWay);
+        noLegalPath=path==null&&routes!=graph&&from.segment>=0&&to.segment>=0;
         if(path==null)return null;
         var route=new List<Vector3>(path.Count+2){start};
         foreach(var p in path)route.Add(Ground(p));
@@ -105,12 +123,12 @@ public sealed class CareerStreets
         nearby.Sort((a,b)=>(a.curb-car).sqrMagnitude.CompareTo((b.curb-car).sqrMagnitude));
         Stop best=null;
         // One search prices every candidate. A legal approach beats a shorter one against traffic.
-        var search=new StreetGraph.Search(graph,graph.Nearest(Flat(car)),true);
+        var search=new StreetGraph.Search(navigation,navigation.Nearest(Flat(car)),true);
         float join=Vector2.Distance(Flat(car),search.Start.pos);
         var shortest=(wrong:float.PositiveInfinity,length:float.PositiveInfinity);
         foreach(var stop in nearby){
             if(shortest.wrong==0&&(stop.curb-car).sqrMagnitude>=shortest.length*shortest.length)break;
-            if(!curbRoads.TryGetValue(stop,out var snap))curbRoads[stop]=snap=graph.Nearest(Flat(stop.curb));
+            if(!curbRoads.TryGetValue(stop,out var snap))curbRoads[stop]=snap=navigation.Nearest(Flat(stop.curb));
             if(!search.To(snap,out float wrong,out float length,out _))continue;
             var found=(wrong,length:join+length+Vector2.Distance(snap.pos,Flat(stop.curb)));
             if(found.CompareTo(shortest)<0&&OpenExit(stop,vehicle)){shortest=found;best=stop;}

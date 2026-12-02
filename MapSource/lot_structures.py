@@ -1,5 +1,6 @@
 """Street, yard and park-side parts. Coordinates in local east/north metres."""
 import math
+import re
 from functools import lru_cache
 from pathlib import Path
 import json
@@ -176,6 +177,97 @@ def fit_gate(fixtures, key, center, fence, half_width, obstructions, roads, path
         placed["clearWidth"] = round(2 * (.76-.06) * scale, 2)
         nav.extend((leaf,other))
         return
+
+def shed_finish(tags):
+    material=tags.get("building:material","").split(";")[0].lower()
+    finishes={
+        "wood":("bevelsiding",(164,154,134)), "weatherboard":("bevelsiding",(164,154,134)),
+        "metal":("metal",(155,158,148)), "steel":("metal",(155,158,148)),
+        "brick":("commonbrick",(230,221,205)), "stone":("stone",(195,190,175)),
+        "concrete":("stucco",(173,172,162)), "plaster":("stucco",(186,180,165)),
+    }
+    finish,color=finishes.get(material,finishes["wood"])
+    pigment=tags.get("building:colour","").strip().lstrip("#")
+    if re.fullmatch(r"[0-9a-fA-F]{6}",pigment):
+        color=tuple(bytes.fromhex(pigment))
+    return finish,color,material in finishes
+
+
+def shed_roof(poly,tags,tall,samples,number):
+    """Prefer recorded roof dimensions or a coherent survey over a default silhouette."""
+    from roof_forms import SHAPES, bearing
+    form=tags.get("roof:shape")
+    height=number(tags.get("roof:height"),number(tags.get("roof:levels"),0)*2.65)
+    max_rise=max(0,tall-.70)
+    if form:
+        rise=min(max_rise,height or min(tall*.38,.95)) if form in SHAPES else 0
+        return tags,rise,None,"mapped roof"
+    oriented=tags.get("roof:orientation") in ("along","across") or bearing(tags.get("roof:direction")) is not None
+    if not (height or oriented) and samples is not None and len(samples)>=12:
+        import numpy as np
+        from residential_roofs import HouseRoof
+        model=HouseRoof(poly,samples,conservative=True)
+        recorded=number(tags.get("height"),0)
+        matches_height=not recorded or abs(float(np.percentile(samples[:,2],95))-recorded)<=max(.45,recorded*.15)
+        if matches_height and model.parts and model.error<=.32:
+            return tags,0,model,"roof fitted to LiDAR returns"
+    rect=poly.minimum_rotated_rectangle
+    short=min(math.dist(a,b) for a,b in zip(rect.exterior.coords,list(rect.exterior.coords)[1:]))
+    if height or oriented or (poly.area>=4 and tall>=2.55 and short>=1.8 and poly.area>=rect.area*.78):
+        rise=min(max_rise,height or min(.80,short*.20,max(.20,tall-2.23)))
+        reason="mapped roof dimensions; gable inferred" if height or oriented else "inferred compact gable"
+        return {**tags,"roof:shape":"gabled"},rise,None,reason
+    return tags,0,None,"roof edge inferred"
+
+
+def shed_entry(poly, doors, walks, blocked, fits_grade):
+    """Use an entrance node or a locally approaching walk, with room for its landing."""
+    from house_fronts import door_half_width, entrance_wall_ring
+    candidates=[]
+    ring=entrance_wall_ring(poly,doors)
+    for a,b in zip(ring,ring[1:]):
+        edge=(a,b)
+        wall=LineString(edge);span=wall.length
+        if span<(.74 if doors else 1.45):continue
+        nx,nz=(b[1]-a[1])/span,(a[0]-b[0])/span
+        def offer(u, mapped):
+            if mapped:
+                if door_half_width(edge,u) is None:return
+            elif not .59<=u<=span-.59 or not fits_grade(edge,u):
+                return
+            p=wall.interpolate(u)
+            landing=LineString([(p.x+nx*.04,p.y+nz*.04),(p.x+nx*.72,p.y+nz*.72)]).buffer(.56,cap_style="flat")
+            if not mapped and blocked(landing):return
+            if not mapped and not walks.covers(Point(p.x+nx*.92,p.y+nz*.92).buffer(.36)):
+                return
+            candidates.append((not mapped, -span, edge, u))
+        if doors:
+            for door in doors:
+                if wall.distance(door)<.24:offer(wall.project(door),True)
+        elif not walks.is_empty and wall.distance(walks)<1.4:
+            front=LineString([(v[0]+nx*.92,v[1]+nz*.92) for v in (a,b)])
+            clear=walks.intersection(wall.buffer(1.5)).buffer(-.37)
+            contact=front.intersection(clear)
+            runs=[line for line in getattr(contact,"geoms",(contact,))
+                  if line.geom_type=="LineString" and line.length>.05]
+            for line in runs:offer(wall.project(line.interpolate(.5,normalized=True)),False)
+    if candidates:
+        inferred,_,edge,u=min(candidates)
+        return edge,u,"mapped entrance" if not inferred else "nearby mapped walk; doorway inferred"
+    return None
+
+
+def shed_joinery(edge,u,group,face,shift=0):
+    from house_fronts import door_half_width
+    half=door_half_width(edge,u)
+    if half is None:return
+    half=min(.51,half)
+    leaf=half-.045
+    kit=Elevation(edge,group,face)
+    kit.block(u-half,u+half,shift+.26,shift+2.15,.015,.063,"weathertrim")
+    kit.block(u-leaf,u+leaf,shift+.27,shift+2.11,.063,.088,((95,100,89),0))
+    kit.block(u+leaf*.65,u+leaf*.78,shift+1.13,shift+1.18,.088,.119,((144,137,114),0))
+
 
 def garage_shell(poly, pocket, edge, tags, key, top, rise, samples, roof, finish, sides, flat, group, face):
     """Resolve wall courses, then close the eaves on the original footprint."""

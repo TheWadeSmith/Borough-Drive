@@ -75,6 +75,9 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
     park_areas=STRtree([p for _,t,p in polygons if t.get("leisure") in ("park","garden","nature_reserve","recreation_ground") or t.get("landuse")=="recreation_ground"])
     sights=STRtree([p for _,t,p in polygons if t.get("leisure") in ("pitch","garden","playground") or t.get("natural")=="water"])
     replaced_racks={r["feature"] for r in site_parts.rows if r["part"]=="bike_rack"} if site_parts else set()
+    catalogue=site_parts.catalog if site_parts else None
+    reviewed_bench=catalogue.reviewed_prop("covered-wood-bench") if catalogue else None
+    reviewed_bench_count=0
     candidates=[]
     for k,t,p in polygons:
         kind=category(t)
@@ -388,7 +391,27 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             for xx in (-.24,.24):tube((xx,.60,0),(xx,2.22,0),.018,metal)
             box(0,.58,0,.56,.07,.32,wood,True)
             obstacle(2,1.5)
-        elif kind=="bench":bench()
+        elif kind=="bench":
+            explicit_cover=t.get("covered")=="yes"
+            compatible=(reviewed_bench and reviewed_bench_count<8 and in_park and key.startswith("node/")
+                and t.get("material") in ("wood","painted_wood") and not label and t.get("backrest")!="no"
+                and t.get("seats") in (None,"1","2") and t.get("covered")!="no")
+            if compatible and not explicit_cover:
+                roof_matches=explicit_roofs.query(q,predicate="within")
+                park_matches=park_areas.query(q,predicate="within")
+                compatible=bool(len(roof_matches) and len(park_matches))
+            if compatible:
+                asset_id,(bench_width,bench_depth,_),triangles=reviewed_bench
+                for _,triangle in triangles:
+                    points=[v[:3] for v in triangle]
+                    a,b,c=points
+                    u=[b[i]-a[i] for i in range(3)]
+                    v=[c[i]-a[i] for i in range(3)]
+                    normal=[u[(i+1)%3]*v[(i+2)%3]-u[(i+2)%3]*v[(i+1)%3] for i in range(3)]
+                    polygon(points,wood,normal,True)
+                obstacle(bench_width,bench_depth)
+                ranges["catalogGeometry"]={"id":asset_id,"shapeEvidence":"inferred"}
+            else:bench()
         elif kind=="mailbox":
             blue=(45,77,105)
             for dx in (-.21,.21):box(dx,.30,0,.09,.36,.34,blue,True)
@@ -562,32 +585,54 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                     tube(bend(i),bend(i+1),.095,bronze,solid=True,sides=6)
             obstacle(w,d)
             if label and base>.38:sign(label,"",0,.36,d*.5+.01,min(w-.07,1.22),.18,"plaque")
-        if park_fitting and any(park_paths.intersects(obstacle) for obstacle in nav[nav_start:]):
-            del labels[label_start:];del nav[nav_start:]
-            continue
-        if clearance and kind in STREET_FITTINGS and faces:
+        def placement():
+            if park_fitting and any(park_paths.intersects(p) for p in nav[nav_start:]):
+                return None
+            if not (clearance and kind in STREET_FITTINGS and faces):
+                return 0.,0.,None
             projected=[(x,z) for _,_,pts,_,_,_ in faces for x,y,z in pts]
             for panel,*_ in labels[label_start:]:
                 for side in (-.5,.5):
                     projected.append((panel["x"]+nz*panel["w"]*side,panel["z"]-nx*panel["w"]*side))
             outline=MultiPoint(projected).convex_hull.buffer(.06)
-            shift=clearance.place(outline,q,(nx,nz),solid_tree,shape.geom_type=="Point" and not attached_roof and kind!="flagpole")
+            movable=shape.geom_type=="Point" and not attached_roof and kind!="flagpole"
+            shift=clearance.place(outline,q,(nx,nz),solid_tree,movable)
             if shift is None:
-                del labels[label_start:];del nav[nav_start:]
-                continue
+                return None
             dx,dz=shift
             if park_fitting and (dx or dz) and any(park_paths.intersects(translate(p,dx,dz)) for p in nav[nav_start:]):
-                del labels[label_start:];del nav[nav_start:]
-                continue
-            if dx or dz:
-                q=translate(q,dx,dz)
-                faces=[(layer,coll,[(x+dx,y,z+dz) for x,y,z in pts],col,mode,inds) for layer,coll,pts,col,mode,inds in faces]
-                nav[nav_start:]=[translate(poly,dx,dz) for poly in nav[nav_start:]]
-                for panel,*_ in labels[label_start:]:
-                    old=ground.height(panel["x"],panel["z"])
-                    panel["x"]+=dx;panel["z"]+=dz
-                    panel["y"]+=ground.height(panel["x"],panel["z"])-old
-            clearance.occupied.append(translate(outline,dx,dz))
+                return None
+            return dx,dz,translate(outline,dx,dz)
+
+        accepted=placement()
+        if "catalogGeometry" in ranges:
+            eligible=accepted is not None
+            if eligible and not explicit_cover:
+                footprint=translate(nav[nav_start],accepted[0],accepted[1])
+                eligible=(any(explicit_roofs.geometries[i].covers(footprint) for i in roof_matches)
+                          and any(park_areas.geometries[i].covers(footprint) for i in park_matches))
+            if not eligible:
+                # Retry the ordinary bench from the original anchor. Only a
+                # committed reviewed placement records provenance or uses the cap.
+                del ranges["catalogGeometry"]
+                faces.clear()
+                del nav[nav_start:]
+                bench()
+                accepted=placement()
+        if accepted is None:
+            del labels[label_start:];del nav[nav_start:]
+            continue
+        dx,dz,outline=accepted
+        if dx or dz:
+            q=translate(q,dx,dz)
+            faces=[(layer,coll,[(x+dx,y,z+dz) for x,y,z in pts],col,mode,inds) for layer,coll,pts,col,mode,inds in faces]
+            nav[nav_start:]=[translate(poly,dx,dz) for poly in nav[nav_start:]]
+            for panel,*_ in labels[label_start:]:
+                old=ground.height(panel["x"],panel["z"])
+                panel["x"]+=dx;panel["z"]+=dz
+                panel["y"]+=ground.height(panel["x"],panel["z"])-old
+        if outline is not None:
+            clearance.occupied.append(outline)
         if kind=="flagpole" and not clearance and road_area.intersects(q.buffer(.25)):
             del nav[nav_start:];continue
         for part_args in parts_to_emit:site_parts.put(*part_args,walkable=True)
@@ -596,6 +641,9 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             span=ranges.setdefault("body" if coll else "detail",[len(batch[1]),0])
             face(batch,pts,[(p[0],p[2]) for p in pts],col,mode,inds)
             span[1]+=len(inds)
+        if "catalogGeometry" in ranges:
+            catalogue.include_object(ranges["catalogGeometry"]["id"])
+            reviewed_bench_count+=1
         pinned[kind].append(q);counts[kind]+=1
         if kind in roof_types:pinned["roof"].append(q)
         address=t.get("addr:full") or " ".join(t[k] for k in ("addr:housenumber","addr:street") if t.get(k))

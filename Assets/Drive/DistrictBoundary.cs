@@ -152,6 +152,91 @@ public sealed class DistrictBoundary : MonoBehaviour
         return inside;
     }
 
+    internal RoadClipper MakeRoadClipper()=>new(rings,halfX,halfZ);
+
+    // Use the same contours as the physical wall. Row bins keep repeated
+    // street and snap tests local even on a detailed municipal outline.
+    internal sealed class RoadClipper
+    {
+        readonly Dictionary<int,List<(Vector2 a,Vector2 b)>> rows=new();
+        readonly List<float> cuts=new();
+        readonly float halfX,halfZ;
+
+        internal RoadClipper(IEnumerable<Vector2[]> rings,float halfX,float halfZ){
+            this.halfX=halfX;this.halfZ=halfZ;
+            foreach(var ring in rings)for(int i=0,j=ring.Length-1;i<ring.Length;j=i++){
+                var a=ring[j];var b=ring[i];
+                if(a.Equals(b))continue;
+                for(int row=Row(Mathf.Min(a.y,b.y));row<=Row(Mathf.Max(a.y,b.y));row++){
+                    if(!rows.TryGetValue(row,out var edges))rows[row]=edges=new();
+                    edges.Add((a,b));
+                }
+            }
+        }
+        static int Row(float z)=>Mathf.FloorToInt(z/64);
+        static double Cross(Vector2 a,Vector2 b)=>(double)a.x*b.y-(double)a.y*b.x;
+
+        internal bool Contains(Vector2 p){
+            if(Mathf.Abs(p.x)>=halfX||Mathf.Abs(p.y)>=halfZ||!rows.TryGetValue(Row(p.y),out var edges))return false;
+            bool inside=false;
+            foreach(var (a,b) in edges){
+                var edge=b-a;
+                if(p.x>=Mathf.Min(a.x,b.x)&&p.x<=Mathf.Max(a.x,b.x)&&
+                    p.y>=Mathf.Min(a.y,b.y)&&p.y<=Mathf.Max(a.y,b.y)&&
+                    Math.Abs(Cross(p-a,edge))<=.00001*edge.magnitude)return false;
+                if((a.y>p.y)!=(b.y>p.y)&&p.x<a.x+(double)(p.y-a.y)*edge.x/edge.y)inside=!inside;
+            }
+            return inside;
+        }
+
+        internal bool Covers(Vector2 a,Vector2 b){
+            return Contains(a)&&Contains(b)&&(a.Equals(b)||FindCuts(a,b)&&cuts.Count==2);
+        }
+
+        internal void Clip(Vector2 a,Vector2 b,List<(Vector2 a,Vector2 b)> spans){
+            spans.Clear();
+            float length=Vector2.Distance(a,b);
+            if(length<.001f||!FindCuts(a,b))return;
+            cuts.Sort();
+            for(int i=1;i<cuts.Count;i++){
+                float enter=cuts[i-1],leave=cuts[i];
+                if(leave<=enter||!Contains(Vector2.LerpUnclamped(a,b,(enter+leave)*.5f)))continue;
+                // Keep new dead ends slightly inside the wall and preserve the
+                // exact saved coordinate of every unchanged shared road node.
+                float inset=Mathf.Min(.05f/length,(leave-enter)*.25f);
+                var start=enter==0&&Contains(a)?a:Vector2.LerpUnclamped(a,b,enter+inset);
+                var end=leave==1&&Contains(b)?b:Vector2.LerpUnclamped(a,b,leave-inset);
+                if(!start.Equals(end)&&Contains(start)&&Contains(end))spans.Add((start,end));
+            }
+        }
+
+        bool FindCuts(Vector2 a,Vector2 b){
+            cuts.Clear();
+            float enter=0,leave=1;
+            if(!ClipAxis(a.x+halfX,b.x+halfX,2*halfX,ref enter,ref leave)||
+                !ClipAxis(a.y+halfZ,b.y+halfZ,2*halfZ,ref enter,ref leave)||enter>=leave)return false;
+            cuts.Add(enter);cuts.Add(leave);
+            var delta=b-a;
+            var first=Vector2.LerpUnclamped(a,b,enter);var last=Vector2.LerpUnclamped(a,b,leave);
+            float west=Mathf.Min(first.x,last.x),east=Mathf.Max(first.x,last.x);
+            for(int row=Row(Mathf.Min(first.y,last.y));row<=Row(Mathf.Max(first.y,last.y));row++){
+                if(!rows.TryGetValue(row,out var edges))continue;
+                foreach(var (start,end) in edges){
+                    if(Mathf.Max(start.x,end.x)<west||Mathf.Min(start.x,end.x)>east)continue;
+                    var edge=end-start;var offset=start-a;
+                    double cross=Cross(delta,edge);
+                    if(Math.Abs(cross)<1e-10)continue;
+                    double t=Cross(offset,edge)/cross,u=Cross(offset,delta)/cross;
+                    if(t>enter&&t<leave&&u>=0&&u<=1){
+                        float cut=(float)t;
+                        if(cut>enter&&cut<leave)cuts.Add(cut);
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
     static Vector2 NearestOnEdge(Vector2 point,Vector2 a,Vector2 b)
     {
         var delta=b-a;

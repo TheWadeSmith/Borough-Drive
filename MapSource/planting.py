@@ -11,10 +11,11 @@ from urllib.request import Request, urlopen
 
 import numpy as np
 from PIL import Image
-from shapely.geometry import Point, LineString, Polygon
+from shapely.geometry import Point, LineString, Polygon, box
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import nearest_points, unary_union
 from shapely.prepared import prep
+from shapely.strtree import STRtree
 
 SERVICE = "https://cicgis.org/arcgis/rest/services/LULC/chesapeakebay_landcover_20172018_v2_tif/ImageServer"
 CREDIT = "2017/18 Chesapeake Bay land cover: University of Vermont Spatial Analysis Laboratory, Chesapeake Conservancy and USGS."
@@ -35,6 +36,30 @@ def local_random(key, x, z):
 def regional_profile(origin):
     lon,lat=origin
     return -81<lon<-74.5 and 36.6<lat<43.1
+
+
+def woodland_gap_sites(fringe, established):
+    """Find widely spaced clear locations in narrow, surveyed canopy strips."""
+    if fringe.is_empty:
+        return
+    parts=[p for p in getattr(fringe,"geoms",(fringe,)) if p.geom_type=="Polygon" and p.area>=3]
+    patches=STRtree(parts)
+    trunks=STRtree([Point(x,z) for x,z in established])
+    cells=set()
+    spacing=10.0
+    for patch in parts:
+        x0,z0,x1,z1=patch.bounds
+        cells.update((i,j) for i in range(math.floor(x0/spacing),math.ceil(x1/spacing))
+                           for j in range(math.floor(z0/spacing),math.ceil(z1/spacing)))
+    for i,j in sorted(cells):
+        cell=box(i*spacing,j*spacing,(i+1)*spacing,(j+1)*spacing)
+        sites=unary_union([cell.intersection(parts[k]) for k in patches.query(cell,predicate="intersects")])
+        if sites.area<3:continue
+        nearby=trunks.query(cell,predicate="dwithin",distance=9.5)
+        if len(nearby):
+            sites=sites.difference(unary_union([trunks.geometries[k].buffer(9.5) for k in nearby]))
+        if sites.area>=3:
+            yield sites.representative_point(),f"woodland-fringe/{i}/{j}"
 
 
 def survey(source, city, origin, scale, view, *, include_woody=True):
@@ -74,7 +99,7 @@ def survey(source, city, origin, scale, view, *, include_woody=True):
         return LandCover()
 
 
-def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None):
+def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=()):
     rng=random.Random(12963)
     records=Counter()
     from surveyed_foliage import Heights
@@ -89,13 +114,15 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     if not regional and pedestrian_clearance is not None:
         mapped_blockers.append(pedestrian_clearance)
     mapped_safe=prep(view.difference(unary_union(mapped_blockers)))
+    clear_activity=unary_union(activity_surfaces)
+    activity=prep(clear_activity)
     paths=[]
     for t,refs in ways.values():
         if t.get("highway") not in ("footway","pedestrian","cycleway","path","steps"):continue
         coords=[nodes[n] for n in refs if n in nodes]
         if len(coords)>1:paths.append(LineString(coords).buffer(1.25))
     hard=[p for _,t,p in polygons if t.get("amenity")=="parking" or t.get("surface") in ("asphalt","paved","concrete","paving_stones","gravel")]
-    blocked=unary_union([roads.buffer(.5),buildings.buffer(.45),water,access,*paths,*hard])
+    blocked=unary_union([roads.buffer(.5),buildings.buffer(.45),water,access,clear_activity,*paths,*hard])
     clear_ground=view.difference(blocked)
     safe=prep(clear_ground)
     interior=prep(view.difference(blocked.buffer(1.55)))
@@ -133,6 +160,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     def tree(x,z,t,reason,identifier=None):
         q=Point(x,z);key=(math.floor(x/8),math.floor(z/8))
         identified=reason in ("mappedTrees","surveyTrees","censusTrees")
+        if identified and activity.covers(q):return
         if not (mapped_safe if identified else safe).covers(q):return
         separation=2.6 if reason=="censusTrees" else 1.1 if identified else 5.2 if reason=="canopySurveyTrees" else 7.5 if reason=="overhangEstimates" else 6.3
         for i in range(-1,2):
@@ -159,21 +187,26 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         width_ratio=r.uniform(*width_range)
         width=max(1.8,min(14,number(t.get("diameter_crown"),h*width_ratio)))
         stem=max(.11,min(.66,number(t.get("circumference"),h*.14)/math.tau))
+        footprint=q.buffer(stem,quad_segs=2)
+        if activity.intersects(footprint):return
         if regional and not (mapped_safe if identified else safe).covers(q.buffer(stem+.08)):return
         bins[key].append((x,z));records[reason]+=1
         base=h*(.26 if needle else r.uniform(.34,.46))
         near_walk=regional and walks is not None and walks.dwithin(q,width*.55)
-        if near_walk:base=max(base,2.65)
-        solid("Tree trunks",q.buffer(stem,quad_segs=2),-.10,base+h*.28,(94,79,63),22,wall_layer="District finish bark" if pedestrian_clearance is not None else None)
+        overhangs_activity=clear_activity.dwithin(q,width*.70)
+        needs_headroom=near_walk or overhangs_activity
+        if needs_headroom:base=max(base,2.65)
+        solid("Tree trunks",footprint,-.10,base+h*.28,(94,79,63),22,wall_layer="District finish bark" if pedestrian_clearance is not None else None)
         # The detailed branch mesh fades earlier than the canopy. Keep the tapered
         # central stem through the upper leaf clusters at both crown detail levels.
         branch((x,base+h*.20,z),(x,h*.91,z),stem*.72,"Tree crown supports")
         angle=r.random()*math.tau
         for j in range(5):
             a=angle+j*2.40
-            branch_start=base if near_walk else base*.75
+            branch_start=base if needs_headroom else base*.75
             branch((x,branch_start+j*h*.047,z),(x+width*.29*math.cos(a),base+h*(.18+j*.048),z+width*.29*math.sin(a)),stem*.58)
         layer="Tree canopies conifer" if needle else "Tree canopies broadleaf"
+        if regional and needle:layer+=" regional"
         fine=genus in ("fraxinus","gleditsia","sorbus","betula","larix","pinus") or (not genus and int(abs(x*3+z*7))%4==0)
         if pedestrian_clearance is not None and fine:layer+=" fine"
         crown(x,z,base,h,width*.5,layer)
@@ -340,7 +373,8 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                 identifier=f"canopy/{site.x:.2f}/{site.y:.2f}"
                 if tree(site.x,site.y,{},"smallCanopyEstimates",identifier) and locations is not None:
                     locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identifier,source="Mapped or surveyed canopy; trunk inferred"))
-        forest=prep(woodland.difference(blocked.buffer(2)))
+        woodland_core=woodland.difference(blocked.buffer(2))
+        forest=prep(woodland_core)
         left,bottom,right,top=woodland.bounds
         spacing=7.5 if regional else 9.5
         start_x=math.floor(left/spacing)*spacing if regional else left+3
@@ -356,6 +390,14 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                     if regional:
                         record.update(id=f"woodland/{gx:.2f}/{gz:.2f}",source="Mapped or surveyed woodland; individual tree inferred")
                     locations.append(record)
+        if regional and surveyed_canopy is not None and not surveyed_canopy.is_empty:
+            fringe=woodland.intersection(clear_ground).buffer(-1.1).difference(woodland_core)
+            fringe=fringe.intersection(surveyed_canopy)
+            for site,identifier in woodland_gap_sites(fringe,[p for group in bins.values() for p in group]):
+                tags={"diameter_crown":"4.6"}
+                if tree(site.x,site.y,tags,"woodlandFringeEstimates",identifier) and locations is not None:
+                    locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identifier,
+                                          source="Chesapeake canopy on a narrow woodland fringe; trunk inferred"))
     # Short, clustered blades only on vegetated ground. No per-blade scripts or colliders.
     if regional:
         x0,z0,x1,z1=view.bounds
