@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.25",
+      "title": "Downtown map rendering and saved-area progress",
+      "notes": [
+        "Survey Detail limits the time and downloads spent matching street photos so dense downtown areas can finish rendering.",
+        "Create Area now shows which lawn, frontage, or sidewalk step is running.",
+        "After a background rerender, the driving HUD tells you when to pause to validate and save the replacement."
+      ]
+    },
+    {
       "version": "1.23.24",
       "title": "Frederick streets and public spaces",
       "notes": [

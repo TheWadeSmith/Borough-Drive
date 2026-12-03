@@ -1,6 +1,7 @@
 """Terrain-following meshes for documented pedestrian and vehicle surfaces."""
 import re
 from collections import defaultdict
+from time import monotonic
 from shapely import union_all
 from shapely.geometry import LineString,Polygon
 from shapely.strtree import STRtree
@@ -170,10 +171,11 @@ def select_broom_basis(evidence,kind,slab):
     return None
 
 
-def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None,*,concrete_aprons=None,connected_aprons=None,concrete_walks=None,broom=False):
+def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None,*,concrete_aprons=None,connected_aprons=None,concrete_walks=None,broom=False,progress=None):
     drawn=Polygon();areas=defaultdict(float)
     broom_areas=defaultdict(float)
     if survey.hard.is_empty:return drawn,{}
+    last_progress=monotonic() if progress else 0.
     usable=land.difference(roads).difference(buildings)
     parking_asphalt=union_all([g for g in (reviewed_parking_asphalt,connected_aprons)
                                if g is not None and not g.is_empty])
@@ -208,6 +210,11 @@ def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewe
                 flat(("District finish "+{"Gravel":"gravel","Dirt":"earth","Decking":"boardwalk"}[material]) if material in ("Gravel","Dirt","Decking") and kind=="Walking Path" else LAYERS_3D[kind],p,.12,observed or rgb(tone),mode,True)
             areas[kind]+=sum(p.area for p in parts)
             drawn=union_all([drawn,*parts],grid_size=.025)
+            if progress:
+                now=monotonic()
+                if now-last_progress>=10.:
+                    progress(f"Finished surveyed {kind.lower()} pass · {material.lower()}")
+                    last_progress=now
     if broom_areas:
         survey.sources["broomFinishM2"]={key:round(value,1) for key,value in sorted(broom_areas.items())}
     return drawn,{key:round(value) for key,value in areas.items()}

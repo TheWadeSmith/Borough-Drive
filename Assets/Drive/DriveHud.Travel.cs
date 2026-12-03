@@ -21,12 +21,13 @@ public partial class DriveHud
 
     string AreaMenuStatus(){
         var job=CurrentAreaBuild;
-        return !job?"":job.Busy?job.Progress.Percent+"%":job.Unread?(job.Result!=null?"Area ready":"Build stopped"):"";
+        return !job?"":job.Busy?(job.Progress.AwaitingSave?"Pause to save":job.Progress.Percent+"%"):
+            job.Unread?(job.Result!=null?"Area ready":"Build stopped"):"";
     }
     void DrawAreaJobNotice(){
         var job=CurrentAreaBuild;
         if(!job||!job.Busy&&!job.Unread)return;
-        string message=job.Busy?job.Name+"  ·  "+job.Progress.Percent+"%":
+        string message=job.Busy?(job.Progress.AwaitingSave?AreaBuildProgress.PauseToSave:job.Name+"  ·  "+job.Progress.Percent+"%"):
             job.Result!=null?job.Result.name+" saved  ·  World → Create area":"Area build stopped  ·  World → Create area";
         Box(width*.5f-220,53,440,30,ink);
         Label(width*.5f-214,53,428,30,message,16,ivory,false,TextAnchor.MiddleCenter);

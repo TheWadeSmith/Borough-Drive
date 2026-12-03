@@ -203,9 +203,13 @@ sealed class AreaBuildJob : MonoBehaviour
             }
             // Preserve the previous package until its replacement can safely be
             // prepared on the title screen or with driving paused.
-            if(!verification.IsFaulted&&replacement!=null&&(session.Loading||session.Ready&&!session.Car.Paused)){
-                Progress.Advance(99,"Pause to finish verifying the rerender");
-                return;
+            if(!verification.IsFaulted&&replacement!=null){
+                if(session.Loading)return;
+                if(session.Ready&&!session.Car.Paused){
+                    if(!Progress.AwaitingSave)Progress.Advance(99,AreaBuildProgress.PauseToSave);
+                    return;
+                }
+                Progress.Advance(99,"Validating and saving the rerender");
             }
             var pending=verification.GetAwaiter().GetResult();
             verification=null;

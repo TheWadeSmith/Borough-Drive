@@ -4,8 +4,11 @@ import json
 import math
 import os
 import hashlib
+import time
 from pathlib import Path
 from functools import lru_cache
+from http.client import HTTPException
+from threading import Thread
 from urllib.parse import urlencode,urlparse
 from urllib.request import Request,urlopen,HTTPRedirectHandler,build_opener
 import ipaddress
@@ -15,7 +18,15 @@ from PIL import Image
 from shapely import get_coordinates
 from shapely.geometry import Point,LineString
 from opening_clearance import ROOF_MARGIN
+from area_progress import activity
 from shapely.strtree import STRtree
+
+# Survey Detail limits are per job. Quick Build and local imports keep their existing paths.
+SURVEY_FRAME_WIDTH=2048
+SURVEY_FRAME_BYTES=256*1024*1024
+SURVEY_FRAME_ATTEMPTS=60
+SURVEY_WALL_ATTEMPTS=240
+SURVEY_PEERS=5
 
 PAN="https://api.panoramax.xyz/api/search"
 MAP="https://graph.mapillary.com/images"
@@ -62,13 +73,87 @@ class AuthRedirect(HTTPRedirectHandler):
             raise ValueError("Unexpected provider redirect")
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
-def get(url,limit,headers=None,photo=False):
+def get(url,limit,headers=None,photo=False,*,timeout=12,deadline=None):
     req=Request(url,headers={"User-Agent":"BoroughDrive/1.16 (district builder)",**(headers or {})})
     if photo:public_image_url(url)
     open_url=build_opener(ImageRedirect()).open if photo else build_opener(AuthRedirect()).open if headers else urlopen
-    with open_url(req,timeout=12) as reply:raw=reply.read(limit+1)
+    try:
+        with open_url(req,timeout=timeout) as reply:
+            if deadline is None:
+                raw=reply.read(limit+1)
+            else:
+                raw=bytearray()
+                while len(raw)<=limit:
+                    if time.monotonic()>=deadline:raise TimeoutError("Photo response timed out")
+                    part=reply.read1(min(128*1024,limit+1-len(raw)))
+                    if not part:break
+                    raw.extend(part)
+    except HTTPException as exc:
+        raise OSError("Incomplete photo provider response") from exc
     if len(raw)>limit:raise ValueError("Oversized photo response")
     return raw
+
+
+class PhotoBudgetReached(ValueError):
+    pass
+
+
+class PhotoTransport:
+    """Let optional provider I/O expire even if DNS or HTTP teardown is stuck."""
+    def __init__(self):
+        self.timed_out=False
+
+    def read(self,url,limit,headers,photo,timeout):
+        if self.timed_out:raise PhotoBudgetReached("Photo provider deadline reached")
+        deadline=time.monotonic()+timeout
+        result=[]
+
+        def fetch():
+            try:
+                if time.monotonic()>=deadline:raise TimeoutError("Photo request timed out before starting")
+                result.append((get(url,limit,headers,photo,timeout=timeout,deadline=deadline),None))
+            except Exception as exc:
+                result.append((None,exc))
+
+        # No executor shutdown or later retry can wait for a stalled call. The
+        # daemon owns only this request and its response; the caller owns all cache writes.
+        worker=Thread(target=fetch,name="street-photo-io",daemon=True)
+        worker.start()
+        worker.join(max(0.,deadline-time.monotonic()))
+        if worker.is_alive() or time.monotonic()>=deadline:
+            self.timed_out=True
+            raise PhotoBudgetReached("Photo provider deadline reached")
+        data,error=result[0]
+        if error is not None:raise error
+        return data
+
+
+class PhotoNetwork:
+    """Bound requests and cumulative time spent in provider I/O, not time spent meshing."""
+    def __init__(self,requests,seconds,transport=None):
+        self.limit=requests
+        self.seconds=seconds
+        self.transport=transport if transport is not None else PhotoTransport()
+        self.requests=0
+        self.elapsed=0.
+
+    def exhausted(self):
+        return self.transport.timed_out or self.requests>=self.limit or self.elapsed>=self.seconds
+
+    def read(self,url,limit,headers=None,photo=False):
+        if self.exhausted():raise PhotoBudgetReached("Photo network budget reached")
+        self.requests+=1
+        start=time.monotonic()
+        timeout=min(4.,self.seconds-self.elapsed)
+        try:
+            return self.transport.read(url,limit,headers,photo,timeout)
+        finally:
+            self.elapsed+=time.monotonic()-start
+
+    def receipt(self):
+        return dict(requests=self.requests,requestLimit=self.limit,seconds=round(self.elapsed,3),
+                    timeBudgetSeconds=self.seconds,budgetReached=self.exhausted(),
+                    providerDeadlineReached=self.transport.timed_out)
 
 def panorama(item):
     p=item["properties"];intr=p.get("pers:interior_orientation") or {}
@@ -106,16 +191,19 @@ def mapillary(item):
                   roll=math.degrees(math.atan2(matrix[0,2],-matrix[1,2])))
     return dict(fov=fov,lonlat=g["coordinates"][:2],heading=angle,url=url,page="https://www.mapillary.com/app/?pKey="+item["id"],creator=user,license="CC-BY-SA-4.0",date=str(item.get("captured_at","")),provider="Mapillary",sequence=item.get("sequence",""),**pose)
 
-@lru_cache(maxsize=128)
-def sequence_info(sequence):
-    return json.loads(get("https://api.kartaview.org/2.0/sequence/"+sequence,300000))["result"]["data"]
-
-def kartaview(bounds):
+def kartaview(bounds,read=get):
     west,south,east,north=bounds.split(",")
-    found=[]
+    found=[];sequences={}
+    def sequence_info(sequence):
+        if sequence not in sequences:
+            sequences[sequence]=json.loads(read("https://api.kartaview.org/2.0/sequence/"+sequence,300000))["result"]["data"]
+        return sequences[sequence]
     for page in range(1,9):
         args=dict(nwLat=north,nwLng=west,seLat=south,seLng=east,itemsPerPage=80,page=page)
-        data=json.loads(get("https://api.kartaview.org/2.0/photo/?"+urlencode(args),5_000_000))["result"]
+        try:
+            data=json.loads(read("https://api.kartaview.org/2.0/photo/?"+urlencode(args),5_000_000))["result"]
+        except PhotoBudgetReached:
+            return found
         for row in data["data"]:
             try:
                 if row.get("visibility")!="public" or row.get("heading") is None:continue
@@ -133,12 +221,13 @@ def kartaview(bounds):
                 if not author or not url:continue
                 found.append(dict(lonlat=(float(row["lng"]),float(row["lat"])),heading=float(row["heading"]),fov=fov,
                     url=url,page="https://api.kartaview.org/2.0/photo/"+ident,creator="KartaView contributor "+str(author),
-                    license="CC-BY-SA-4.0",date=row.get("shotDate",""),provider="KartaView"))
+                    license="CC-BY-SA-4.0",date=row.get("shotDate",""),provider="KartaView",sequence=seq))
+            except PhotoBudgetReached:return found
             except (TypeError,ValueError,KeyError):continue
         if not data.get("hasMoreData") or not data["data"]:break
     return found
 
-def discover(bounds):
+def discover(bounds,read=get,pages=12):
     cameras=[];status={}
     sources=[("Panoramax",PAN,{"bbox":bounds,"limit":100},None,"features",panorama)]
     token=os.environ.get("MAPILLARY_ACCESS_TOKEN")
@@ -152,9 +241,9 @@ def discover(bounds):
         count=0
         try:
             url=endpoint+"?"+urlencode(params);seen=set()
-            for _ in range(12):
+            for _ in range(pages):
                 if url in seen:break
-                seen.add(url);response=json.loads(get(url,12_000_000,headers))
+                seen.add(url);response=json.loads(read(url,12_000_000,headers))
                 for item in response[field]:
                     try:cam=parse(item)
                     except (TypeError,ValueError,KeyError):continue
@@ -167,6 +256,8 @@ def discover(bounds):
                     url=next((link["href"] for link in response["links"] if link["rel"]=="next"),"")
                     if not url.startswith(PAN+"?"):break
             status[name]={"eligibleViews":count}
+        except PhotoBudgetReached:
+            status[name]={"eligibleViews":count,"state":"budget reached"}
         except (OSError,ValueError,KeyError) as exc:
             status[name]={"eligibleViews":count,"state":"unavailable","reason":type(exc).__name__}
     if token:
@@ -174,19 +265,21 @@ def discover(bounds):
         new=0
         try:
             existing={c["page"].split("pKey=")[-1] for c in cameras if c["provider"]=="Mapillary"}
-            ids=[i for i in image_ids(bounds,token,get) if i not in existing]
+            ids=[i for i in image_ids(bounds,token,read) if i not in existing]
             for offset in range(0,len(ids),40):
                 args={"image_ids":",".join(ids[offset:offset+40]),"fields":fields}
-                batch=json.loads(get(MAP+"?"+urlencode(args),4_000_000,{"Authorization":"OAuth "+token}))
+                batch=json.loads(read(MAP+"?"+urlencode(args),4_000_000,{"Authorization":"OAuth "+token}))
                 for item in batch["data"]:
                     try:camera=mapillary(item)
                     except (TypeError,ValueError,KeyError):continue
                     if camera:cameras.append(camera);new+=1
             status["Mapillary coverage tiles"]={"additionalViews":new}
+        except PhotoBudgetReached:
+            status["Mapillary coverage tiles"]={"additionalViews":new,"state":"budget reached"}
         except (OSError,ValueError,KeyError) as exc:
             status["Mapillary coverage tiles"]={"additionalViews":new,"state":"unavailable","reason":type(exc).__name__}
     try:
-        other=kartaview(bounds);cameras.extend(other);status["KartaView"]={"eligibleViews":len(other)}
+        other=kartaview(bounds,read);cameras.extend(other);status["KartaView"]={"eligibleViews":len(other)}
     except (OSError,ValueError,KeyError) as exc:
         status["KartaView"]={"state":"unavailable","reason":type(exc).__name__}
     return cameras,status
@@ -230,16 +323,41 @@ def quick_panoramas(bounds,origin,scale):
                      "selectedViews":len(selected),"scope":"bounded Quick Build survey"}}
 
 
+def wall_pixels(a,b,camera,cam,image_width):
+    angle_a,angle_b=(math.atan2(t[0]-camera.x,t[1]-camera.y) for t in (a,b))
+    span=abs(math.remainder(angle_b-angle_a,math.tau))
+    return span*image_width/math.radians(cam["fov"])
+
+
 class FacadePhotos:
-    def __init__(self,buildings,origin,scale,ground,bounds,quick=False):
+    def __init__(self,buildings,origin,scale,ground,bounds,quick=False,*,survey_detail=False):
         self.quick=quick
+        self.survey_detail=survey_detail and os.environ.get("BOROUGH_PHOTO_SOURCES")!="local"
+        if self.survey_detail:
+            transport=PhotoTransport()
+            self.discovery_network=PhotoNetwork(32,22.,transport)
+            self.image_network=PhotoNetwork(60,40.,transport)
+            self.frames={}
+            self.frame_bytes=0
+            self.wall_attempts=0
+            self.registrations=0
+            self.matches=0
+            self.legacy_loads=0
+            self.budget_noted=False
         self.photos=[];self.status={};self.ground=ground;self.rows=[]
         self.solids=STRtree([b[2] for b in buildings])
         self.cache=None;self.attempts=0
         self.blocks={}
         if bounds:
             if os.environ.get("BOROUGH_PHOTO_SOURCES")!="local":
-                self.photos,self.status=quick_panoramas(bounds,origin,scale) if quick else discover(bounds)
+                if quick:
+                    self.photos,self.status=quick_panoramas(bounds,origin,scale)
+                elif self.survey_detail:
+                    activity("Looking for licensed street photographs")
+                    self.photos,self.status=discover(bounds,self.discovery_network.read,pages=4)
+                    activity(f"Found {len(self.photos)} eligible online street views")
+                else:
+                    self.photos,self.status=discover(bounds)
             photo_dir=os.environ.get("BOROUGH_SURVEY_PHOTOS")
             if photo_dir:
                 from survey_camera import local_photos
@@ -250,16 +368,74 @@ class FacadePhotos:
                 key=photo["page"] if photo.get("provider")!="Local survey" else str(photo.get("local") or photo["page"])
                 unique.setdefault(key,photo)
             self.photos=list(unique.values())
+            self.has_local=any("local" in photo for photo in self.photos)
             if self.photos:
                 import cv2
                 cv2.setNumThreads(min(4,cv2.getNumThreads()))
             job=os.environ.get("BOROUGH_AREA_JOB")
             if job:
-                self.cache=Path(job)/"PhotoCache";self.cache.mkdir(exist_ok=True)
+                path=Path(job)/"PhotoCache"
+                if not self.survey_detail:path.mkdir(exist_ok=True)
+                if path.is_dir():self.cache=path
         self.points=STRtree([Point((p["lonlat"][0]-origin[0])*scale[0],(p["lonlat"][1]-origin[1])*scale[1]) for p in self.photos])
 
-    @lru_cache(maxsize=14)
     def pixels(self,index):
+        if self.survey_detail and "local" not in self.photos[index]:
+            return self.survey_pixels(index)
+        return self.legacy_pixels(index)
+
+    def survey_available(self,index):
+        if "local" in self.photos[index]:return True
+        if self.wall_attempts>=SURVEY_WALL_ATTEMPTS:return False
+        return self.frame_available(index)
+
+    def frame_available(self,index):
+        if index in self.frames:return self.frames[index] is not None
+        return (len(self.frames)<SURVEY_FRAME_ATTEMPTS and self.frame_bytes<SURVEY_FRAME_BYTES
+                and (self.cache is not None or not self.image_network.exhausted()))
+
+    def survey_progress(self):
+        activity(f"Survey photos: {sum(image is not None for image in self.frames.values())} frames loaded, "
+                 f"{self.registrations} registrations, {self.matches} matched walls")
+
+    def survey_pixels(self,index):
+        """Admit each online frame at most once, including unsuccessful admissions."""
+        if index in self.frames:return self.frames[index]
+        if not self.frame_available(index):return None
+        self.frames[index]=None
+        cam=self.photos[index]
+        def decode(source):
+            with Image.open(source) as image:
+                w,h=image.size
+                if w<800 or w*h>100_000_000:return None
+                if cam["fov"]==360:
+                    if abs(w/h-2)>.03:return None
+                elif w<h:return None
+                target=(SURVEY_FRAME_WIDTH,max(1,round(SURVEY_FRAME_WIDTH*h/w)))
+                pixels=min(w,target[0])*min(h,target[1])
+                if self.frame_bytes+3*pixels>SURVEY_FRAME_BYTES:
+                    raise PhotoBudgetReached("Decoded street photograph exceeds remaining memory")
+                image.draft("RGB",target)
+                image.thumbnail(target,Image.Resampling.LANCZOS,reducing_gap=2.)
+                return np.asarray(image if image.mode=="RGB" else image.convert("RGB"))
+        rgb=None
+        if self.cache:
+            path=self.cache/(hashlib.sha256(cam["page"].encode()).hexdigest()+".jpg")
+            try:rgb=decode(path)
+            except PhotoBudgetReached:return None
+            except (OSError,ValueError,Image.DecompressionBombError):pass
+            if rgb is not None:self.legacy_loads+=1
+        if rgb is None and not self.image_network.exhausted():
+            try:rgb=decode(io.BytesIO(self.image_network.read(cam["url"],8_000_000,photo=True)))
+            except (OSError,ValueError,Image.DecompressionBombError):pass
+        if rgb is not None:
+            self.frames[index]=rgb
+            self.frame_bytes+=rgb.nbytes
+        if len(self.frames)%8==0:self.survey_progress()
+        return rgb
+
+    @lru_cache(maxsize=14)
+    def legacy_pixels(self,index):
         try:
             cam=self.photos[index]
             if "local" in cam:
@@ -383,21 +559,31 @@ class FacadePhotos:
     def wall(self,building,edges,top,base,partial=False,low=.24,whole_wall=None,blockers=None,excluded_eyes=(),*,roof_top=None):
         limit=96 if self.quick else 2400
         if not self.photos or len(self.rows)>=(24 if self.quick else 550) or self.attempts>=limit:return
+        if self.survey_detail and not self.budget_noted and self.wall_attempts>=SURVEY_WALL_ATTEMPTS:
+            self.budget_noted=True
+            activity("Online street photo survey reached its work limit; continuing district geometry")
+        bounded=self.survey_detail
+        if bounded and self.wall_attempts>=SURVEY_WALL_ATTEMPTS and not self.has_local:return
         candidates=[]
         for (a,b),(front,party) in edges.items():
             length=math.dist(a,b)
             if not front or party or length<3.8:continue
             a=np.asarray(a);b=np.asarray(b);mid=(a+b)/2;nx,nz=(b[1]-a[1])/length,(a[0]-b[0])/length
             for idx in self.points.query(Point(mid),predicate="dwithin",distance=42):
+                cam=self.photos[idx]
+                if bounded and not self.survey_available(idx):continue
                 camera=self.points.geometries[idx];delta=np.array((camera.x,camera.y))-mid;distance=np.linalg.norm(delta)
                 offset=delta[0]*nx+delta[1]*nz
                 close_panorama=self.quick and self.photos[idx]["fov"]==360
                 if close_panorama:
                     if offset<1.65 or offset/distance<.28 or distance/length>2.7:continue
                 elif distance<4 or offset/distance<(.40 if partial else .64) or distance/length>(6.5 if partial else 4.):continue
+                if bounded:
+                    edge_top=top(a,b) if callable(top) else top
+                    if edge_top-low<2.15:continue
+                    if "local" not in cam and wall_pixels(a,b,camera,cam,SURVEY_FRAME_WIDTH)<60:continue
                 solids=self.solids if blockers is None else blockers
                 rays=[LineString([(camera.x,camera.y),tuple(a+(b-a)*t+np.array((nx,nz))*.35)]) for t in (.12,.5,.88)]
-                cam=self.photos[idx]
                 crop_low=low
                 if roof_top is None:
                     if any(len(solids.query(ray,predicate="intersects")) for ray in rays):continue
@@ -418,37 +604,63 @@ class FacadePhotos:
         primary=[item for item in ranked if all(self.points.geometries[item[1]].distance(previous)>2.8 for previous in excluded_eyes)]
         for _,idx,a,b,nx,nz,lo in primary[:12]:
             if self.attempts>=limit:return
-            pix=self.pixels(idx)
-            if pix is None:continue
             camera=self.points.geometries[idx];cam=self.photos[idx];length=math.dist(a,b)
             edge_top=top(a,b) if callable(top) else top
             h=edge_top-lo
             if h<2.15:continue
+            def support_candidates():
+                other=[]
+                max_baseline=min(18.,length*1.7)
+                for _,j,aa,bb,_,_,peer_low in ranked:
+                    if j==idx or peer_low>lo+.001:continue
+                    if not (np.array_equal(a,aa) and np.array_equal(b,bb)):continue
+                    peer=self.points.geometries[j]
+                    distance=peer.distance(camera)
+                    if not 1.<=distance<=max_baseline:continue
+                    if bounded:
+                        if not self.survey_available(j) or self.photos[j]["page"]==cam["page"]:continue
+                        along=((peer.x-camera.x)*(b[0]-a[0])+(peer.y-camera.y)*(b[1]-a[1]))/length
+                        if abs(along)<1.:continue
+                    if self.quick and cam.get("sequence") and self.photos[j].get("sequence")!=cam["sequence"]:continue
+                    other.append((j,distance))
+                other.sort(key=lambda item:(self.photos[item[0]].get("sequence")!=cam.get("sequence"),
+                                            abs(item[1]-4.5),item[0] if bounded else 0))
+                return [j for j,_ in other[:SURVEY_PEERS if bounded else 8]]
+            needed_peers=2 if partial else 1
+            if bounded:
+                if not self.survey_available(idx):continue
+                peers=support_candidates()
+                if len(peers)<needed_peers:continue
+                if "local" not in cam or any("local" not in self.photos[j] for j in peers):
+                    self.wall_attempts+=1
+                    if self.wall_attempts%24==0:self.survey_progress()
+            pix=self.pixels(idx)
+            if pix is None or wall_pixels(a,b,camera,cam,pix.shape[1])<60:continue
             def make_view(index,image):
                 c=self.points.geometries[index];meta=self.photos[index]
                 eye=np.array((c.x,self.ground.measured_height(c.x,c.y)+meta.get("eyeHeight",1.9),c.y))
                 return WallView(image,meta,eye,a,b,base+lo,h)
-            angle=np.unwrap([math.atan2(t[0]-camera.x,t[1]-camera.y) for t in (a,b)])
-            if abs(angle[1]-angle[0])*pix.shape[1]/math.radians(cam["fov"])<60:continue
             view=make_view(idx,pix);crop=view.sample(W,H)
             if crop is None:continue
             self.attempts+=1
             red,green,blue=crop.astype(float).transpose(2,0,1)
             occlusion=((green>red*1.16)&(green>blue*1.12))|((blue>red*1.28)&(blue>green*1.08)&(blue>160))
             if occlusion.mean()>.28 or crop.std(axis=(0,1)).mean()<14:continue
-            mid=(a+b)/2
+            if not bounded:peers=support_candidates()
             def supporting_views():
-                other=[j for _,j,aa,bb,_,_,peer_low in ranked if j!=idx and peer_low<=lo+.001 and 1.<=self.points.geometries[j].distance(camera)<=min(18.,length*1.7) and np.array_equal(a,aa) and np.array_equal(b,bb)]
-                if self.quick and cam.get("sequence"):
-                    other=[j for j in other if self.photos[j].get("sequence")==cam["sequence"]]
-                other.sort(key=lambda j:(self.photos[j].get("sequence")!=cam.get("sequence"),abs(self.points.geometries[j].distance(camera)-4.5)))
-                for j in other[:8]:
-                    if self.photos[j]["page"]==cam["page"] or self.points.geometries[j].distance(camera)<1.:continue
+                for j in peers:
+                    if self.photos[j]["page"]==cam["page"]:continue
                     image=self.pixels(j)
                     if image is not None:
                         v=make_view(j,image);sample=v.sample(W,H)
                         if sample is not None:yield v,sample
-            model=recover(view,crop,supporting_views(),projected_registration=self.quick)
+            views=supporting_views()
+            if bounded:
+                views=list(views)
+                if len(views)<needed_peers:continue
+                self.registrations+=1
+                if self.registrations%8==0:self.survey_progress()
+            model=recover(view,crop,views,projected_registration=self.quick)
             if model is None or partial and len(model["sources"])<2:continue
             view,crop=model["view"],model["photo"]
             # Mask foreground objects in the original frame, before perspective
@@ -507,10 +719,21 @@ class FacadePhotos:
                 mask_view=WallView(self.blocked(idx),cam,view.eye,view.a,view.a+view.span,view.base,h)
             info["parts"]=survey(view,model["peer"],full_edge,base+(lo if roof_top else .16),base+full_height,mask_view)
             self.rows.append((sign,building,info))
+            if bounded:
+                self.matches+=1
+                if self.matches==1:self.survey_progress()
             return (tuple(a),tuple(b)),cam["page"]
 
     def save(self,source,facades):
         report=dict(providers=self.status,referenceSections=len(self.rows),reconstructedFacades=facades,
                     adaptation="Camera references for modeled elevations. The renderer uses game materials.",
                     photos=[dict(building=b,licenseURL=LICENSES.get(c["license"],""),**c) for _,b,c in self.rows])
+        if self.survey_detail:
+            report["surveyWork"]=dict(discovery=self.discovery_network.receipt(),images=self.image_network.receipt(),
+                frameAttempts=len(self.frames),frameAttemptLimit=SURVEY_FRAME_ATTEMPTS,
+                retainedFrames=sum(image is not None for image in self.frames.values()),
+                jobCacheReads=self.legacy_loads,retainedRGBBytes=self.frame_bytes,retainedRGBLimit=SURVEY_FRAME_BYTES,
+                onlineWallAttempts=self.wall_attempts,onlineWallAttemptLimit=SURVEY_WALL_ATTEMPTS,
+                registrations=self.registrations,matchedWalls=self.matches,
+                coverage="Only corroborated observations are emitted; other walls use the existing building rules.")
         (source/"facade-photos.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf8")

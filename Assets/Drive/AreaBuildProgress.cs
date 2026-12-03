@@ -19,6 +19,8 @@ sealed class AreaBuildProgress
     public bool Finished {get;private set;}
     public bool Failed {get;private set;}
     public string Stage {get;private set;}
+    public const string PauseToSave="Map rendered · Pause to save";
+    public bool AwaitingSave=>Stage==PauseToSave;
     public string Diagnostic {get;private set;}
     public int Elapsed=>(int)clock.Elapsed.TotalSeconds;
     public int StageAge=>(int)(clock.Elapsed.TotalSeconds-lastStageTime);
@@ -74,6 +76,7 @@ sealed class AreaBuildProgress
     public string Estimate(){
         if(Finished)return "Ready to drive";
         if(Failed)return "Build stopped";
+        if(AwaitingSave)return "Save starts when you pause";
         double left=expectedSeconds*(1-Percent*.01)-(clock.Elapsed.TotalSeconds-lastStageTime);
         if(left<1)return Percent>=94?"Finishing up":"Updating estimate…";
         int rounded=(int)Math.Ceiling(left/(left>60?15:5))*(left>60?15:5);

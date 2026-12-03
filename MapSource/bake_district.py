@@ -23,7 +23,7 @@ from shapely import constrained_delaunay_triangles,make_valid,union_all,differen
 from shapely.geometry import LineString, Point, Polygon, MultiPolygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
-from area_progress import stage
+from area_progress import activity, stage
 from street_markings import dividers
 from town_surface_details import FINISH_TAG, BROOM_SUFFIX, CAST_SUFFIX, connected_parking_aprons, paint_wear, bake_walk_details, concrete_kerbs, concrete_kerb_fit
 from elevation import Ground,RELIEF_SCALE
@@ -740,6 +740,7 @@ if custom:
         remaining = remaining.difference(apron_seams)
         for p in pieces(apron_seams,"Polygon"):
             flat("Paved lots",p,.115,rgb("5e6060"),4,True)
+    stage(52,"Tracing lawn and frontage margins")
     open_lawns=union_all([p for _,t,p in all_polys
                           if t.get("leisure") in ("park","recreation_ground") and not t.get("surface")
                           and t.get("layer","0") in ("","0")],grid_size=.025)
@@ -782,12 +783,14 @@ from fuel_station_evidence import reviewed_forecourt_asphalt
 reviewed_asphalt=reviewed_forecourt_asphalt(fuel_sites,buildings,ORIGIN,SCALE,lot_pavement.unspecified_parking)
 concrete_aprons=[]
 concrete_walks=[]
+if custom:stage(52,"Meshing surveyed sidewalks and paving")
 survey_surfaces,survey_areas=draw_surfaces(surveys,land,surface_roads,building_union,flat,pieces,rgb,ground_photo,
                                         reviewed_parking_asphalt=reviewed_asphalt,
                                         concrete_aprons=concrete_aprons if custom else None,
                                         connected_aprons=matched_aprons if custom else None,
                                         concrete_walks=concrete_walks if custom else None,
-                                        broom=bool(custom and custom.get("countryCode")=="US"))
+                                        broom=bool(custom and custom.get("countryCode")=="US"),
+                                        progress=activity if custom else None)
 already=survey_surfaces
 for (mode,tint),mapped_surface in lot_pavement.groups.items():
     geom=mapped_surface.intersection(sidewalk).difference(building_union).difference(already)
@@ -806,6 +809,7 @@ for mode in (12,11,5):
         flat("Mapped paving",p,.152,rgb({12:"82827c",11:"a36f58",5:"bcb9ac"}[mode]),mode,False)
     already=already.union(geom)
 
+if custom:stage(52,"Preparing storefronts and building access")
 stone=["dfc6a3","d3bfaa","c6bbad","dbc8b3","cab599","d4c6b4"]
 brick=["c08468","b77a60","c6967e","c99d82","b58d76"]
 glass=["a2b4b9","abbfc2","a2b6bf","b0bdc4"]
@@ -984,7 +988,8 @@ elif not custom and (os.environ.get("BOROUGH_SURVEY_PHOTOS") or os.environ.get("
     photo_bounds=",".join(str(value) for value in (ORIGIN[0]-(HX+80)/SCALE[0],ORIGIN[1]-(HZ+80)/SCALE[1],
                                                   ORIGIN[0]+(HX+80)/SCALE[0],ORIGIN[1]+(HZ+80)/SCALE[1]))
 if custom:stage(54,"Registering street photographs")
-photos=FacadePhotos(buildings,ORIGIN,SCALE,ground,photo_bounds,quick=quick_photos)
+photos=FacadePhotos(buildings,ORIGIN,SCALE,ground,photo_bounds,quick=quick_photos,
+                    survey_detail=bool(custom and not quick_photos))
 from reference_fronts import elevations,build as reference_front
 from captioned_fronts import discover as discover_captioned_fronts, apply as apply_captioned_front
 if custom:stage(55,"Checking address-captioned street photographs")
@@ -2552,7 +2557,6 @@ if custom:
     control=ground.check_control(source/"ground-control.npz",ORIGIN,SCALE,PLAY)
     if control:
         data["elevationCheck"]=control
-        from area_progress import activity
         activity(f"Terrain checked against {control['points']} ground returns · median absolute difference {control['medianAbsoluteErrorMetres']:.2f} m")
 if custom:
     styles=list(architecture.values())
