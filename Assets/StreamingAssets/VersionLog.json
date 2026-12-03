@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "version": "1.23.40",
+      "title": "Smoother pavement lighting",
+      "notes": [
+        "Gradually sloping roads and sidewalks now share consistent lighting across mesh joins. Dropped curbs keep their ramp shape."
+      ]
+    },
+    {
       "version": "1.23.39",
       "title": "U.S. road markings",
       "notes": [

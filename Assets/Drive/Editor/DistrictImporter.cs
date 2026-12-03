@@ -6,7 +6,7 @@ using UnityEditor.AssetImporters;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-[ScriptedImporter(24,"borough")]
+[ScriptedImporter(25,"borough")]
 public class DistrictImporter : ScriptedImporter
 {
     public override void OnImportAsset(AssetImportContext ctx)

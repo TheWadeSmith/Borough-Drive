@@ -81,6 +81,44 @@ public static class DistrictGeometry
             if((uint)triangles[i]>=(uint)positions.Length)throw new InvalidDataException("Invalid district vertex index");
     }
 
+    static Vector3 TerrainNormal(DistrictGround ground, Vector3 vertex, float spacing)
+    {
+        return new Vector3(ground.Height(vertex.x-spacing,vertex.z)-ground.Height(vertex.x+spacing,vertex.z),2*spacing,
+            ground.Height(vertex.x,vertex.z-spacing)-ground.Height(vertex.x,vertex.z+spacing)).normalized;
+    }
+
+    internal static bool GroundPavementOffset(string title, out float offset)
+    {
+        // Only at-grade tops emitted against the shared height grid.
+        offset=-.025f;
+        if(title.StartsWith("Road bed [",StringComparison.Ordinal))return true;
+        offset=.12f;
+        return title.StartsWith("Sidewalks [",StringComparison.Ordinal) ||
+            title.StartsWith("Sidewalks (survey) [",StringComparison.Ordinal) ||
+            title.StartsWith("Sidewalks (survey) / broomconcrete [",StringComparison.Ordinal);
+    }
+
+    internal static void SmoothGroundPavement(DistrictGround ground, float offset,
+        Vector3[] positions, int[] triangles, Vector3[] normals)
+    {
+        // A sidewalk tile can also contain a fitted entrance or a level landing.
+        // Keep the existing normals of any triangle that leaves the ordinary slab.
+        const float heightTolerance=.004f;
+        var atGrade=new bool[positions.Length];
+        var authored=new bool[positions.Length];
+        for(int i=0;i<positions.Length;i++){
+            var p=positions[i];
+            atGrade[i]=Mathf.Abs(p.y-ground.Height(p.x,p.z)-offset)<=heightTolerance;
+        }
+        for(int i=0;i<triangles.Length;i+=3){
+            int a=triangles[i],b=triangles[i+1],c=triangles[i+2];
+            if(!atGrade[a]||!atGrade[b]||!atGrade[c])authored[a]=authored[b]=authored[c]=true;
+        }
+        float spacing=Mathf.Max(1,ground.step*.5f);
+        for(int i=0;i<positions.Length;i++)
+            if(atGrade[i]&&!authored[i])normals[i]=TerrainNormal(ground,positions[i],spacing);
+    }
+
     public static void Build(BinaryReader file, GameObject root, DistrictData map, Material material, Material foliage,
         System.Action<string,Object> save, System.Action<Mesh> prepareCollision, System.Func<string,Texture2D> atlas, Shader signShader, Shader glassShader, Shader landmarkShader, System.Func<string,Texture2D> landmarkTexture, long? meshLength=null, Texture2D coniferTexture=null)
     {
@@ -150,12 +188,14 @@ public static class DistrictGeometry
             if(lawnEdge||title.StartsWith("Gardens [")||title.StartsWith("Woodland ground [")||title.StartsWith("Shrub beds [")||title.StartsWith("Unclassified ground [")||title.StartsWith("Coastal ground [")){
                 var smooth=new Vector3[pos.Length];
                 float d=Mathf.Max(1,map.ground.step*.5f);
-                for(int j=0;j<pos.Length;j++){
-                    var v=pos[j];
-                    smooth[j]=new Vector3(map.ground.Height(v.x-d,v.z)-map.ground.Height(v.x+d,v.z),2*d,
-                        map.ground.Height(v.x,v.z-d)-map.ground.Height(v.x,v.z+d)).normalized;
-                }
+                for(int j=0;j<pos.Length;j++)smooth[j]=TerrainNormal(map.ground,pos[j],d);
                 mesh.normals=smooth;
+            }else if(GroundPavementOffset(title,out float offset) && map.ground?.values!=null &&
+                map.ground.cols>=2 && map.ground.rows>=2 && map.ground.step>0 &&
+                map.ground.values.LongLength==(long)map.ground.cols*map.ground.rows){
+                var normals=mesh.normals;
+                SmoothGroundPavement(map.ground,offset,pos,triangles,normals);
+                mesh.normals=normals;
             }
             if(title.StartsWith("Street furniture"))SmoothCurves(mesh,pos,colors);
             bool tree=title.StartsWith("Tree canopies")||title.StartsWith("Shrub crowns");

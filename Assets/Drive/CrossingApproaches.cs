@@ -99,19 +99,24 @@ public sealed class CrossingApproaches : MonoBehaviour
         if(uv.Length!=pos.Length||colors.Length!=pos.Length||normals.Length!=pos.Length)return;
         var vertices=new List<Vector3>(pos);var ns=new List<Vector3>(normals);var tex=new List<Vector2>(uv);var col=new List<Color32>(colors);
         var indices=mesh.triangles;var faces=new List<int>(indices.Length);bool changed=false;
+        bool hasTangents=mesh.HasVertexAttribute(VertexAttribute.Tangent);
+        bool preserveNormals=hasTangents&&DistrictGeometry.GroundPavementOffset(tile.name,out _);
+        var reshaped=preserveNormals?new List<(int first,int count)>():null;
         Vertex V(int i)=>new Vertex{p=pos[i],n=normals[i],uv=uv[i],color=colors[i]};
         void Emit(List<Vertex> polygon,Ramp site,bool lower){
             if(polygon.Count<3)return;
-            int first=vertices.Count;
+            int first=vertices.Count;bool moved=false;
             foreach(var v in polygon){
                 var p=v.p;
                 if(lower){
                     // Both warning surfaces follow the .12 m slab, preserving their relief.
                     float slabHeight=tactile ? .12f : p.y-ground.Height(p.x,p.z);
                     p.y-=RampDrop(slabHeight,site.Local(p));
+                    moved|=p.y!=v.p.y;
                 }
                 vertices.Add(p);tex.Add(v.uv);ns.Add(v.n);col.Add(v.color);
             }
+            if(moved)reshaped?.Add((first,polygon.Count));
             for(int k=1;k+1<polygon.Count;k++){faces.Add(first);faces.Add(first+k);faces.Add(first+k+1);}
         }
         for(int i=0;i<indices.Length;i+=3){
@@ -149,9 +154,17 @@ public sealed class CrossingApproaches : MonoBehaviour
         }
         if(!changed)return;
         var result=new Mesh{name=mesh.name+" · dropped kerbs",indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};
-        result.SetVertices(vertices);result.SetNormals(ns);result.SetUVs(0,tex);result.SetColors(col);result.SetTriangles(faces,0);
-        if(mesh.HasVertexAttribute(VertexAttribute.Tangent)){
+        result.SetVertices(vertices);result.SetUVs(0,tex);result.SetColors(col);result.SetTriangles(faces,0);
+        if(reshaped!=null&&reshaped.Count>0){
             result.RecalculateNormals();
+            var rampNormals=result.normals;
+            // Cut polygons own their vertices. Keep the loaded or interpolated normals on pavement that did not move.
+            foreach(var (first,count) in reshaped)
+                for(int i=first;i<first+count;i++)ns[i]=rampNormals[i];
+        }
+        result.SetNormals(ns);
+        if(hasTangents){
+            if(!preserveNormals)result.RecalculateNormals();
             result.RecalculateTangents();
         }
         tile.sharedMesh=result;var collider=tile.GetComponent<MeshCollider>();if(collider)collider.sharedMesh=result;
