@@ -250,7 +250,7 @@ class Frontages:
         return False,party
 
     def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=(),*,infer_ground_windows=True,wall_finish=None,
-              shop_grades=None,ground=None,inferred_front=None,inferred_entry=None,absolute_face=None,edge_face=None,wall_datum=None):
+              shop_grades=None,ground=None,inferred_front=None,inferred_entry=None,absolute_face=None,edge_face=None,wall_datum=None,fascia_openings=None):
         ring=list(orient(poly,1).exterior.coords)
         if landmark in ("citizens","square","acnb","jeweler"):
             ring=list(orient(poly.simplify(.17,preserve_topology=True),1).exterior.coords)
@@ -503,7 +503,13 @@ class Frontages:
 
                 def wall_box(l,r,lo,hi,d,tint,material,*,datum=None):
                     box(l,r,lo,hi,d,tint,back=-.36,material=material,field=field,datum=datum)
-                wall_box(.01,length-.01,top-.24,top,.14,wall_tint,cladding)
+                fascia=(.01,length-.01,top-.24,top)
+                if fascia_openings and (a,b) in fascia_openings:
+                    # The raised stock band would sit in front of the documented panes.
+                    for l,r,lo,hi in clearance.cut_portals(fascia,fascia_openings[(a,b)]):
+                        wall_box(l,r,lo,hi,.14,wall_tint,cladding)
+                else:
+                    wall_box(*fascia,.14,wall_tint,cladding)
                 if (a,b) in display_fronts:bays=[]
                 for left,right,portal in bays:
                     door=portal is not None

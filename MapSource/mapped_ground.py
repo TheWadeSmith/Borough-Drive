@@ -295,6 +295,55 @@ def fountain_apron(remaining, public_open, basins, impervious, protected, cover)
     return cover.path_surface(evidence,verify_mineral=True).intersection(evidence)
 
 
+def fountain_apron_fringe(remaining, apron, public_open, basins, impervious, water, protected, cover):
+    """Reassign thin, corroborated hardscape along existing basin aprons."""
+    if cover.nir is None or any(g.is_empty for g in (apron, remaining, public_open, impervious)):
+        return Polygon()
+
+    def polygon_support(shape):
+        # Overlay contacts can leave lines and points beside true surface area.
+        return shape if shape.geom_type in ("Polygon", "MultiPolygon") else shape.buffer(0)
+
+    apron, impervious, water = map(polygon_support, (apron, impervious, water))
+    if apron.is_empty or impervious.is_empty:
+        return Polygon()
+    # Tie candidates to already emitted apron paving beside a basin or bank.
+    reach = .60
+    margin = apron.buffer(reach)
+    bank_reach = .50
+    sites = polygon_support(basins).buffer(reach)
+    if not water.is_empty:
+        shore = polygon_support(water.intersection(margin.envelope.buffer(bank_reach)))
+        if not shore.is_empty:
+            sites = sites.union(shore.buffer(bank_reach))
+    if sites.is_empty:
+        return Polygon()
+    edge = polygon_support(margin.intersection(sites))
+    if edge.is_empty:
+        return Polygon()
+    # The older two-metre classification is vectorized from cell centers.
+    # Allow a quarter metre at its edge, within the narrow recent survey window.
+    survey = polygon_support(impervious.intersection(edge.envelope.buffer(.26)))
+    if survey.is_empty:
+        return Polygon()
+    exposed = polygon_support(remaining)
+    for support in (edge, polygon_support(public_open), survey.buffer(.25)):
+        if exposed.is_empty or support.is_empty:
+            return Polygon()
+        exposed = polygon_support(exposed.intersection(support))
+    for mask in (water,*protected):
+        mask = polygon_support(mask)
+        if not mask.is_empty and not exposed.disjoint(mask):
+            exposed = polygon_support(exposed.difference(mask))
+    if exposed.is_empty:
+        return Polygon()
+    # Query neighbouring NAIP cells for subpixel strips and clip back to the eligible area.
+    sample = polygon_support(cover.path_surface(exposed.buffer(.72 * max(cover.dx,cover.dz)), verify_mineral=True))
+    if sample.is_empty:
+        return Polygon()
+    return polygon_support(exposed.intersection(sample))
+
+
 def frontage_hardscape(remaining, measured_walk, impervious, cover):
     """Finish corroborated hard margins without tagging them as sidewalk or a specific paving material."""
     if remaining.is_empty or measured_walk.is_empty or impervious.is_empty or cover.rgb is None:

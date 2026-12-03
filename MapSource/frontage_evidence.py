@@ -21,7 +21,8 @@ def catalog(path):
 class FrontageIndex:
     def __init__(self,origin,scale,buildings,roads,places,city,source,extent):
         self.records=defaultdict(list)
-        self.opening_surveys={entry["way"]:entry for entry in catalog(DATA/"street-openings.json")}
+        self.opening_surveys={(entry["feature"] if "feature" in entry else entry["way"]):entry
+                              for entry in catalog(DATA/"street-openings.json")}
         self.photos={(r["way"],street_key(r["street"])):r for r in catalog(DATA/"shop-covers.json")}
         photographed={way for way,_ in self.photos}
         for key,_,_ in buildings:
@@ -133,8 +134,8 @@ class FrontageIndex:
                  and street_key(self.facing(edge)) in streets]
         return choices[0] if len(choices)==1 else None
 
-    def documented_opening_face(self,key,tags,edges):
-        evidence=self.opening_surveys.get(key)
+    def documented_opening_face(self,key,tags,edges,*,feature=None):
+        evidence=self.opening_surveys.get(feature) or self.opening_surveys.get(key)
         if evidence is None:
             return None
         street=street_key(evidence["street"])

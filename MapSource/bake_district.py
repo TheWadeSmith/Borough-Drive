@@ -171,14 +171,15 @@ graded.update(("Ballfield infield","Ballfield chalk","Service aprons"))
 graded.update(("Park activity surfaces","Park court lines","District finish mulch playground","District finish mulch planting bed"))
 graded.update(("Road edge finish","Shoulder markings"))
 graded.update("District finish "+kind for kind in ("earth","boardwalk","gravel"))
-def flat(layer,p,y,color,mode=0,collision=True,cut=True,down=False,*,uv_axes=None):
+def flat(layer,p,y,color,mode=0,collision=True,cut=True,down=False,*,uv_axes=None,on_emitted=None):
     if p.is_empty or p.area<.002: return
     base_layer=layer.removesuffix(BROOM_SUFFIX).removesuffix(CAST_SUFFIX).removesuffix(GRAVEL_SUFFIX)
     if cut and base_layer in graded:
         if not transit_cut.is_empty and not p.disjoint(transit_cut):
             p=p.difference(transit_cut)
         for cell in ground.patches(p):
-            for part in pieces(cell,"Polygon"):flat(layer,part,y,color,mode,collision,False,uv_axes=uv_axes)
+            for part in pieces(cell,"Polygon"):
+                flat(layer,part,y,color,mode,collision,False,uv_axes=uv_axes,on_emitted=on_emitted)
         return
     p=orient(p,sign=1.)
     rings=[list(r.coords)[:-1] for r in [p.exterior,*p.interiors]]
@@ -188,6 +189,8 @@ def flat(layer,p,y,color,mode=0,collision=True,cut=True,down=False,*,uv_axes=Non
     uvs=xy if uv_axes is None else xy @ np.asarray(uv_axes).T
     absolute=callable(y)
     face(group(layer,p.centroid.coords[0],collision),[point(v,y(*v) if absolute else y) for v in xy],uvs,color,mode,faces.tolist(),world_space=absolute)
+    if on_emitted is not None and tri.size:
+        on_emitted(p)
 from wall_surfaces import BRICK_LAYERS, plain_brick, wall_uv
 
 def sides(layer,p,lo,hi,color,mode,collision=True,facade=None,*,recess_edges=(),
@@ -368,7 +371,7 @@ from cape_planimetrics import Survey as CapeSurvey
 cape=CapeSurvey(source,ORIGIN,SCALE,VIEW)
 from residential_pavement import Pavement
 lot_pavement=Pavement(source,ORIGIN,SCALE,VIEW,bool(custom))
-from mapped_ground import GroundSurfaces,draw_surfaces,frontage_hardscape,lawn_margins,fountain_apron,galleria_planting_bed,shared_lawn_edge,emit_shared_lawn_edge,galleria_apron_join
+from mapped_ground import GroundSurfaces,draw_surfaces,frontage_hardscape,lawn_margins,fountain_apron,fountain_apron_fringe,galleria_planting_bed,shared_lawn_edge,emit_shared_lawn_edge,galleria_apron_join
 from park_trails import pedestrian_openings
 gate_widths = pedestrian_openings(ways,nodes,node_tags) if custom else {}
 surveys=GroundSurfaces(cape,lot_pavement,all_polys if custom else (),ways if custom else {},nodes,VIEW,roads,gate_widths)
@@ -809,8 +812,8 @@ if custom:
          or t.get("leisure")=="playground"],grid_size=.025)
     basins=union_all([p for _,t,p in all_polys if t.get("amenity")=="fountain"
                       and t.get("layer","0") in ("","0")],grid_size=.025)
-    protected_lawn=union_all([protected_ground,mapped_woods,mapped_scrub,chesapeake.overhanging,
-                              bare_ground,basins,surveys.hard,water.buffer(.22)],grid_size=.025)
+    apron_keepouts=(protected_ground,mapped_woods,mapped_scrub,chesapeake.overhanging,bare_ground,basins,surveys.hard)
+    protected_lawn=union_all([*apron_keepouts,water.buffer(.22)],grid_size=.025)
     traced_margin=lawn_margins(remaining,open_lawns,chesapeake.grass,protected_lawn,ground_photo)
     lawn_infill=unary_union(pieces(traced_margin,"Polygon"))
     if not lawn_infill.is_empty:
@@ -818,13 +821,16 @@ if custom:
         remaining=remaining.difference(lawn_infill)
         lawn=lawn_infill.union(lawn)
         surveys.sources["corroboratedLawnMarginM2"]=round(lawn_infill.area)
+    rendered_apron=Polygon()
     if not basins.is_empty and not chesapeake.other_impervious.is_empty:
         apron=fountain_apron(remaining,open_lawns,basins,chesapeake.other_impervious,protected_lawn,ground_photo)
-        if not apron.is_empty:
-            remaining=remaining.difference(apron)
-            for p in pieces(apron,"Polygon"):
-                flat("Mapped paving",p,.115,rgb("96958e"),118,True)
-            surveys.sources["corroboratedFountainPavingM2"]=round(apron.area)
+        rendered_apron_parts=[]
+        for p in pieces(apron,"Polygon"):
+            flat("Mapped paving",p,.115,rgb("96958e"),118,True,on_emitted=rendered_apron_parts.append)
+        if rendered_apron_parts:
+            rendered_apron=unary_union(rendered_apron_parts)
+            remaining=remaining.difference(rendered_apron)
+            surveys.sources["corroboratedFountainPavingM2"]=round(rendered_apron.area)
     gray, brick = galleria_apron_join(
         ways, ORIGIN, SCALE, remaining,
         (protected_lawn, lawn, walk_surface, surface_roads, building_union))
@@ -854,6 +860,17 @@ if custom:
             remaining=remaining.difference(reviewed_bed)
             lawn=lawn.difference(reviewed_bed)
             lawn_infill=lawn_infill.difference(reviewed_bed)
+    # Give mapped and reviewed finishes the first claim on their footprints.
+    if not rendered_apron.is_empty:
+        fringe=fountain_apron_fringe(remaining,rendered_apron,open_lawns,basins,chesapeake.other_impervious,
+                                    water,(*apron_keepouts,lawn,walk_surface,surface_roads,building_union),ground_photo)
+        rendered_fringe_parts=[]
+        for p in pieces(fringe,"Polygon"):
+            flat("Mapped paving",p,.115,rgb("96958e"),118,True,on_emitted=rendered_fringe_parts.append)
+        if rendered_fringe_parts:
+            rendered_fringe=unary_union(rendered_fringe_parts)
+            remaining=remaining.difference(rendered_fringe)
+            surveys.sources["corroboratedFountainPavingFringeM2"]=round(rendered_fringe.area,1)
     lawn_join=shared_lawn_edge(lawn,lawn_infill,remaining,transit_cut,pieces)
     for geom,layer,tone,mode in [(woodland,"Woodland ground","687249",0),(shrubs,"Shrub beds","65824b",0),(coast,"Coastal ground","c5b995",0),(lots,"Paved lots","797b78",4),(remaining,"Unclassified ground","978e77",0)]:
         for p in pieces(geom,"Polygon"):flat(layer,p,.115,rgb(tone),mode,True)
@@ -2206,7 +2223,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                 or reference_models.get(key) or key in captioned_fronts or key in arcade_plans
                 or shop_grades or cafe_fronts or any(entrances.values()))
             and all(t.get(tag)!="no" for tag in ("building:windows","windows"))):
-        match=frontage_index.documented_opening_face(key,t,edges)
+        match=frontage_index.documented_opening_face(key,t,edges,feature=identity)
         if match and "walkup" in match[1]:
             from paired_walkup import build as build_paired_walkup
             edge,evidence=match
@@ -2518,11 +2535,12 @@ for building_index,(key,t,p) in enumerate(buildings):
             if survey_finish:
                 record["captionedUpperWall"]=survey_finish
                 documented_upper.add(street_face)
+    fascia_openings=None
     if record.get("conservedElevation"):documented_upper.add(tuple(map(tuple,row_evidence[key]["front"])))
     if (frontage_index and plan.get("construction")=="unclassified" and use=="yes" and not floors and not typology
             and not (landmark or contained or schedule or reference_models.get(key) or key in arcade_plans)
             and all(t.get(tag)!="no" for tag in ("building:windows","windows"))):
-        match=frontage_index.documented_opening_face(key,t,edges)
+        match=frontage_index.documented_opening_face(key,t,edges,feature=identity)
         if match and "walkup" not in match[1]:
             edge,evidence=match
             if (edge not in reserved_fronts and edge not in documented_upper and edge not in observed_faces
@@ -2535,6 +2553,12 @@ for building_index,(key,t,p) in enumerate(buildings):
                 if finished:
                     record["documentedStreetOpenings"]=finished
                     documented_upper.add(edge)
+                    if evidence.get("clearFascia") and finished["windows"]:
+                        # Cut inside each existing 55 mm sash surround.
+                        fascia_openings={edge:[(w["axisM"]-w["widthM"]*.5+.025,
+                                                w["axisM"]+w["widthM"]*.5-.025,
+                                                w["sillM"]+.025,w["headM"]-.025)
+                                               for w in finished["windows"]]}
     if cafe_roof:
         record["roofSource"]="Published historic inventory; split height inferred inside mapped envelope"
         record["roofReference"]=service_cafe["source"]
@@ -2764,7 +2788,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                              plan.get('construction') not in (None,'unclassified')),
                          wall_finish=wall_field,shop_grades=shop_grades,ground=ground.height,
                          inferred_front=inferred_front,inferred_entry=addressed_entry_grade,absolute_face=absolute_face,
-                         edge_face=authored_stock_face,wall_datum=structure_ground)
+                         edge_face=authored_stock_face,wall_datum=structure_ground,fascia_openings=fascia_openings)
         # Full-height architectural elevations already drawn for these landmarks.
         if landmark not in ("pavilion","criterion","citizens","square","statehouse","hanover") and not custom_house:
             start=min(wall_top,7.6,wall_top*.34) if landmark in ("delmonico","tower","exchange") else 6.2 if landmark=="indigo" else 4.3 if landmark=="express" else 3.68
