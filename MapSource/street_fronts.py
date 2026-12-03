@@ -4,6 +4,7 @@ import math
 from shapely.geometry import Point, LineString
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
+from wall_surfaces import wall_local_uv
 
 
 class Frontages:
@@ -35,7 +36,7 @@ class Frontages:
                 if not len(self.solids.query(LineString([outside,dest]),predicate="intersects")):return True,False
         return False,party
 
-    def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=(),*,infer_ground_windows=True):
+    def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=(),*,infer_ground_windows=True,wall_finish=None):
         ring=list(orient(poly,1).exterior.coords)
         if landmark in ("citizens","square","acnb","jeweler"):
             ring=list(orient(poly.simplify(.17,preserve_topology=True),1).exterior.coords)
@@ -44,6 +45,8 @@ class Frontages:
         eligible=[edge for edge,(front,party) in edges.items() if front and not party and math.dist(*edge)>=3]
         primary=max(eligible,key=lambda e:math.dist(*e),default=None)
         metal=(55,61,60)
+        if landmark:
+            wall_finish=None
         for a,b in zip(ring,ring[1:]):
             length=math.dist(a,b)
             if (a,b) in reserved:continue
@@ -54,20 +57,32 @@ class Frontages:
             self.edges+=1
             g=group("Architectural relief",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
             def vertex(u,y,d):return (a[0]+dx*u+nx*d,y,a[1]+dz*u+nz*d)
-            def panel(points,col,material=0,uvs=None):
+            def panel(points,col,material=0,uvs=None,mesh=None):
                 # A clockwise elevation faces the street. Triangulate convex panels only.
                 verts=[vertex(*pt) for pt in points]
-                face(g,verts,uvs if uvs is not None else [(u,y) for u,y,d in points],col,material,[v for i in range(1,len(verts)-1) for v in (0,i,i+1)])
-            def box(l,r,lo,hi,d,col,back=.008,material=0):
+                face(g if mesh is None else mesh,verts,uvs if uvs is not None else [(u,y) for u,y,d in points],col,material,[v for i in range(1,len(verts)-1) for v in (0,i,i+1)])
+            def box(l,r,lo,hi,d,col,back=.008,material=0,*,field=None):
                 if hi<=lo or r<=l:return
-                panel([(l,lo,d),(l,hi,d),(r,hi,d),(r,lo,d)],col,material)
+                front=[(l,lo,d),(l,hi,d),(r,hi,d),(r,lo,d)]
+                top=[(l,hi,d),(l,hi,back),(r,hi,back),(r,hi,d)]
+                left=[(l,lo,back),(l,hi,back),(l,hi,d),(l,lo,d)]
+                right=[(r,lo,d),(r,hi,d),(r,hi,back),(r,lo,back)]
+                bottom=[(l,lo,back),(l,lo,d),(r,lo,d),(r,lo,back)]
+                if field is not None:
+                    mesh,tint,mode=field
+                    for points,direction in ((front,(0,0)),(top,(0,1)),(left,(-1,0)),
+                                             (right,(1,0)),(bottom,(0,-1))):
+                        uv=wall_local_uv(points,(a,b),d,unfold=direction)
+                        panel(points,tint,mode,uv,mesh)
+                    return
+                panel(front,col,material)
                 shade=tuple(round(v*.78) for v in col)
                 wrap=material if material>=64 else 0
                 inset=abs(d-back) if wrap else 0
-                panel([(l,hi,d),(l,hi,back),(r,hi,back),(r,hi,d)],col,wrap,[(l,hi),(l,hi+inset),(r,hi+inset),(r,hi)])
-                panel([(l,lo,back),(l,hi,back),(l,hi,d),(l,lo,d)],shade,wrap,[(l-inset,lo),(l-inset,hi),(l,hi),(l,lo)])
-                panel([(r,lo,d),(r,hi,d),(r,hi,back),(r,lo,back)],shade,wrap,[(r,lo),(r,hi),(r+inset,hi),(r+inset,lo)])
-                panel([(l,lo,back),(l,lo,d),(r,lo,d),(r,lo,back)],shade,wrap,[(l,lo-inset),(l,lo),(r,lo),(r,lo-inset)])
+                panel(top,col,wrap,[(l,hi),(l,hi+inset),(r,hi+inset),(r,hi)])
+                panel(left,shade,wrap,[(l-inset,lo),(l-inset,hi),(l,hi),(l,lo)])
+                panel(right,shade,wrap,[(r,lo),(r,hi),(r+inset,hi),(r+inset,lo)])
+                panel(bottom,shade,wrap,[(l,lo-inset),(l,lo),(r,lo),(r,lo-inset)])
             def arch(center,half,lo,spring,d,col,material=0):
                 points=[(center-half,lo,d)]
                 for i in range(13):
@@ -236,7 +251,17 @@ class Frontages:
                 plinth=(93,97,94) if kind==2 or hotel else tuple(round(v*.75) for v in color)
                 cladding=64+kind if kind in (1,3,10,13) and not hotel else 0
                 wall_tint=color if cladding else trimcol
-                box(.01,length-.01,top-.24,top,.14,wall_tint,back=-.36,material=cladding)
+                field=None
+                if (a,b) not in display_fronts and wall_finish is not None:
+                    if isinstance(wall_finish,str):
+                        mesh=group("District finish "+wall_finish,((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
+                        field=(mesh,(255,255,255),0)
+                    else:
+                        field=(g,*wall_finish)
+
+                def wall_box(l,r,lo,hi,d,tint,material):
+                    box(l,r,lo,hi,d,tint,back=-.36,material=material,field=field)
+                wall_box(.01,length-.01,top-.24,top,.14,wall_tint,cladding)
                 if (a,b) in display_fronts:bays=[]
                 for left,right,door in bays:
                     if right-left<.12:continue
@@ -245,8 +270,8 @@ class Frontages:
                         l=left+(right-left)*j/n;r=left+(right-left)*(j+1)/n
                         if r-l<.24:continue
                         pier=min(.17 if retail else .27,(r-l)*.17)
-                        box(l,l+pier,.10,top-.16,.08,wall_tint,back=-.36,material=cladding)
-                        box(r-pier,r,.10,top-.16,.08,wall_tint,back=-.36,material=cladding)
+                        wall_box(l,l+pier,.10,top-.16,.08,wall_tint,cladding)
+                        wall_box(r-pier,r,.10,top-.16,.08,wall_tint,cladding)
                         l+=pier;r-=pier
                         if door:
                             # Walkable-grade sill and a shaded door behind the facade plane.
@@ -263,17 +288,17 @@ class Frontages:
                             sash(l,r,2.58,top-.29,-.21)
                         else:
                             if not infer_ground_windows:
-                                box(l,r,.10,top-.16,.055,wall_tint,back=-.36,material=cladding)
+                                wall_box(l,r,.10,top-.16,.055,wall_tint,cladding)
                                 continue
                             sill=.48 if retail or hotel else 1.03
-                            box(l,r,.10,sill,.055,color if cladding else plinth,back=-.36,material=cladding)
+                            wall_box(l,r,.10,sill,.055,color if cladding else plinth,cladding)
                             if not clearance.window((a,b),l-.02,r+.02,sill-.085,top-.31):
                                 fit=clearance.free_span((a,b),l-.02,r+.02,sill-.085,top-.31)
                                 if not fit:
-                                    box(l,r,sill,top-.31,.055,color,back=-.36);continue
+                                    wall_box(l,r,sill,top-.31,.055,color,0);continue
                                 new_l,new_r=fit[0]+.02,fit[1]-.02
-                                box(l,new_l,sill,top-.31,.055,color,back=-.36)
-                                box(new_r,r,sill,top-.31,.055,color,back=-.36)
+                                wall_box(l,new_l,sill,top-.31,.055,color,0)
+                                wall_box(new_r,r,sill,top-.31,.055,color,0)
                                 l,r=new_l,new_r
                             if retail:
                                 display(l,r,sill,top-.31)

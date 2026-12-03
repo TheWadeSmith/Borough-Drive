@@ -8,6 +8,7 @@ from shapely.geometry.polygon import orient
 from shapely import constrained_delaunay_triangles
 from shapely.affinity import translate
 from furniture_space import STREET_FITTINGS
+from fuel_station_evidence import fallback_canopy_levels, mapped_fuel_canopy
 from mapped_utilities import flag_cloth, flag_identity, ground_flagpole
 from shapely.ops import nearest_points
 from shapely.strtree import STRtree
@@ -30,6 +31,7 @@ def category(t):
     if t.get("leisure")=="picnic_table":return "picnic table"
     if t.get("tourism")=="information" and t.get("information") in ("guidepost","route_marker","map"):return "trail sign"
     if t.get("playground") in ("swing","structure","frame","climbingframe"):return "play frame"
+    if mapped_fuel_canopy(t):return "canopy"
     shelter=cover_kind(t)
     if shelter:return shelter
     if t.get("highway")=="bus_stop" or (t.get("public_transport")=="platform" and t.get("bus")=="yes"):return "bus stop"
@@ -63,7 +65,7 @@ def category(t):
 
 def owns_footprint(t,category):
     if not category:return False
-    if category=="ticket kiosk":return True
+    if category=="ticket kiosk" or (category=="canopy" and mapped_fuel_canopy(t)):return True
     # A mural or historic designation attached to an occupied building describes
     # a feature of that building. Retain the building and mount the feature on its wall.
     if category in ("mural","plaque","relief","fence marker") and t.get("building") not in (None,"no","roof"):return False
@@ -83,8 +85,13 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
     reviewed_bench_count=0
     candidates=[]
     for k,t,p in polygons:
+        key="way/"+k if k in ways and ways[k][0] is t else "relation/"+k
         kind=category(t)
-        if kind:candidates.append(("way/"+k if k in ways and ways[k][0] is t else "relation/"+k,t,p,kind))
+        if (kind is None and canopy_ownership is not None
+                and (t.get("building")=="canopy" or t.get("building:part")=="roof")
+                and at_grade_shelter(t) and canopy_ownership.stock_roof(key,p)):
+            kind="canopy"
+        if kind:candidates.append((key,t,p,kind))
     used={i for i,_,_,_ in candidates}
     for k,(t,refs) in ways.items():
         kind=category(t);key="way/"+k
@@ -122,6 +129,8 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             explicit_roofs=STRtree([*other_roofs,*accepted_park_roofs])
         if canopy_ownership is not None and kind in roof_types and canopy_ownership.took(key,shape):
             continue
+        fuel_roof=(kind=="canopy" and shape.geom_type=="Polygon" and
+                   (mapped_fuel_canopy(t) or canopy_ownership is not None and canopy_ownership.stock_roof(key,shape)))
         q=shape.representative_point()
         if not area.covers(q) or (landmark_mask is not None and landmark_mask.covers(q)):continue
         label=t.get("name",""); name=label.lower()
@@ -130,8 +139,11 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         wall=kind in ("mural","plaque","relief","fence marker") and len(solid_tree.geometries)>0
         enclosed=solid_tree.query(q,predicate="intersects")
         if len(enclosed) and not wall:continue
-        street=road_tree.geometries[road_tree.nearest(q)]
-        towards=street.interpolate(street.project(q))
+        if fuel_roof and not len(road_tree.geometries):
+            towards=q
+        else:
+            street=road_tree.geometries[road_tree.nearest(q)]
+            towards=street.interpolate(street.project(q))
         if kind=="bus stop" and road_area.contains(q):
             edge=nearest_points(q,road_area.boundary)[1]
             vx,vz=edge.x-towards.x,edge.y-towards.y;mag=math.hypot(vx,vz)
@@ -227,6 +239,29 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             if mode==18 and col not in (bronze,metal):mode=19
             elif mode==0 and col in (bronze,metal):mode=17
             faces.append((layer,solid,points,col,mode,inds))
+        def mapped_slab(outline, bottom, top, roof, trim):
+            def local(at,y):
+                x,z=at[0]-q.x,at[1]-q.y
+                # A stock fuel roof is level at its mapped height; the common
+                # street-object face writer adds terrain at every vertex.
+                if fuel_roof:
+                    y+=ground.height(q.x,q.y)-ground.height(*at)
+                return nz*x-nx*z,y,nx*x+nz*z
+            cap=constrained_delaunay_triangles(outline)
+            if cap.is_empty:
+                return False
+            for tri in cap.geoms:
+                pts=list(tri.exterior.coords)[:3]
+                polygon([local(v,top) for v in pts],roof,(0,1,0),True)
+                polygon([local(v,bottom) for v in pts],trim,(0,-1,0),True)
+            boundary=orient(outline)
+            for edge in (boundary.exterior,*boundary.interiors):
+                for a,b in zip(edge.coords,list(edge.coords)[1:]):
+                    u,_,v=local(a,0)
+                    x,_,z=local(b,0)
+                    polygon([local(a,bottom),local(b,bottom),local(b,top),local(a,top)],
+                            trim,(z-v,0,u-x))
+            return True
         def box(x,y,z,w,h,d,col=metal,solid=False):
             lo=[x-w/2,y-h/2,z-d/2];hi=[x+w/2,y+h/2,z+d/2]
             for axis in range(3):
@@ -343,6 +378,26 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                     nav.append(bench_line.buffer(.24,cap_style="flat"))
                 else:nav.append(outline)
                 break
+        elif fuel_roof:
+            if not area.covers(shape):
+                continue
+            q=shape.centroid
+            bottom,top=fallback_canopy_levels(t)
+            if not mapped_slab(shape,bottom,top,(83,94,92),(168,177,172)):
+                continue
+            keepout=(clearance.protected if clearance else road_area).intersection(shape)
+            if park_paths is not None:
+                keepout=keepout.union(park_paths.intersection(shape))
+            for x in (-width*.38,width*.38):
+                for z in (-depth*.34,depth*.34):
+                    wx,_,wz=world((x,0,z))
+                    foot=shelter_foot((wx,wz),.15,(nx,nz))
+                    post_top=ground.height(q.x,q.y)+bottom-ground.height(wx,wz)
+                    if (post_top>.30 and shape.covers(foot) and not keepout.intersects(foot)
+                            and not len(solid_tree.query(foot,predicate="intersects"))):
+                        box(x,(post_top+.10)/2,z,.15,post_top-.10,.15,metal,True)
+                        nav.append(foot)
+            ranges["profile"]="stock mapped fuel canopy"
         elif kind in park_roof_types:
             if not at_grade_shelter(t):
                 continue
@@ -394,20 +449,8 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 def local(at,y):
                     x,z=at[0]-q.x,at[1]-q.y
                     return nz*x-nx*z,y,nx*x+nz*z
-                cap=constrained_delaunay_triangles(exact)
-                if cap.is_empty:
+                if not mapped_slab(exact,eave,eave+.16,roof,pale):
                     continue
-                for tri in cap.geoms:
-                    pts=list(tri.exterior.coords)[:3]
-                    polygon([local(v,eave+.16) for v in pts],roof,(0,1,0),True)
-                    polygon([local(v,eave) for v in pts],pale,(0,-1,0),True)
-                boundary=orient(exact)
-                for edge in (boundary.exterior,*boundary.interiors):
-                    for a,b in zip(edge.coords,list(edge.coords)[1:]):
-                        u,_,v=local(a,0)
-                        x,_,z=local(b,0)
-                        polygon([(u,eave,v),(x,eave,z),(x,eave+.16,z),(u,eave+.16,v)],
-                                pale,(z-v,0,u-x))
                 posts=[(u,v) for u,_,v in (local(at,0) for at in fitted)]
                 ranges["profile"]="mapped open canopy fallback"
                 park_roof=exact

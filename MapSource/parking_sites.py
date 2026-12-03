@@ -10,7 +10,7 @@ from parking_sources import collect
 from fuel_station_evidence import (
     GERMANTOWN_CLEARANCE, GERMANTOWN_DRIVE, GERMANTOWN_ENTRANCE, GERMANTOWN_FASCIA,
     GERMANTOWN_MODEL, GERMANTOWN_OPERATOR, GERMANTOWN_PLAN, GERMANTOWN_STORE, PARCEL_SOURCE,
-    curated_parcels, germantown_canopy, profile_for, reviewed_canopy_islands, store_matches,
+    curated_parcels, germantown_canopy, mapped_fuel_canopy, profile_for, reviewed_canopy_islands, store_matches,
 )
 
 class OccupiedShapes:
@@ -106,6 +106,94 @@ def forecourt_high_point(ground, roof, yard, islands, barriers, cuts):
             regions.append((cut_surface,FORECOURT_CUT_OFFSET))
     return max((ground.height(x,z)+offset for region,offset in regions
                 for x,z in get_coordinates(ground.patches(region))), default=None)
+
+
+def mapped_roof_tags(all_polys, roof):
+    return next((tags for _,tags,p in all_polys if p is roof),None) or next(
+        (tags for _,tags,p in all_polys if p.equals(roof)),{})
+
+
+def tagged_canopy_limits(tags):
+    """Return mapped soffit, top and signed clearance. Empty means inconsistent."""
+    from carriageways import measured_width
+    keys=("min_height","height","maxheight")
+    raw=[tags.get(k) for k in keys]
+    if raw[-1] in ("none","default","unsigned"):
+        raw[-1]=None
+    if not any(raw):
+        return None
+    levels=tuple(measured_width(v) for v in raw)
+    if any(v and m is None for v,m in zip(raw,levels)):
+        return ()
+    low,top,limit=levels
+    if (low is not None and top is not None and not .12<=top-low<=1.60):
+        return ()
+    return levels
+
+
+def native_canopy_fit(roof, yard, islands, cuts, blockers, entries, supports, ground, clearance, *, barriers,
+                      levels=None):
+    """Fit a level, open fuel roof to mapped coverage and clear support pads."""
+    if (roof.interiors or not 28 <= roof.area <= 420 or not supports
+            or not any(row["source"]=="connected mapped service road" for row in entries)
+            or not yard.buffer(.03).covers(roof)
+            or any(not roof.covers(p) or blockers.intersects(p) for p in supports)):
+        return None
+    high=forecourt_high_point(ground,roof,yard,islands,barriers,cuts)
+    if high is None or high-ground.height(*roof.centroid.coords[0])>1.05:
+        return None
+    soffit,thickness=high+clearance,.36
+    if levels is not None:
+        if not levels:
+            return None
+        low,top,limit=levels
+        center_ground=ground.height(*roof.centroid.coords[0])
+        if low is not None:
+            soffit=center_ground+low
+            if top is not None:
+                thickness=top-low
+        elif top is not None:
+            soffit=center_ground+top-thickness
+        elif limit is not None:
+            soffit=high+max(limit,clearance)
+    # Reuse the mapped polygon for both caps. Recess a narrow shadow joint
+    # into the fascia so the slab reads at street distance without overhang.
+    recess=roof.buffer(-.075,join_style=2)
+    if recess.geom_type!="Polygon" or recess.is_empty or len(recess.exterior.coords)!=len(roof.exterior.coords):
+        return None
+    available=soffit-high
+    if levels:
+        minimum=4.10 if clearance>=5 else 2.35
+        limit=levels[2]
+        if available<minimum or (limit is not None and (limit<minimum or available+.001<limit)):
+            return None
+    return soffit,thickness,available
+
+
+def finish_native_canopy(roof,soffit,thickness,flat,group,face):
+    """Build an opaque cap, soffit and painted fascia in the mapped outline."""
+    from shapely.geometry.polygon import orient
+    poly=orient(roof,1)
+    reveal=min(.10,thickness*.28)
+    flat("Surveyed fuel canopy",poly,lambda x,z:soffit+thickness,(186,185,176),0,True,False)
+    flat("Surveyed fuel soffit",poly,lambda x,z:soffit,(187,187,177),0,True,False,True)
+    inset=orient(poly.buffer(-.075,join_style=2),1)
+    for ring,low,high,tint in (
+            (inset.exterior,.0,reveal,(107,112,110)),
+            (poly.exterior,reveal,thickness,(225,222,208))):
+        run=0
+        for a,b in zip(ring.coords,list(ring.coords)[1:]):
+            span=math.dist(a,b)
+            if span<.001:continue
+            points=[(x,soffit+y,z) for (x,z),y in ((a,low),(a,high),(b,high),(b,low))]
+            uv=[(run,low),(run,high),(run+span,high),(run+span,low)]
+            layer="District finish weathertrim" if low else "Surveyed fuel fascia reveal"
+            face(group(layer,a,False),points,uv,(255,255,255) if low else tint,0,
+                 [0,1,2,0,2,3],world_space=True)
+            run+=span
+    # Close the underside of the projecting upper fascia around the seam.
+    for lip in polygons(poly.difference(inset)):
+        flat("Surveyed fuel fascia lip",lip,lambda x,z:soffit+reveal,(163,164,156),0,False,False,True)
 
 
 def ground_fit(ground,c,v):
@@ -448,6 +536,11 @@ def forecourt_placement(site,match,all_polys,view,origin,scale,cover,
     else:
         c=coord(roof.centroid)
         v,length,depth=axes(roof)
+        if basis=="mapped roof" and not profile and not germantown_canopy(key,t):
+            roof_tags=mapped_roof_tags(all_polys,roof)
+            levels=tagged_canopy_limits(roof_tags)
+            if levels is not None and (not levels or roof_tags.get("roof:shape") not in (None,"","flat")):
+                return None
     if (not view.covers(roof) or roof.intersection(shells).area>roof.area*.05
             or (basis=="inferred inside parcel" and not lot.covers(roof))):
         return None
@@ -489,7 +582,7 @@ def plan_mapped_forecourts(stations,ownership,all_polys,roads,view,water,buildin
     return result
 
 
-def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=(),*,mapped_forecourts=None,ownership=None,nav=None,grass=None):
+def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=(),*,mapped_forecourts=None,ownership=None,nav=None,grass=None,traffic_arrivals=None,traffic_arrival_pavement=None):
     evidence=evidence if evidence is not None else collect(origin,scale,view)
     lots=[];cars=[];stations_out=[];garages=[];used=OccupiedShapes();stalls=[];keep=OccupiedShapes()
     roof_shapes={roof.wkb for _,_,_,roof,_ in stations if roof is not None}
@@ -508,6 +601,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
     circulation=[]
     nearby_service_area=view.buffer(65)
     from carriageways import measured_width
+    from traffic_trips import barrier_shapes, curb_candidate, trip_barriers
     for k,(tag,refs) in ways.items():
         if (tag.get("highway")!="service" or tag.get("layer","0") not in ("","0")
                 or tag.get("bridge","no")!="no" or tag.get("tunnel","no")!="no"
@@ -526,8 +620,8 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         half=max(2.65 if kind=="parking_aisle" else 1.7, (width or 0)/2)
         circulation.append(line.buffer(half,cap_style="flat"))
     service_clearance=STRtree(circulation)
-    barrier_index=STRtree([line.buffer(row.width/2, cap_style="flat")
-                           for row in barrier_rows for line in row.lines])
+    barrier_index=barrier_shapes(barrier_rows)
+    arrival_barriers=trip_barriers(barrier_rows,nodes,node_tags) if traffic_arrivals is not None else None
     access_solids=join([shells,water])
     public_roads=[a for a in roads if a[1].get("highway") not in ("service","pedestrian","footway","cycleway","steps","path","track")]
     road_pavement=[line.buffer(w/2) for _,_,line,w,_ in public_roads]
@@ -611,11 +705,11 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         else:
             yard_surface=yard
             cut_surfaces=cuts
-        surface("Fuel forecourt paving",yard_surface,FORECOURT_PAVING_OFFSET,(100,102,101))
-        for cut in cut_surfaces:
-            surface("Forecourt curb cuts",cut,FORECOURT_CUT_OFFSET,(105,106,103))
         height=5.3 if truck else 4.4
-        roofshape=next((tg.get("roof:shape","") for _,tg,g in all_polys if g.equals(roof) and tg.get("roof:shape")),"")
+        roof_tags=mapped_roof_tags(all_polys,roof)
+        roofshape=roof_tags.get("roof:shape","")
+        tagged_levels=tagged_canopy_limits(roof_tags) if (
+            basis=="mapped roof" and not (profile or reviewed_site)) else None
         canopy_profile="pitched_canopy" if roofshape in ("gabled","pitched") else "canopy"
         surveyed_islands=[]
         if (reviewed_site and entrances and match and str(match[0])==GERMANTOWN_STORE
@@ -648,19 +742,6 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                                 (x+a*u*length-b*w*depth,z+b*u*length+a*w*depth)
                                 for u,w in ((left,near),(right,near),(right,far),(left,far))
                             ]))
-        if not surveyed_islands:
-            if profile or (basis and roof.area < .94*roof.minimum_rotated_rectangle.area):
-                from shapely.geometry.polygon import orient as ccw
-                poly=ccw(roof,1)
-                datum=ground.height(*c)+.17+height
-                flat("Surveyed fuel canopy",poly,lambda x,z:datum+.32,(186,185,175),0,True,False)
-                flat("Surveyed fuel soffit",poly,lambda x,z:datum,(200,199,185),0,True,False,True)
-                for ring in (poly.exterior,*poly.interiors):
-                    for a,b in zip(ring.coords,list(ring.coords)[1:]):
-                        verts=[(x,h,z) for (x,z),h in ((a,datum),(a,datum+.32),(b,datum+.32),(b,datum))]
-                        face(group("Surveyed canopy fascia",a),verts,[(0,0),(0,.32),(math.dist(a,b),.32),(math.dist(a,b),0)],(141,145,144),0,[0,1,2,0,2,3],world_space=True)
-                canopy_profile="mapped polygon"
-            else:part(canopy_profile,c,v,height,(depth,length,1),ground,group,face,False)
         tagged=[(nid,Point(nodes[nid])) for nid,tg in node_tags.items() if nid in nodes and (tg.get("man_made")=="fuel_pump" or tg.get("amenity")=="fuel_pump") and roof.buffer(1.5).covers(Point(nodes[nid]))]
         count=max(1,min(10,round(length/(13 if truck else 9))))
         pumps=[coord(pt) for _,pt in tagged] if tagged else [add(c,v,length*((i+.5)/count-.5)) for i in range(count)]
@@ -678,6 +759,42 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                     or not roof.buffer(.10 if tagged else 0).covers(island)):
                 continue
             installable.append((i,pp,island))
+        native_fit=None
+        native_soffit=None
+        if (not surveyed_islands and not profile and not reviewed_site and basis=="mapped roof"
+                and roofshape in ("","flat")):
+            supports=[rect(add(pp,pumpdir,1.43),pumpdir,.66,.68) for _,pp,_ in installable]
+            clear=join([yard_barriers,local_shapes(vehicle_clearance,roof.buffer(1)),*cuts])
+            native_fit=native_canopy_fit(roof,yard,[p for _,_,p in installable],cuts,clear,
+                                         entrances,supports,ground,height,barriers=yard_barriers,
+                                         levels=tagged_levels)
+        stock_roof=(roofshape in ("","flat") and not (profile or reviewed_site)
+                    and basis=="mapped roof" and (mapped_fuel_canopy(roof_tags)
+                         or ownership is not None and key in ownership.stock))
+        if native_fit is None and (tagged_levels is not None or stock_roof):
+            stations_out.append(dict(id=key,point=coord(p),layout="fuel location only",source="OSM",name="",
+                                     roofConstraint="mapped canopy does not fit the generated forecourt"))
+            continue
+        surface("Fuel forecourt paving",yard_surface,FORECOURT_PAVING_OFFSET,(100,102,101))
+        for cut in cut_surfaces:
+            surface("Forecourt curb cuts",cut,FORECOURT_CUT_OFFSET,(105,106,103))
+        if native_fit is not None:
+            native_soffit,thickness,available=native_fit
+            finish_native_canopy(roof,native_soffit,thickness,flat,group,face)
+            canopy_profile="fitted mapped canopy"
+        elif not surveyed_islands:
+            if profile or (basis and roof.area < .94*roof.minimum_rotated_rectangle.area):
+                from shapely.geometry.polygon import orient as ccw
+                poly=ccw(roof,1)
+                datum=ground.height(*c)+.17+height
+                flat("Surveyed fuel canopy",poly,lambda x,z:datum+.32,(186,185,175),0,True,False)
+                flat("Surveyed fuel soffit",poly,lambda x,z:datum,(200,199,185),0,True,False,True)
+                for ring in (poly.exterior,*poly.interiors):
+                    for a,b in zip(ring.coords,list(ring.coords)[1:]):
+                        verts=[(x,h,z) for (x,z),h in ((a,datum),(a,datum+.32),(b,datum+.32),(b,datum))]
+                        face(group("Surveyed canopy fascia",a),verts,[(0,0),(0,.32),(math.dist(a,b),.32),(math.dist(a,b),0)],(141,145,144),0,[0,1,2,0,2,3],world_space=True)
+                canopy_profile="mapped polygon"
+            else:part(canopy_profile,c,v,height,(depth,length,1),ground,group,face,False)
         pump_lane=[island for _,_,island in installable]
         islands=join(pump_lane)
         access_regions=polygons(yard.difference(islands.union(yard_barriers)).buffer(-1.18))
@@ -694,12 +811,13 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                 part("island",pp,pumpdir,0,(1,1,1),ground,group,face)
                 # Match the column to the canopy datum at the local terrain height.
                 support=add(pp,pumpdir,1.43)
-                rise=ground.height(*c)+height-ground.height(*support)-.20
+                datum=ground.height(*c)+.17+height if native_soffit is None else native_soffit
+                rise=datum-ground.height(*support)-.37
                 if rise>1:part("column",support,pumpdir,.2,(1,1,rise),ground,group,face,nav=nav)
                 for sign in (-1,1):part("bollard",add(pp,pumpdir,sign*2.08),pumpdir,.20,(1,1,1),ground,group,face,nav=nav)
                 lamp=add(pp,v,1.75)
                 if roof.covers(rect(lamp,v,.47,.70)):
-                    lamp_height=ground.height(*c)+height-ground.height(*lamp)-.02
+                    lamp_height=datum-ground.height(*lamp)-.19
                     part("light",lamp,v,lamp_height,(1,1,1),ground,group,face,False)
             for side_of_pump in (1,-1):
                 stop=add(pp,v,side_of_pump*(3.25 if truck else 2.6))
@@ -804,6 +922,14 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                                                 clearanceBasis="generated drivable paving and terrain triangle vertices"),
                            pumpBasis="approved count and islands; individual positions inferred",
                            islandCount=len(surveyed_islands),supportCount=9)
+        if native_soffit is not None:
+            station.update(profileSource=("mapped roof height or clearance" if tagged_levels else
+                                          "mapped outline; generated clearing height"),
+                           canopyClearance=dict(minimumM=round(float(available),4),supports=len(installable),
+                                                basis="highest clear rendered paving triangle vertices"))
+            if tagged_levels:
+                low,top,limit=tagged_levels
+                station["canopyClearance"].update(mappedSoffitM=low,mappedTopM=top,mappedClearanceLimitM=limit)
         if observed_parcel is not None:
             station.update(parcelReference=PARCEL_SOURCE,parcelIds=profile.parcel_ids)
         if ownership is not None:
@@ -908,7 +1034,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         lots.append(dict(id=key,name=name,kind=kind,source="municipal pavement inventory" if key.startswith("city-") else "OSM parking polygon",layout="mapped aisles" if not inferred else "inferred aisles",boundary=pts(clean.exterior),aisles=[pts(q) for q in local],entry=access,stalls=len(stalls)-start))
     # Keep driveways, fire access, crosswalks, junctions and regulatory exclusions clear.
     blocked=join([obstructions,*[q.buffer(2.8) for q in services],*[entry_line(lot["entry"]).buffer(3) for lot in lots if lot["entry"]],*[q.buffer(2.9) for _,q,_ in drive],*[Point(nodes[k]).buffer(4) for k,t in node_tags.items() if k in nodes and t.get("entrance")],*[entry_line(e).buffer(3.7) for st in stations_out for e in st.get("entries",[])]])
-    for k,t,line,w,_ in public_roads:
+    for k,t,line,w,lanes in public_roads:
         if w<6.1 or line.length<19 or t.get("highway") in ("motorway","trunk","primary") or t.get("junction")=="roundabout":continue
         for side_name,sgn in (("left",-1),("right",1)):
             values=[t.get("parking:"+side_name),t.get("parking:both"),t.get("parking:lane:"+side_name),t.get("parking:lane:both")]
@@ -924,8 +1050,16 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                 if t.get("oneway") in ("yes","1","true"):v=line_dir(line,d)
                 if t.get("oneway")=="-1":v=tuple(-i for i in line_dir(line,d))
                 footprint=rect(c,v,2.34,5.7)
-                if blocked.intersects(footprint) or not pavement.covers(footprint):continue
+                stock_clear=not blocked.intersects(footprint) and pavement.covers(footprint)
+                validate_trip=traffic_arrivals is not None and traffic_arrival_pavement is not None and tagged
+                if not stock_clear and not validate_trip:continue
                 if any(other.distance(Point(c))<ow*.5+4.4 for other_key,_,other,ow,_ in public_roads if other_key!=k):continue
+                if validate_trip:
+                    arrival=curb_candidate(k,i,sgn,c,mid,line_dir(line,d),t,w,lanes,left,view,
+                                           traffic_arrival_pavement,blocked,arrival_barriers)
+                    if arrival is not None:
+                        traffic_arrivals.append(arrival)
+                if not stock_clear:continue
                 car(c,v,(k,sgn,i),"curb",str(k),47 if ascii_id(k)%3 else 18)
     for key,line,t in drive:
         if line.length<9 or line.length>65 or t.get("access")=="no" or t.get("service")!="driveway":continue

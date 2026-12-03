@@ -27,8 +27,8 @@ public static class BoroughPad
     public static string Glyph(string text){
         if(!Active||string.IsNullOrEmpty(text))return text;
         return text.Replace("F2   Expand","Hold ←   Expand").Replace("F2   Minimize","Hold ←   Minimize")
-            .Replace("M   Map",Map+"   Map").Replace("J   Start driver shift","←   Start driver shift").Replace("J   Dispatch","←   Dispatch").Replace("N   Switch stop","Dispatch   Choose route")
-            .Replace("Y   ",RB+"   ").Replace("F   Exit",West+"   Exit").Replace("press K to surrender","open Dispatch to surrender");
+            .Replace("M   Map",Map+"   Map").Replace("J   Start driver shift","←   Start driver shift").Replace("J   Phone","←   Phone").Replace("N   Switch stop","Phone   Choose route")
+            .Replace("Y   ",RB+"   ").Replace("F   Exit",West+"   Exit").Replace("press K to surrender","open Phone to surrender");
     }
     static void Sample(){
         if(sampled==Time.frameCount)return;

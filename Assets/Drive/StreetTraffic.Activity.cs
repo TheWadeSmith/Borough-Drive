@@ -47,7 +47,9 @@ public sealed partial class StreetTraffic
         for (int r = 0; r < routes.Length; r++)
         {
             var route = routes[r];
-            if (route.open)
+            if (route.IsTrip)
+                AddTrafficSite(r,0);
+            else if (route.IsPortal)
             {
                 // Leave the full hull inside the playable edge, facing inward.
                 AddTrafficSite(r, Mathf.Min(PortalStation, route.Length * .2f));
@@ -81,7 +83,7 @@ public sealed partial class StreetTraffic
                 float d = (site.Position - focus).sqrMagnitude;
                 if (d >= TrafficAdmission * TrafficAdmission) continue;
                 var route=routes[site.Route];
-                if(route.open && d < closestCorridor[site.Route] && d < CorridorLateralRange*CorridorLateralRange &&
+                if(route.IsPortal && d < closestCorridor[site.Route] && d < CorridorLateralRange*CorridorLateralRange &&
                     Mathf.Abs(RoutePoint(route,site.Distance).y-observer.y)<3.5f)
                 {
                     closestCorridor[site.Route]=d;
@@ -101,7 +103,7 @@ public sealed partial class StreetTraffic
         }
     }
 
-    static bool IsCorridorSeed(TrafficCircuit route,LaneSite site)=>route.open&&site.Distance>PortalStation;
+    static bool IsCorridorSeed(TrafficCircuit route,LaneSite site)=>route.IsPortal&&site.Distance>PortalStation;
 
     internal static bool EligibleCorridorSeed(float entranceDistanceSquared,float corridorDistanceSquared,float viewerStation,float seedStation)
     {
@@ -149,7 +151,13 @@ public sealed partial class StreetTraffic
         for (int i = 0; i < Count; i++)
         {
             var car = cars[i];
-            if (!car.body.gameObject.activeSelf || car.parked.valid || car.responding || IsRidden(i)) continue;
+            if (!car.body.gameObject.activeSelf || car.responding || IsRidden(i)) continue;
+            if (car.parked.valid)
+            {
+                if (car.tripParkedUntil>0 && Time.time>=car.tripParkedUntil && OutsidePlayerViews(car.body.position,peer))
+                    Retire(i);
+                continue;
+            }
             var at = GroundPoint(car.body.position);
             if ((local - at).sqrMagnitude < TrafficRetention * TrafficRetention ||
                 peer && (remote - at).sqrMagnitude < TrafficRetention * TrafficRetention) continue;
@@ -232,16 +240,21 @@ public sealed partial class StreetTraffic
         for (int attempt = 0; attempt < 36 && sites.Count > 0; attempt++)
         {
             int pick = random.Next(sites.Count);
-            if (attempt == 0 && slot % 3 == 0)
+            if (attempt == 0 && slot%4==1)
             {
-                int portal = sites.FindIndex(site => routes[site.Route].open &&
+                int trip = PickTripSite(sites);
+                if (trip>=0) pick=trip;
+            }
+            if (attempt == 0 && slot % 3 == 0 && !routes[sites[pick].Route].IsTrip)
+            {
+                int portal = sites.FindIndex(site => routes[site.Route].IsPortal &&
                     !IsCorridorSeed(routes[site.Route],site) && Time.unscaledTime >= nextRouteAdmission[site.Route]);
                 if (portal >= 0) pick = portal;
             }
             LaneSite site = sites[pick];
             var route=routes[site.Route];
             bool seeded=IsCorridorSeed(route,site);
-            if (route.open && Time.unscaledTime < nextRouteAdmission[site.Route]) continue;
+            if (route.IsPortal && Time.unscaledTime < nextRouteAdmission[site.Route]) continue;
             car.route = site.Route;
             car.distance = site.Distance;
             Vector3 pos = Position(car, 0);
@@ -262,16 +275,16 @@ public sealed partial class StreetTraffic
                 blocked = true;
                 break;
             }
-            if (blocked) continue;
+            if (blocked || route.IsTrip && !CanStartTrip(slot,car,route,peer)) continue;
             Count = Mathf.Max(Count, slot + 1);
-            car.speed = car.target = routes[site.Route].open ? car.freeSpeed : 0;
+            car.speed = car.target = route.IsPortal ? car.freeSpeed : 0;
             car.cleared = car.served = -1;
             car.stoppedAt = -1;
             car.nextSense = Time.fixedTime + slot * .012f;
             car.wear.SetState(0);
             SetOccupant(car, session.Crowd.EjectedOutfit(slot, pos));
             Enable(car, true);
-            if (route.open)
+            if (route.IsPortal)
             {
                 nextRouteAdmission[site.Route] = Time.unscaledTime + 6;
                 if(seeded)CorridorAdmissions++;

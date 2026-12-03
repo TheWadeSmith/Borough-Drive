@@ -93,6 +93,26 @@ def reviewed_canopy_islands(supports,center,axis,width,depth,roof,yard,keepout):
     return layout
 
 
+def mapped_fuel_canopy(tags):
+    """An explicitly mapped open fuel roof owns a canopy, not an enclosed shell."""
+    return (tags.get("amenity")=="fuel" and
+            (tags.get("building") in ("roof","canopy","pavilion") or tags.get("building:part")=="roof"))
+
+
+def fallback_canopy_levels(tags):
+    """Use the mapped structure when it cannot serve a generated forecourt."""
+    from carriageways import measured_width
+    low=measured_width(tags.get("min_height"))
+    top=measured_width(tags.get("height"))
+    if top is not None:
+        # An inverted pair cannot determine the slab; retain the mapped top.
+        return (low if low is not None and .12<=top-low<=1.6 else max(.10,top-.24),top)
+    if low is None:
+        signed=measured_width(tags.get("maxheight"))
+        low=max(2.55,signed or 0)
+    return low,low+.24
+
+
 def profile_for(key, tags):
     profile = PROFILES.get(str(key))
     if profile and tags.get("name", "").strip().casefold() == profile.name.casefold():

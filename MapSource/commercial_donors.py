@@ -65,6 +65,18 @@ def part(catalog, asset_id):
     return asset_id, spec["triangles"]
 
 
+def fixed_plate_light(catalog):
+    """Keep the original frame perimeter and whole pane, omitting two mullions."""
+    donor=part(catalog,"detail.corbin-fuel-glazing")
+    if donor is None:
+        return None
+    def inner_mullion(triangle):
+        return any(all(lo<=v[0]<=hi for v in triangle)
+                   for lo,hi in ((.30,.34),(.63,.67)))
+    return donor[0],[(surface,vertices) for surface,vertices in donor[1]
+                     if surface=="displayglass" or not inner_mullion(vertices)]
+
+
 def emit(kit, donor, left, right, bottom, top, rear_depth, *, frame=None, glass=None):
     """Fit a storefront module into its destination aperture or cornice band."""
     if donor is None or right <= left or top <= bottom:

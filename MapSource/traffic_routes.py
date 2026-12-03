@@ -410,8 +410,8 @@ def append_municipal(path, query, ways, nodes, play, roads, height, *, left_hand
     """Append distributed ambient routes to the same route table used by a saved core."""
     import json
     data=json.loads(path.read_text(encoding="utf-8"))
-    # Replace only the previously appended pages and any core-only portals.
-    core=[route for route in data["routes"] if not route.get("open") and not route.get("municipal")]
+    # Keep core destinations. Only portals and regional routes are rebuilt here.
+    core=[route for route in data["routes"] if not route.get("municipal") and (not route.get("open") or route.get("destinationRoute"))]
     spare=MAX_TRAFFIC_ROUTES-len(core)
     regional=open_motorways(query,ways,nodes,play,roads,height,left_hand,restrictions,
                             limit=min(48,spare),controls=data["controls"])

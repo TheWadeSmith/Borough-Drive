@@ -258,6 +258,8 @@ public class DriveCar : MonoBehaviour
     }
     internal ushort damageEpoch,collision;
     internal byte lastImpact;
+    internal readonly uint cargoEpoch=System.BitConverter.ToUInt32(System.Guid.NewGuid().ToByteArray(),0);
+    internal uint cargoImpactBasis,cargoBumpBasis;
     internal void BulletDamage(int damage,Vector3 point,Vector3 normal){
         if(Immune||Stored||Wear.Burning||damage<=0)return;
         LastDamage=Mathf.Min(Condition,damage);DamageTime=Time.time;
@@ -424,7 +426,20 @@ public class DriveCar : MonoBehaviour
         var mount=hit.collider.GetComponentInParent<IShearingMount>(true);
         if(mount!=null&&normalSpeed>=mount.Threshold)deltaV=Mathf.Min(deltaV,normalSpeed-mount.ResidualSpeed(normalSpeed,Body.mass));
         if(deltaV>3.5f||mount!=null&&normalSpeed>mount.Threshold)crashTime=Time.time;
-        if(deltaV>=3.5f&&!Away&&careerEntrySpeed>2.5f){collision++;lastImpact=(byte)Mathf.Clamp(Mathf.RoundToInt(deltaV),0,100);var career=FindAnyObjectByType<DriverCareer>();if(career&&career.Active)career.ReportImpact(career.owner,strongest.point,deltaV,careerEntrySpeed>2.5f);}
+        if(deltaV>=CareerEconomy.CargoForgiveDv&&!Away)
+        {
+            bool responsible=careerEntrySpeed>2.5f;
+            uint basis=(uint)Mathf.Clamp(Mathf.RoundToInt(CareerEconomy.CargoImpactBasis(deltaV)*100),0,1000000);
+            if(responsible)
+            {
+                collision++;
+                lastImpact=(byte)Mathf.Clamp(Mathf.RoundToInt(deltaV),0,100);
+                cargoImpactBasis=unchecked(cargoImpactBasis+basis);
+            }
+            else cargoBumpBasis=unchecked(cargoBumpBasis+basis);
+            var career=FindAnyObjectByType<DriverCareer>();
+            if(career&&career.Active)career.ReportImpact(career.owner,strongest.point,deltaV,responsible);
+        }
         if(deltaV<1.25f)return;
         float impact=Mathf.InverseLerp(1.25f,18,deltaV);
         sound.Impact(impact);

@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.19",
+      "title": "Career phone, civilian trips and East Coast streets",
+      "notes": [
+        "Open the career phone to find food orders, rides and package deliveries. Bank keeps a history of payments. Package condition affects your delivery earnings.",
+        "In newly generated areas, civilian drivers can take trips to curb parking near local businesses where the road and parking data support a legal approach.",
+        "Civilian drivers recovering from a collision can regain traction when a raised sidewalk supports part of the car.",
+        "Ordinary masonry storefronts carry the wall's finish across infill, piers and window returns. Updated restaurant and fuel-station details use mapped footprints and entrances."
+      ]
+    },
+    {
       "version": "1.23.18",
       "title": "Civilian traffic and vehicle voices",
       "notes": [

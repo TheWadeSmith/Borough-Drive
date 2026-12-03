@@ -2,10 +2,22 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
+public enum CargoType { Standard, Sturdy, Fragile }
+
 [Serializable] public class CareerJob
 {
     public int id,customer,preference,stars,vehicle=-1;
     public bool ride,aboard,scared,rough,wrongSide;
+    public bool package,premiumRide,vipRide;
+    public CargoType cargoType;
+    // Loss, rather than condition, defaults to sound cargo when an older save has no field.
+    public float cargoLoss,blamedCargoLoss;
+    public float expiresAt,selectAfter;
+    public int offerSlot;
+    public float Condition=>100-cargoLoss;
+    public string StopSymbol=>aboard?"■ ↓":"● ↑";
+    public string Kind=>ride?(vipRide?"VIP ride":premiumRide?"Premium ride":"Rides"):package?
+        (cargoType==CargoType.Standard?"Packages":cargoType==CargoType.Fragile?"Fragile packages":"Sturdy packages"):"Food";
     public string district,driver,helper;
     public CareerStreets.Stop pickup,drop,exitStop;
     public bool hasExitStop;
@@ -17,29 +29,59 @@ using UnityEngine;
 }
 [Serializable] public class CareerEntry
 {
-    public bool wreckExit;
+    public bool wreckExit,reviewed;
+    public int day;
+    public float minutes;
+    public string category;
     public int job,basePay,bonus,tip,fine,stars;
     public string reason,label;
     public int Net=>basePay+bonus+tip-fine;
+}
+[Serializable] public class CareerDay
+{
+    public int day,net,closing;
 }
 [Serializable] public class CareerAccount
 {
     public string key;
     public int balance,opening;
-    // Stored from Phase 1 so tiers can unlock later. Older saves load with 0.
-    public int reputation;
-    public int Tier=>CareerEconomy.Tier(reputation);
+    public int reputation,highestTier,unlockDay;
+    public int Tier=>Mathf.Max(Mathf.Clamp(highestTier,0,CareerEconomy.TierNames.Length-1),CareerEconomy.Tier(reputation));
+    public void AddReputation(int delta,int day)
+    {
+        int before=Tier;
+        reputation=Mathf.Max(0,reputation+delta);
+        highestTier=Mathf.Max(before,CareerEconomy.Tier(reputation));
+        if(highestTier>before)unlockDay=day;
+    }
     public string parkedDistrict;public Vector3 parkedAt;public float parkedHeading;
-    public List<CareerEntry> entries=new();
+    public List<CareerEntry> entries=new(),ledger=new();
+    public List<CareerDay> dayHistory=new();
     public List<CareerJob> jobs=new(),offers=new();
     public List<int> reviews=new();
     public string priorReport="",message="";
     public int messageSerial;
     public float Rating {get{if(reviews.Count==0)return CareerEconomy.StartRating;float sum=0;foreach(int v in reviews)sum+=v;return sum/reviews.Count;}}
-    public void Post(CareerEntry e){
-        entries.Add(e);balance+=e.Net;
-        if(e.stars>0){reviews.Add(e.stars);if(reviews.Count>CareerEconomy.ReviewWindow)reviews.RemoveAt(0);}
+    public void Post(CareerEntry e)
+    {
+        entries.Add(e);ledger.Add(e);balance+=e.Net;
+        if(e.reviewed||e.stars>0){reviews.Add(e.stars);if(reviews.Count>CareerEconomy.ReviewWindow)reviews.RemoveAt(0);}
         Note(e.reason);
+    }
+    public void BackfillLedger(int day)
+    {
+        ledger??=new();
+        dayHistory??=new();
+        // Pre-phone receipts are available only for the current shift, without timestamps.
+        if(ledger.Count==0)
+            foreach(var entry in entries)
+            {
+                entry.day=day;
+                entry.minutes=-1;
+                entry.category=entry.fine>0?"Citation":entry.stars>0?"Job":"Police";
+                ledger.Add(entry);
+            }
+        highestTier=Tier;
     }
     public void Note(string msg){message=msg;messageSerial++;}
     public static string Cash(int cents)=>(cents<0?"−$":"$")+(Math.Abs(cents)/100f).ToString("0.00",System.Globalization.CultureInfo.InvariantCulture);
@@ -48,8 +90,8 @@ using UnityEngine;
         var lines=new System.Text.StringBuilder();
         foreach(var e in entries){pay+=e.basePay;bonus+=e.bonus;tip+=e.tip;fine+=e.fine;
             lines.AppendLine(e.label+"   "+Cash(e.Net)+"   "+e.reason);}
-        return $"DAY {day}   •   5:00 AM\nOpening {Cash(opening)}     Base {Cash(pay)}     Speed {Cash(bonus)}     Tips {Cash(tip)}     Citations {Cash(-fine)}\nNET {Cash(balance-opening)}     Closing balance {Cash(balance)}\n"+lines+
-            (jobs.Count>0?"Carrying over: "+string.Join(", ",jobs.ConvertAll(j=>j.Target.name)):"All jobs settled.");
+        string carryover=jobs.Count==0?"All jobs settled.":jobs.Count==1?"1 job carries over.":$"{jobs.Count} jobs carry over.";
+        return $"DAY {day}   •   5:00 AM\nOpening {Cash(opening)}     Base {Cash(pay)}     Speed {Cash(bonus)}     Tips {Cash(tip)}     Citations {Cash(-fine)}\nNET {Cash(balance-opening)}     Closing balance {Cash(balance)}\n"+lines+carryover;
     }
 }
 public enum CareerHeat { Clear,Investigate,Signal,Roadside,Pursuit,Backup,Search }
@@ -93,10 +135,23 @@ public enum CareerHeat { Clear,Investigate,Signal,Roadside,Pursuit,Backup,Search
     }
     public void Close(){
         if(closed)return;minutes=1740;closed=true;
-        foreach(var a in accounts)a.priorReport=a.Report(day);
+        foreach(var a in accounts)
+        {
+            a.priorReport=a.Report(day);
+            RecordDay(a);
+        }
+    }
+    internal void RecordDay(CareerAccount account)
+    {
+        if(!account.dayHistory.Exists(total=>total.day==day))
+            account.dayHistory.Add(new CareerDay{day=day,net=account.balance-account.opening,closing=account.balance});
     }
     public void Morning(){
         if(!closed)return;day++;minutes=540;closed=false;
-        foreach(var a in accounts){a.entries.Clear();a.opening=a.balance;a.offers.Clear();}
+        foreach(var a in accounts)
+        {
+            a.entries.Clear();a.opening=a.balance;a.offers.Clear();
+            a.ledger.RemoveAll(entry=>entry.day<=day-7);
+        }
     }
 }

@@ -11,42 +11,86 @@ public sealed class CareerStreets
     [Serializable] public class Stop {
         public string name,street; public Vector3 door,curb; public int node;
     }
-    public readonly List<Stop> food=new(),homes=new(),curbs=new();
+    public readonly List<Stop> food=new(),packages=new(),homes=new(),curbs=new();
     readonly StreetGraph graph,navigation;
     readonly DistrictBoundary.RoadClipper routeBounds;
     readonly Dictionary<Stop,StreetGraph.Snap> curbRoads=new();
     readonly DistrictData map;
+    readonly List<Stop> parcelShops=new();
     public CareerStreets(DistrictData data,bool generated=false){
         map=data;graph=new StreetGraph(map.roads);
         if(generated&&map.Boundary)routeBounds=map.Boundary.MakeRoadClipper();
         navigation=routeBounds!=null?new StreetGraph(map.roads,routeBounds):graph;
         foreach(var shop in map.shopSigns??Array.Empty<ShopSign>()){
-            if(food.Count>=64)break;
-            if(shop.kind!="restaurant"||string.IsNullOrWhiteSpace(shop.tenant)||food.Exists(s=>s.name==shop.tenant))continue;
+            if(string.IsNullOrWhiteSpace(shop.tenant))continue;
             var point=new Vector2(shop.x,shop.z)+new Vector2(shop.nx,shop.nz)*.9f;
-            var stop=Place(point,shop.tenant,5);if(stop!=null)food.Add(stop);
+            if(shop.kind=="restaurant")
+            {
+                if(food.Count<64&&!food.Exists(s=>s.name==shop.tenant))
+                {
+                    var stop=Place(point,shop.tenant,5);
+                    if(stop!=null)food.Add(stop);
+                }
+            }
+            else if(shop.kind=="post_office"||shop.kind=="parcel_locker"||shop.kind=="courier")
+                AddParcelStop(packages,point,shop.tenant);
+            else if(shop.kind is "shop" or "yes" or "general" or "convenience" or "books" or "hardware" or "gift" or "furniture")
+                AddParcelStop(parcelShops,point,shop.tenant);
         }
         foreach(var h in map.buildings??Array.Empty<Building>()){
             if(homes.Count>=120)break;
             if(!(h.use=="house"||h.use=="apartments"||h.use=="residential"||h.use=="detached"||h.use=="semidetached_house"||h.use=="terrace"))continue;
             string address=h.addresses?.Length>0?h.addresses[0].address:h.name;
             if(string.IsNullOrWhiteSpace(address))continue;
-            var centre=new Vector2(h.x,h.z);var road=Road(centre);
-            if(road.node<0)continue;
-            // Walk from the road towards the building and find the actual street-facing wall.
-            Vector3 origin=Ground(road.pos)+Vector3.up*1.25f, target=Ground(centre)+Vector3.up*1.25f;
-            var ray=target-origin;
-            if(!Physics.Raycast(origin,ray.normalized,out var hit,ray.magnitude+4,~0,QueryTriggerInteraction.Ignore)||Mathf.Abs(hit.normal.y)>.35f)continue;
-            if(hit.rigidbody||hit.collider.GetComponentInParent<CityWalker>())continue;
-            Vector3 entry=hit.point+hit.normal*.8f;
-            var stop=Place(new Vector2(entry.x,entry.z),address,4);if(stop!=null)homes.Add(stop);
+            var door=BuildingDoor(h);
+            if(!door.HasValue)continue;
+            var stop=Place(door.Value,address,4,clearDoor:true);
+            if(stop!=null)homes.Add(stop);
         }
+        packages.AddRange(parcelShops);
         curbs.AddRange(food);curbs.AddRange(homes);
         foreach(var p in map.places??Array.Empty<DistrictPlace>()){
             if(curbs.Count>=220)break;
             if(string.IsNullOrWhiteSpace(p.name))continue;
+            if(p.icon is "post_office" or "parcel_locker")
+                AddParcelStop(packages,new Vector2(p.x,p.z),p.name);
             var stop=Place(new Vector2(p.x,p.z),p.name,12);if(stop!=null)curbs.Add(stop);
         }
+        if(packages.Count==0)
+        {
+            foreach(var building in map.buildings??Array.Empty<Building>())
+            {
+                if(building.use is not ("commercial" or "retail" or "warehouse" or "industrial" or "supermarket"))continue;
+                var door=BuildingDoor(building);
+                if(!door.HasValue)continue;
+                AddParcelStop(packages,door.Value,"Neighborhood Parcel Depot");
+                if(packages.Count>0)break;
+            }
+        }
+    }
+    Vector2? BuildingDoor(Building building)
+    {
+        var centre=new Vector2(building.x,building.z);
+        var road=Road(centre);
+        if(road.node<0)return null;
+        // Find the street-facing wall, then stand outside its collision surface.
+        Vector3 origin=Ground(road.pos)+Vector3.up*1.25f;
+        var ray=Ground(centre)+Vector3.up*1.25f-origin;
+        if(!Physics.Raycast(origin,ray.normalized,out var hit,ray.magnitude+4,~0,QueryTriggerInteraction.Ignore)||
+            Mathf.Abs(hit.normal.y)>.35f||hit.rigidbody||hit.collider.GetComponentInParent<CityWalker>())return null;
+        return Flat(hit.point+hit.normal*.8f);
+    }
+    void AddParcelStop(List<Stop> stops,Vector2 entrance,string label)
+    {
+        if(stops.Count>=24||stops.Exists(stop=>stop.name==label))return;
+        var candidate=Place(entrance,label,5,clearDoor:true);
+        if(candidate!=null)stops.Add(candidate);
+    }
+    static string ShortName(string value)
+    {
+        const int limit=120;
+        if(value==null||value.Length<=limit)return value;
+        return value.Substring(0,char.IsHighSurrogate(value[limit-1])?limit-1:limit)+"…";
     }
     public Vector3 Ground(Vector2 p)=>new(p.x,map.ground.Height(p.x,p.y),p.y);
     public (int node,Vector2 pos,string street,float width,int first,int last) Road(Vector2 p)=>Describe(graph,graph.Nearest(p));
@@ -66,19 +110,35 @@ public sealed class CareerStreets
         }
         return routeBounds.Covers(previous,Flat(finish));
     }
-    Stop Place(Vector2 p,string label,float reach){
+    Stop Place(Vector2 p,string label,float reach,bool clearDoor=false){
         // Stops sit on streets a driver can both reach and leave without breaking a one-way rule.
         // A cut-off lane nearby does not rule out a connected street within the same reach.
         var r=Describe(navigation,navigation.Nearest(p,connectedOnly:true));if(r.node<0||Vector2.Distance(r.pos,p)>48)return null;
         var normal=(p-r.pos).normalized;var curb=r.pos+normal*Mathf.Clamp(r.width*.5f-1.15f,1.4f,6.5f);
         // The GPS snaps to the road nearest the curb, so that one has to be connected too.
         if(!navigation.Connected(navigation.Nearest(curb).segment))return null;
-        if(!NavMesh.SamplePosition(Ground(p),out var door,reach,1))return null;
         var walkStart=Ground(curb+normal*2.5f);
         if(!NavMesh.SamplePosition(walkStart,out var walk,5,1))return null;
         var path=new NavMeshPath();
-        if(!NavMesh.CalculatePath(walk.position,door.position,1,path)||path.status!=NavMeshPathStatus.PathComplete)return null;
-        return new Stop{name=label,street=r.street,door=door.position,curb=Ground(curb),node=r.node};
+        // A baked walkway can run against a façade or over a step. Require space for a
+        // standing driver and search outward from the surveyed door before rejecting it.
+        for(int i=0;i<(clearDoor?5:1);i++)
+        {
+            var point=p-normal*(i*.8f);
+            if(!NavMesh.SamplePosition(Ground(point),out var door,i==0?reach:1,1)||
+                Vector2.Distance(p,Flat(door.position))>reach)continue;
+            var at=door.position;
+            if(clearDoor)
+            {
+                if(!Physics.Raycast(at+Vector3.up*1.12f,Vector3.down,out var floor,2.6f,1,QueryTriggerInteraction.Ignore)||
+                    floor.normal.y<=.73f)continue;
+                at=floor.point+Vector3.up*.035f;
+                if(Physics.CheckCapsule(at+Vector3.up*.32f,at+Vector3.up*1.40f,.278f,1|(1<<2)|(1<<11)|(1<<12),QueryTriggerInteraction.Ignore))continue;
+            }
+            if(!NavMesh.CalculatePath(walk.position,door.position,1,path)||path.status!=NavMeshPathStatus.PathComplete)continue;
+            return new Stop{name=ShortName(label),street=ShortName(r.street),door=at,curb=Ground(curb),node=r.node};
+        }
+        return null;
     }
     // Road distance in either direction. Patrol pursuit uses this.
     public List<Vector3> Route(Vector3 start,Vector3 end)=>Drive(start,end,false,out _,out _);

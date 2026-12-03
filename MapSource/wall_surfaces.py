@@ -31,13 +31,20 @@ def wall_uv(points, edge):
     return [(x*dx+z*dz,y) for x,y,z in points]
 
 
-def wall_local_uv(points, edge, front=None):
-    """Unfold a reveal from its field so the shared edge keeps its UVs."""
+def wall_local_uv(points, edge, front=None, *, unfold=None):
+    """Unfold a reveal while keeping the UVs shared with its field.
+
+    A known face can supply its signed texture direction as (du, dv).
+    Existing callers can still use the inferred reveal axis.
+    """
     a,b=edge
     length=math.dist(a,b)
     phase=(a[0]*(b[0]-a[0])+a[1]*(b[1]-a[1]))/length
     u0,y0=points[0][:2]
     depth=max(d for _,_,d in points) if front is None else front
+    if unfold is not None:
+        du,dv=unfold
+        return [(phase+u+du*(depth-d),y+dv*(depth-d)) for u,y,d in points]
     if all(abs(y-y0)<.001 for _,y,_ in points):
         return [(phase+u,y+d-depth) for u,y,d in points]
     if all(abs(u-u0)<.001 for u,_,_ in points):

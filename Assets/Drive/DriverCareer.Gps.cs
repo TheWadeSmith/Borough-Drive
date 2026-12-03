@@ -14,11 +14,10 @@ public sealed partial class DriverCareer
     internal string GpsInstruction=>maneuver;
     internal string GpsDestination{
         get{
-            if(guidance==null)return null;
             var j=Following();
             return j!=null&&j.district==session.Location.id
                 ?(j.scared?"Safe exit at ":j.aboard?"Drop off at ":"Pick up at ")+j.Target.name
-                :"Map waypoint";
+                :guidance!=null?"Map waypoint":null;
         }
     }
     internal Vector3? GpsGoal=>guidance!=null?goal:(Vector3?)null;
@@ -29,7 +28,9 @@ public sealed partial class DriverCareer
     }
     CareerJob Following(){
         if(!Active)return null;var a=Mine;
-        if(a.jobs.Count>0)return a.jobs[Mathf.Clamp(focusedJob,0,a.jobs.Count-1)];
+        if(focusedJob<a.jobs.Count&&a.jobs[focusedJob].district==session.Location.id)return a.jobs[focusedJob];
+        int local=a.jobs.FindIndex(j=>j.district==session.Location.id);
+        if(local>=0){focusedJob=local;return a.jobs[local];}
         foreach(var account in shift.accounts)foreach(var job in account.jobs)if(job.helper==LocalKey&&job.district==session.Location.id)return job;
         return null;
     }

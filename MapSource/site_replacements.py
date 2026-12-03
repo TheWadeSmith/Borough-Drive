@@ -2,6 +2,8 @@
 
 from shapely.strtree import STRtree
 
+from fuel_station_evidence import mapped_fuel_canopy
+
 
 SUPPLEMENTAL = ("usa-structures/", "overture/", "ms-footprint/")
 
@@ -22,11 +24,16 @@ def is_untyped_roof_shell(key, tags):
 class CanopyOwnership:
     def __init__(self):
         self.matches = {}
+        self.stock = {}
         self.planned = {}
         self.emitted = {}
 
     def match(self, station, key, tags, roof):
-        self.matches[station] = (feature_id(key, tags), roof)
+        match = feature_id(key, tags), roof
+        self.matches[station] = match
+        if (mapped_fuel_canopy(tags) or tags.get("building") in ("roof","canopy")
+                or tags.get("building:part")=="roof"):
+            self.stock[station] = match
 
     def plan(self, station):
         feature, roof = self.matches[station]
@@ -41,7 +48,9 @@ class CanopyOwnership:
             self.emitted[station] = self.planned[station]
 
     def shell_filter(self, *, candidates=None):
-        records = (tuple(self.planned.values()) if candidates is None
+        # An explicitly open stock roof owns its geometry even after a custom
+        # rejection. An untyped supplemental solid cannot stand in for it.
+        records = (tuple({**self.stock, **self.planned}.values()) if candidates is None
                    else tuple(self.matches[key] for key in candidates))
         tree = STRtree([roof for _, roof in records])
 
@@ -61,6 +70,10 @@ class CanopyOwnership:
             return False
 
         return covered
+
+    def stock_roof(self, feature, shape):
+        return any(identity == feature and roof.equals(shape)
+                   for identity,roof in self.stock.values())
 
     def took(self, feature, shape):
         if shape.geom_type != "Polygon":

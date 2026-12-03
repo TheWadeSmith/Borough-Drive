@@ -12,7 +12,7 @@ public sealed partial class DriverCareer
         if(Arg("-careerCheck")==null){PlayerPrefs.SetInt(CompactPreference,compactHud?1:0);PlayerPrefs.Save();}
     }
     internal bool HasDispatchDetail=>HasDirections||Active&&(Mine.jobs.Count>0||VisiblePolice()!=null||Time.unscaledTime<receiptUntil||shift.minutes>=1710);
-    internal string IdleShift=>$"Day {shift.day}   ·   {ClockText(shift.minutes)}    J   Dispatch";
+    internal string IdleShift=>$"Day {shift.day}   ·   {ClockText(shift.minutes)}    J   Phone";
     internal float CompactHeight=>HasDispatchDetail?164:144;
     internal Rect DrivingPane(float h)=>CompactHud?new Rect(0,h-CompactHeight,HasDispatchDetail?528:208,CompactHeight):new Rect(0,h-228,HasDispatchDetail?710:282,228);
     internal bool HasDirections=>!string.IsNullOrEmpty(maneuver);
@@ -47,11 +47,11 @@ public sealed partial class DriverCareer
             caption=police.caption.Replace("Your vehicle · ","").Replace(" · Route restored","");
             if(police.cooperating&&police.state==CareerHeat.Roadside)caption="Hold here";
             else if(police.cooperating&&police.caption.StartsWith("Stop acknowledged"))caption="Stop acknowledged";
-            context=chase&&local?"Stop · K or Dispatch → Surrender":police.cooperating?(local?"Job timers paused":"Their timers paused")+"   ·   "+police.reason:maneuver;
+            context=chase&&local?"Stop · K or Phone → Surrender":police.cooperating?(local?"Job timers paused":"Their timers paused")+"   ·   "+police.reason:maneuver;
             if(police.officerOut&&police.state!=CareerHeat.Clear){
                 heading+="   /   OFFICER ON FOOT";
                 if(local)context=police.officerTask==OfficerWindow?"Officer at your window · Hold here":
-                    police.officerTask==OfficerCover?"Officer behind cover · Stop · K or Dispatch → Surrender":
+                    police.officerTask==OfficerCover?"Officer behind cover · Stop · K or Phone → Surrender":
                     police.officerTask==OfficerSearch?"Officer searching on foot":
                     police.officerTask==OfficerReturn?"Officer returning to the cruiser":
                     police.state==CareerHeat.Signal||police.state==CareerHeat.Roadside?"Officer walking up · Hold here":"Officer on foot · Stop · K or Dispatch → Surrender";
@@ -66,7 +66,7 @@ public sealed partial class DriverCareer
                 movement+=session.Car.Wear.FlatMask!=0?"   ·   Flat tire":"   ·   Engine smoking";
             heading=(Active?ClockText(shift.minutes)+"    /    ":"")+movement;
             title=HasDirections?maneuver:shift.minutes>=1710?"Closing at 5:00 AM":session.Street;
-            detail=HasDirections?navigationDetail:Active&&Time.unscaledTime<receiptUntil?a.message:"J   Dispatch";
+            detail=HasDirections?navigationDetail:Active&&Time.unscaledTime<receiptUntil?a.message:"J   Phone";
         }
         DockText(0,0,w,19,heading,14,police!=null?amber:teal);
         DockText(0,19,w,42,title,20,cream,true);
@@ -91,7 +91,7 @@ public sealed partial class DriverCareer
         }else{
             string title=HasDirections?maneuver:shift.minutes>=1710?"Closing at 5:00 AM":"Ready for dispatch";
             DockText(0,28,w,44,title,30,cream,true);
-            string detail=HasDirections?navigationDetail:shift.minutes>=1710?"Unfinished jobs resume at 9:00 AM.":"Open dispatch to choose a job.";
+            string detail=HasDirections?navigationDetail:shift.minutes>=1710?"Unfinished jobs resume at 9:00 AM.":"Open Jobs to choose a route.";
             DockText(0,74,w,44,detail,18,cream);
         }
         if(Active){
@@ -99,15 +99,15 @@ public sealed partial class DriverCareer
                 var j=a.jobs[i];string action=j.scared?"Safe exit":j.aboard?"Drop off":"Pick up";
                 string name=j.scared&&!j.hasExitStop?"Nearest safe curb":j.Target.name;
                 bool selected=i==Mathf.Clamp(focusedJob,0,a.jobs.Count-1);
-                DockText(0,139+24*i,w-130,24,(selected?"›  ":"    ")+action+"  "+name,16,selected?teal:cream);
-                DockText(w-128,139+24*i,128,24,DeadlineText(j.estimate-j.Eligible),15,cream,false,true);
+                DockText(0,132+19*i,w-130,24,(selected?"›  ":"    ")+action+"  "+name,16,selected?teal:cream);
+                DockText(w-128,132+19*i,128,24,DeadlineText(j.estimate-j.Eligible),15,cream,false,true);
             }
             if(police==null&&!string.IsNullOrEmpty(a.message)){
                 if(a.jobs.Count==0)DockText(0,125,w,61,a.message,16,cream);
                 else if(a.jobs.Count==1&&(a.message.Contains("★")||a.message.StartsWith("Passenger · ")))
                     DockText(0,160,w,30,a.message,15,cream);
             }
-            string controls=a.jobs.Count>1?"J   Dispatch       N   Switch stop":"J   Dispatch";
+            string controls=a.jobs.Count>1?"J   Phone       N   Switch stop":"J   Phone";
             DockText(0,191,w,23,controls+"       F2   Minimize",14,teal);
         }
         GUI.EndGroup();

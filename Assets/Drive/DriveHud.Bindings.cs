@@ -53,13 +53,15 @@ public partial class DriveHud
                 Binding("Travel to another district","Esc → World → Travel","Menu → World → Travel");
                 break;
             case 4:
-                Binding("Open / leave dispatch","J","D-pad left / "+east);
+                Binding("Open phone / glance","J","D-pad left");
+                Binding("Choose phone app","Q / E",BoroughPad.LB+" / "+BoroughPad.RB);
+                Binding("Move / select / back","Arrows / Enter / Esc","D-pad / "+south+" / "+east);
                 Binding("Accept offer","1, 2, 3 or click","Choose row, press "+south);
                 Binding("Pick up / drop off","Y",rb);
-                Binding("Choose active job","N or click job","Dispatch → Route here");
-                Binding("Minimize / expand HUD","F2","Hold D-pad left, or dispatch");
-                Binding("Surrender when stopped","K","Dispatch → Surrender");
-                Binding("View report / start morning","Dispatch → report","Choose row, press "+south);
+                Binding("Choose active job","N or click job","Phone → Jobs");
+                Binding("Minimize / expand HUD","F2","Hold D-pad left");
+                Binding("Surrender when stopped","K","Phone → Jobs → Surrender");
+                Binding("View report / start morning","Phone → Bank","Choose row, press "+south);
                 Binding("Campaign / Free play / Sandbox","Esc → World → Session mode","Menu → World → Session mode");
                 break;
             case 5:

@@ -183,7 +183,7 @@ def flat(layer,p,y,color,mode=0,collision=True,cut=True,down=False):
     face(group(layer,p.centroid.coords[0],collision),[point(v,y(*v) if absolute else y) for v in xy],uvs,color,mode,faces.tolist(),world_space=absolute)
 from wall_surfaces import BRICK_LAYERS, plain_brick, wall_uv
 
-def sides(layer,p,lo,hi,color,mode,collision=True,facade=None):
+def sides(layer,p,lo,hi,color,mode,collision=True,facade=None,*,recess_edges=()):
     p=orient(p,sign=1.)
     if layer in ("Granite curbs","Creek parapets","District edge","Road closed","Walls","Buildings"):
         p=p.segmentize(4) if layer!="Buildings" else p
@@ -202,7 +202,8 @@ def sides(layer,p,lo,hi,color,mode,collision=True,facade=None):
             if facade is not None:
                 edges,retail,floors,bay_width,landmark=facade
                 front,party=edges.get((a,b),(False,False))
-                if front and length>=3 and hi>=3.2 and landmark not in ("citizens","square","jeweler","acnb","exchange","delmonico","tower","treasury","inn","pavilion","criterion"):
+                if ((front and length>=3 and hi>=3.2 or (a,b) in recess_edges)
+                        and landmark not in ("citizens","square","jeweler","acnb","exchange","delmonico","tower","treasury","inn","pavilion","criterion")):
                     # A solid recessed back wall closes the shell behind the 3D shop/lobby bays.
                     cap=min(hi-.18,6.2 if landmark=="indigo" else 5.35 if landmark=="hanover" else 4.3 if landmark=="express" else 3.68)
                     nx,nz=(b[1]-a[1])/length,(a[0]-b[0])/length
@@ -232,9 +233,9 @@ def sides(layer,p,lo,hi,color,mode,collision=True,facade=None):
                 phase=custom and ordinary_shell and wall_mode in (67,79) and not (facade and landmark)
                 uv=wall_uv(vertices,(a,b)) if phase else [(0,v_lo),(0,v_hi),(width,v_hi),(width,v_lo)]
                 face(g,vertices,uv,color,wall_mode,[0,1,2,0,2,3])
-def solid(layer,p,lo,hi,color,mode=0,roof=None,collision=True,facade=None,roof_mode=0,wall_layer=None):
+def solid(layer,p,lo,hi,color,mode=0,roof=None,collision=True,facade=None,roof_mode=0,wall_layer=None,*,recess_edges=()):
     if collision and lo<1.9 and hi>.34:nav_solids.append(p)
-    sides(wall_layer or layer,p,lo,hi,color,mode,collision,facade)
+    sides(wall_layer or layer,p,lo,hi,color,mode,collision,facade,recess_edges=recess_edges)
     flat(layer,p,hi,roof or color,roof_mode,collision)
 def strip(layer,line,width,lo,hi,color,mode=0):
     for p in pieces(line.buffer(width/2,cap_style=2,join_style=2).intersection(VIEW),"Polygon"):
@@ -692,8 +693,8 @@ if custom:
     if not surveys.paths.is_empty and not remaining.is_empty:
         seams=polygonal(remaining.intersection(surveys.paths.buffer(.95)).intersection(surface_roads.buffer(1.05)).difference(protected_ground))
         crossing_strips=[]
-        for node,tags in node_tags.items():
-            if tags.get("highway")!="crossing" or node not in road_nodes:continue
+        for node,marker in node_tags.items():
+            if marker.get("highway")!="crossing" or node not in road_nodes:continue
             q=Point(nodes[node])
             if not VIEW.covers(q):continue
             _,_,line,width,_=min(road_query,key=lambda road:road[2].distance(q))
@@ -835,6 +836,8 @@ from regional_street_kits import select as select_street_kit
 from reviewed_art import (frontage as reviewed_frontage, emit_fascia,
                           SHOP_FASCIA_BACKING_DEPTH, SURVEYED_FASCIA_BACKING_DEPTH)
 from restaurant_fronts import match as match_restaurant, front as restaurant_front
+from service_cafes import (select as select_service_cafe, layout as cafe_layout, front as cafe_front,
+                           restaurant_display, insert_confirmed_display)
 from commercial_donors import detached_hip as detached_restaurant_hip
 from finish_observations import FIELD_MATERIALS, FinishObservations, dress as dress_finish
 finish_observations=FinishObservations(ORIGIN,SCALE) if custom else None
@@ -1110,6 +1113,15 @@ for building_index,(key,t,p) in enumerate(buildings):
     facade_record=survey.read(key,t,p,tenant_wall_addresses(tenants.get(key,()),p) if custom else ())
     identity=t.get("_osm","way/"+key)
     landmark,documented,pigment_ref=landmark_for(identity,t)
+    service_cafe=select_service_cafe(key,t,p,ORIGIN,SCALE) if custom and not landmark and not contained else None
+    cafe_height=None
+    if service_cafe:
+        if not t.get("building:levels"):
+            t={**t,"building:levels":"1"}
+        if not (t.get("height") or surveyed is not None or facts.get("height")
+                or isinstance(ov_height,(int,float)) and 2<=ov_height<=500):
+            cafe_height=service_cafe["approximateRidgeM"]
+            tall=cafe_height
     listing=t.get("ref:GB:nhle") or facts.get("listing") or LISTINGS.get(identity)
     profile="regent" if listing in LOWER_REGENT else "quadrant" if listing==QUADRANT else ""
     original_roof=t.get("roof:shape")
@@ -1136,6 +1148,7 @@ for building_index,(key,t,p) in enumerate(buildings):
     historic = preservation.match(t,p) if preservation else {}
     recorded_surface = survey_surface(historic.get("mat_prim",""))
     if recorded_surface and not surface:surface=recorded_surface
+    if service_cafe and not surface:surface="concrete"
     if historic and use in ("yes","commercial","industrial","residential"):
         form=historic.get("build_type","").lower()
         historical_use={"row house":"terrace","factory":"factory","warehouse":"warehouse","office building":"office",
@@ -1209,6 +1222,8 @@ for building_index,(key,t,p) in enumerate(buildings):
     pigment=t.get("building:colour","").lower().lstrip("#")
     pigment=tones.get(pigment,pigment)
     if re.fullmatch(r"[a-fA-F0-9]{6}",pigment):color=rgb(pigment)
+    elif service_cafe and surface=="concrete" and not pigment:
+        color=tuple(service_cafe["finishRGB"])
     recorded_brick=facade_record.get("wall","").lower()
     colored_masonry=recorded_brick.startswith(("yellow brick","buff dutch","tan brick","white brick"))
     if colored_masonry:
@@ -1354,6 +1369,15 @@ for building_index,(key,t,p) in enumerate(buildings):
         t={**t,"roof:shape":"mansard","roof:height":str(rise)}
         wall_top=base-rise
         inventory_roof=True
+    cafe_roof=False
+    if service_cafe and not (sampled or house_roof or original_roof or t.get("roof:height")
+                             or t.get("roof:direction") or t.get("roof:orientation")) and base>=3.55:
+        # The survey records a metal hip. Keep the mapped height envelope and
+        # all measured roof geometry; only supply form where the worker lacks it.
+        rise=min(1.24,base-2.83)
+        wall_top=base-rise
+        t={**t,"roof:shape":"hipped","roof:material":t.get("roof:material") or "metal"}
+        cafe_roof=True
     roof_context={**t,"building":use,"building:material":surface}
     pitched=(t.get("roof:shape") in SHAPES or (house_roof and any(part.form!="flat" for part in house_roof.parts))
              or (small_house and sampled and base-wall_top>1.2))
@@ -1399,6 +1423,9 @@ for building_index,(key,t,p) in enumerate(buildings):
         heightMetres=round(tall,2),heightSource=fuel_height_source or ("Microsoft imagery height estimate" if t.get("_mlHeight") else "USA Structures" if t.get("_structureHeight") else "mapped" if recorded_height else "Wikidata" if facts.get("height") else "LiDAR roof estimate" if lidar is not None else "municipal roof" if surveyed is not None else "storey estimate" if t.get("building:levels") else "estimated"),
         mappedEntrances=sum(map(len,entrances.values())) if not fuel_shop else len(confirmed_doors))
     record=architecture[key]
+    if cafe_height is not None:
+        record["heightSource"]="inferred single-storey height from published historic inventory"
+        record["heightReference"]=service_cafe["source"]
     if fuel_profile:
         record["fuelShop"]=dict(operator=fuel_profile.name,site=fuel_shops[key][2],reference=fuel_profile.photo,
                                 frontage="photograph and mapped canopy orientation",
@@ -1806,6 +1833,16 @@ for building_index,(key,t,p) in enumerate(buildings):
                 record["servicePlatform"]="raised dock with open cantilever canopy and end steps"
         public=next((e for e in sorted(edges,key=lambda e:-math.dist(*e)) if e!=service and edges[e]==(True,False) and math.dist(*e)>4),None)
         if public:assembly(public,wall_top,"personnel",entrances.get(public,[]),color,face,group)
+    cafe_fronts=set()
+    if service_cafe and typology=="shop" and not (reference_models.get(key) or key in captioned_fronts):
+        for edge,(_,party) in edges.items():
+            if party or edge in observed_faces or edge in face_finishes or edge in planned_rows:
+                continue
+            fitted=cafe_layout(service_cafe,edge,entrances.get(edge,[]),wall_top,surface_roads,ORIGIN,SCALE)
+            if fitted:
+                detail=cafe_front(service_cafe,edge,fitted,wall_top,color,group,reference_face,regional_catalog)
+                record.setdefault("restaurantFrontages",[]).append(dict(edge=edge,**detail))
+                cafe_fronts.add(edge)
     shape_edge=None
     specialty=""
     if small_house and not reference_models.get(key) and not contained and not landmark:
@@ -2023,7 +2060,8 @@ for building_index,(key,t,p) in enumerate(buildings):
         solid("Arcade shops",shop_outline,.1,soffit,color,surface_kind,facade=(edges,retail,2,bay_width,landmark))
     else:
         solid("Buildings",p,.1,wall_top,color,0 if regional_field else surface_kind,roof_tone,
-              facade=(edges,retail,floors,bay_width,landmark),roof_mode=finish,wall_layer=wall_layer if regional_field else None)
+              facade=(edges,retail,floors,bay_width,landmark),roof_mode=finish,wall_layer=wall_layer if regional_field else None,
+              recess_edges=cafe_fronts)
     if landmark=="delmonico":delmonico_porch(p,solid,group,face)
     if custom_house:
         # GSA records a rusticated base and three stories of engaged granite
@@ -2060,7 +2098,7 @@ for building_index,(key,t,p) in enumerate(buildings):
         else:
             build_roof(p,wall_top,base,roof_context,group,face,color,house_wall,
                        wall_layer=wall_layer if small_house or continuous_brick else None,metric_wall=wall_field is not None)
-    reserved_fronts=set(planned_rows)
+    reserved_fronts=set(planned_rows)|cafe_fronts
     display_fronts=set()
     frontage_heights={}
     storey_pitch=None
@@ -2075,6 +2113,9 @@ for building_index,(key,t,p) in enumerate(buildings):
                 record["captionedUpperWall"]=survey_finish
                 documented_upper.add(street_face)
     if record.get("conservedElevation"):documented_upper.add(tuple(map(tuple,row_evidence[key]["front"])))
+    if cafe_roof:
+        record["roofSource"]="Published historic inventory; split height inferred inside mapped envelope"
+        record["roofReference"]=service_cafe["source"]
     if plan and not landmark and not reference_models.get(key) and not observed_faces and not contained and plan["primary"] and PLAY.covers(p.representative_point()):
         front=plan["primary"]; width=math.dist(*front); family=plan["construction"]
         if family=="banking hall" and 6<=width<=33 and 5.4<=wall_top<=19:
@@ -2102,7 +2143,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                     "source":"inferred window rows fitted to street-facing LiDAR roof edges"}
         primary=max(fronts,key=lambda e:(bool(entrances.get(e)),math.dist(*e)),default=None)
         for edge in fronts:
-            if edge in planned_rows:continue
+            if edge in planned_rows or edge in cafe_fronts:continue
             if edge==primary or typology=="shop":
                 doors=entrances.get(edge,[])
                 edge_signs=[sign for sign in tenants[key] if tuple(map(tuple,sign["edge"]))==edge]
@@ -2232,12 +2273,26 @@ for building_index,(key,t,p) in enumerate(buildings):
                         continue
                 if typology=="shop" and len(doors)<=1 and len(awnings)<=1 and not any(s.get("mark") for s in tenants[key]):
                     trim=fit_reviewed_trim(SHOP_FASCIA_BACKING_DEPTH)
+                    donor=None
+                    fitted_display={}
+                    if (portal is not None and not (fuel_shop or observation or edge in face_finishes
+                            or reference_models.get(key) or edge in documented_upper or len(tenants[key])!=1)):
+                        donor=restaurant_display(regional_catalog,key,t,p,edge_signs,nodes,node_tags)
+                    def fit_dining_display(kit,l,r,b,h,frame):
+                        selected=insert_confirmed_display(kit,donor,l,r,b,h,frame)
+                        if selected:
+                            fitted_display.update(selected)
+                        return selected is not None
                     if shop_elevation(edge,edge_top,portal,group,face,street_kit,
                                       roof_trim=edge not in documented_upper,joinery=face_finishes.get(edge,{}).get("joinery"),
-                                      reviewed_trim=(trim[1],trim[2]) if trim else None):
+                                      reviewed_trim=(trim[1],trim[2]) if trim else None,
+                                      display_insert=fit_dining_display if donor else None):
                         display_fronts.add(edge)
                         detail={"edge":edge,"displayDepthM":.72,"entry":portal is not None,"source":"street-facing shop and inferred joinery"}
                         if trim:record_reviewed_trim(detail,trim)
+                        if fitted_display:
+                            regional_catalog.include_object(donor[0])
+                            detail["catalogDisplay"]=fitted_display
                         record.setdefault("displayBays",[]).append(detail)
                         continue
                 built=assembly(edge,wall_top,typology,doors,color,face,group,balconies=t.get("balcony")=="yes" or t.get("building:balconies")=="yes",wall_mode=64+kind if kind in (1,3,10,13) else 0,awnings=awnings)
@@ -2256,7 +2311,8 @@ for building_index,(key,t,p) in enumerate(buildings):
     if not utility_mason and typology!="warehouse" and not small_house and PLAY.buffer(15).intersects(p) and wall_top>=3.2 and use not in ("shed","garage","garages","service"):
         frontages.build(shop_outline,soffit if key in arcade_plans else wall_top,kind,color,retail,landmark,edges,bay_width,face,group,tenants[key],entrances,not reference_models.get(key),reserved_fronts,display_fronts,
                          infer_ground_windows=not custom or bool(landmark or floors or confirmed_doors or
-                             plan.get('construction') not in (None,'unclassified')))
+                             plan.get('construction') not in (None,'unclassified')),
+                         wall_finish=wall_field)
         # Full-height architectural elevations already drawn for these landmarks.
         if landmark not in ("pavilion","criterion","citizens","square","statehouse","hanover") and not custom_house:
             start=min(wall_top,7.6,wall_top*.34) if landmark in ("delmonico","tower","exchange") else 6.2 if landmark=="indigo" else 4.3 if landmark=="express" else 3.68
@@ -2406,31 +2462,44 @@ if custom:
         typicalHeight=round(heights[len(heights)//2],2) if heights else 0)
 data["drivingSide"]="left" if left_hand else "right"
 fuel_obstacles=[]
+traffic_arrivals=[]
 if custom:
     from parking_sites import build as build_parking
+    arrival_roads=surface_roads.difference(unary_union([water,building_union,surveys.hard,mapped_walks]))
     parking=build_parking(all_polys,ways,nodes,node_tags,road_query,traffic_area,mapped_walks.union(transit_cut.buffer(.5)),water,buildings,ORIGIN,SCALE,ground,ground_photo,fuel_sites,left_hand,flat,group,face,parking_evidence,fuel_doors,barrier_rows=mapped_barriers,station_stores=station_stores,catalog=regional_catalog,
                           existing_forecourt_paving=(already,pavement,surface_roads),mapped_forecourts=mapped_forecourts,
-                          ownership=canopy_ownership,nav=fuel_obstacles,grass=parking_grass)
+                          ownership=canopy_ownership,nav=fuel_obstacles,grass=parking_grass,traffic_arrivals=traffic_arrivals,
+                          traffic_arrival_pavement=arrival_roads)
     nav_solids.extend(fuel_obstacles)
     data["parkingLayout"]=json.dumps(parking,separators=(",",":"))
     print("Parking sites:",len(parking["lots"]),"parked vehicles:",len(parking["cars"]),"fuel sites:",len(parking["stations"]),flush=True)
 
-from traffic_routes import bake as bake_traffic,controls_for,mapped_route_places,open_motorways,distributed_circuits
+from traffic_routes import MAX_TRAFFIC_ROUTES,bake as bake_traffic,controls_for,mapped_route_places,open_motorways,distributed_circuits
 controls=controls_for(road_query,ways,nodes,node_tags,traffic_area.buffer(-4),roads,building_union,left_hand)
 from route_rules import Restrictions
 # Test the complete lane line against the playable surface, including curved
 # links whose endpoints might be inside a concave outline on either side.
 traffic_roads=roads if traffic_area is PLAY else roads.intersection(traffic_area.buffer(-5))
-circuits=bake_traffic(road_query,ways,nodes,traffic_area.buffer(-7),traffic_roads,controls,left_hand,Restrictions(xml),road_profiles,ground,
+restrictions=Restrictions(xml)
+circuits=bake_traffic(road_query,ways,nodes,traffic_area.buffer(-7),traffic_roads,controls,left_hand,restrictions,road_profiles,ground,
                      place_nodes=mapped_route_places(places,nodes,node_tags) if custom else None)
+def route_height(way,x,z):
+    return (road_profiles[way].height if way in road_profiles else ground.height)(x,z)
 if custom and not custom.get("wholeTown"):
-    def route_height(way,x,z):
-        return (road_profiles[way].height if way in road_profiles else ground.height)(x,z)
-    restrictions=Restrictions(xml)
     circuits.extend(open_motorways(road_query,ways,nodes,traffic_area,roads,route_height,left_hand,restrictions,controls=controls))
     if max(HX,HZ)>=800:
         circuits.extend(distributed_circuits(road_query,ways,nodes,traffic_area,roads,controls,route_height,
                         left_hand,restrictions,budget=190-len(circuits)))
+if custom and traffic_arrivals:
+    from traffic_trips import bake_trips,trip_barriers
+    trip_relation_tags={rel.get("id"):tags(rel) for rel in xml.findall("relation")}
+    trips=bake_trips(road_query,ways,nodes,traffic_area.buffer(-7),traffic_roads,controls,places,
+                     traffic_arrivals,parking["cars"],Restrictions(xml,conservative=True),left_hand,limit=MAX_TRAFFIC_ROUTES-len(circuits),
+                     node_tags=node_tags,arrival_roads=arrival_roads,height_at=route_height,
+                     relation_tags=trip_relation_tags,walking=mapped_walks.union(entry_walks),
+                     buildings=building_union,hazards=water,barriers=trip_barriers(mapped_barriers,nodes,node_tags))
+    circuits.extend(trips)
+    print("Civilian destination trips:",len(trips),flush=True)
 traffic_data={"controls":controls,"routes":circuits}
 spawn_goal=Point(0,0) if custom else Point(((-74.00955-ORIGIN[0])*SCALE[0],(40.70376-ORIGIN[1])*SCALE[1]))
 spawn_options=[]

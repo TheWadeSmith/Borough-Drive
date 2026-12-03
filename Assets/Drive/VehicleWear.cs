@@ -46,6 +46,7 @@ public sealed class VehicleWear : MonoBehaviour
         if(!Traffic)return;
         if(collision.rigidbody&&collision.relativeVelocity.sqrMagnitude>2.25f)
             Traffic.Contact(Slot,collision.relativeVelocity.magnitude);
+        Traffic.RecordImpactSupport(Slot,collision);
         if(!Authoritative||collision.relativeVelocity.sqrMagnitude<64f||collision.impulse.sqrMagnitude<1f||
             collision.collider.GetComponentInParent<CityWalker>())return;
         for(int i=0;i<collision.contactCount;i++){
@@ -56,6 +57,7 @@ public sealed class VehicleWear : MonoBehaviour
             }
         }
     }
+    void OnCollisionStay(Collision collision){if(Traffic)Traffic.RecordImpactSupport(Slot,collision);}
     void OnEnable(){active.Add(this);if(smoke&&SmokeLevel>0)smoke.Play();}
     void OnDisable() => active.Remove(this);
     public void Bind(int model, CoupeBody visual, Renderer combined = null){

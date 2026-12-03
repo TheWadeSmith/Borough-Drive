@@ -61,11 +61,32 @@ public sealed partial class DriverCareer
 
         patrols[key]=p;return p;
     }
-    internal void ReportImpact(string driver,Vector3 at,float severity,bool responsible){
-        if(!Active||shift.closed||Guest||!responsible||severity<3.5f||!Driving(driver))return;
+    void ApplyCargoImpacts(string driver,float responsible,float innocent)
+    {
+        if(responsible<=0&&innocent<=0)return;
+        bool changed=false;
+        foreach(var account in shift.accounts)foreach(var job in account.jobs)
+        {
+            if(job.ride||!job.aboard||job.district!=session.Location.id||VehicleOwner(job,account)!=driver||job.cargoLoss>=100)continue;
+            float factor=CareerEconomy.CargoFactor(job.cargoType);
+            job.cargoLoss=Mathf.Min(100,job.cargoLoss+factor*(responsible+innocent*.5f));
+            job.blamedCargoLoss=Mathf.Min(100,job.blamedCargoLoss+factor*responsible);
+            changed=true;
+        }
+        if(changed)Save();
+    }
+    internal void ReportImpact(string driver,Vector3 at,float severity,bool responsible,bool reportCargo=true)
+    {
+        if(!Active||shift.closed||Guest||severity<CareerEconomy.CargoForgiveDv)return;
+        if(reportCargo)
+        {
+            float basis=CareerEconomy.CargoImpactBasis(severity);
+            ApplyCargoImpacts(driver,responsible?basis:0,responsible?0:basis);
+        }
+        if(!responsible||!Driving(driver))return;
         var c=shift.Case(driver);
         bool rider=false;
-        foreach(var a in shift.accounts)foreach(var j in a.jobs)if(j.ride&&j.aboard&&VehicleOwner(j,a)==driver){j.rough|=severity>=5;rider|=WillReport(j.customer,session.Location.key);}
+        foreach(var a in shift.accounts)foreach(var j in a.jobs)if(j.ride&&j.aboard&&j.district==session.Location.id&&VehicleOwner(j,a)==driver){j.rough|=severity>=5;rider|=WillReport(j.customer,session.Location.key);}
         if(severity<5)return;
         ConsiderReport(c,at,severity>=13?7:severity>=8?3.5f:2,1,severity>=13?3:1,"collision",rider);
     }
@@ -210,11 +231,32 @@ public sealed partial class DriverCareer
         }return false;
     }
     ushort peerCollision;
+    bool peerCargoStarted;
+    uint peerCargoEpoch,peerImpactBasis,peerBumpBasis;
+    void SyncPeerCargo(string key,DriverPresence presence)
+    {
+        if(!peerCargoStarted||peerCargoEpoch!=presence.cargoEpoch)
+        {
+            peerCargoStarted=true;
+            peerCargoEpoch=presence.cargoEpoch;
+            peerImpactBasis=presence.cargoImpactBasis;
+            peerBumpBasis=presence.cargoBumpBasis;
+            peerCollision=presence.collision;
+            return;
+        }
+        uint impact=unchecked(presence.cargoImpactBasis-peerImpactBasis);
+        uint bump=unchecked(presence.cargoBumpBasis-peerBumpBasis);
+        peerImpactBasis=presence.cargoImpactBasis;
+        peerBumpBasis=presence.cargoBumpBasis;
+        // The counters wrap naturally. The cap also bounds a bad or discontinuous snapshot.
+        ApplyCargoImpacts(key,Math.Min(impact,1000000u)*.01f,Math.Min(bump,1000000u)*.01f);
+    }
     void TickPolice(string key,float dt){
         var c=shift.Case(key);var pos=Position(key);float speed=Speed(key);
         if(key!=owner){
             var peer=session.Link.Friend;
-            if(peer.collision!=peerCollision){peerCollision=peer.collision;ReportImpact(key,pos,peer.impact,true);}
+            SyncPeerCargo(key,peer);
+            if(peer.collision!=peerCollision){peerCollision=peer.collision;ReportImpact(key,pos,peer.impact,true,reportCargo:false);}
         }
         c.sinceIncident+=dt;c.phase+=dt;
         if(c.state==CareerHeat.Clear){
@@ -339,7 +381,9 @@ public sealed partial class DriverCareer
         bool arrest=enforcement&&c.state>=CareerHeat.Pursuit;
         if(enforcement){
             int fine=label.StartsWith("Warning")?0:(c.severity>=2?CareerEconomy.FinePursuit:CareerEconomy.FineMinor);c.warnings++;
-            shift.Account(key).Post(new CareerEntry{label="Police outcome",reason=label,fine=fine});
+            var account=shift.Account(key);
+            Post(account,new CareerEntry{label="Police outcome",reason=label,fine=fine},arrest?"Arrest":fine>0?"Citation":"Police");
+            if(arrest||fine>0)account.AddReputation(arrest?CareerEconomy.RepArrest:CareerEconomy.RepCitation,shift.day);
             if(arrest){label="Arrest · Active jobs ended";shift.Account(key).jobs.Clear();}
         }
         // An officer on foot walks back to the cruiser before it rejoins traffic.

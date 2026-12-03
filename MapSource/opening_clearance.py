@@ -137,13 +137,13 @@ def upper_photo_start(edge):
     return max(2.65, max(tops)-_base+ROOF_MARGIN)
 
 
-def window(edge, left, right, bottom, top, *, observed=False):
-    """Test the entire frame, including extended sills, heads and shutters."""
+def opening_conflict(edge, left, right, bottom, top, *, observed=False):
+    """Read current conflicts without registering or counting an opening."""
     key, rect = rectangle(edge, left, right, bottom, top)
     l, r, b, t = rect
     conflict = "wall boundary" if left < -.001 or right > math.dist(*edge)+.001 or right <= left or top <= bottom else None
     if not conflict:
-        conflict = next((feature for x,y,z,h,feature in _walls[key]
+        conflict = next((feature for x,y,z,h,feature in _walls.get(key,())
                          if l < y+GAP and r > x-GAP and b < h+GAP and t > z-GAP), None)
     if not conflict and _blank and not observed:
         conflict = "mapped blank wall"
@@ -155,10 +155,17 @@ def window(edge, left, right, bottom, top, *, observed=False):
             if not observed or roof is not None and _base+bottom < roof+ROOF_MARGIN:
                 conflict = "adjacent building"
                 break
+    return conflict
+
+
+def window(edge, left, right, bottom, top, *, observed=False):
+    """Test and register a window including its complete frame."""
+    conflict=opening_conflict(edge,left,right,bottom,top,observed=observed)
     if conflict:
         counts = _stats.setdefault("withheld", {})
         counts[conflict] = counts.get(conflict, 0)+1
         return False
+    key,rect=rectangle(edge,left,right,bottom,top)
     retain(key, rect, "window")
     _stats["windows"] = _stats.get("windows", 0)+1
     return True

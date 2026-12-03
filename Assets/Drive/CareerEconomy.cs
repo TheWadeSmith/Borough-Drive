@@ -25,7 +25,7 @@ public static class CareerEconomy
     public static float Estimate(float metres,float approach)=>EstimatePad+(metres+approach)/EstimateSpeed;
     public static float PremiumChance(float rating)=>UnityEngine.Mathf.Lerp(PremiumChanceLow,PremiumChanceHigh,(rating-1)/4);
 
-    // Not used yet. Phases 1–3 read these when packages, cargo, bills, repairs and reputation ship.
+    // Parcel and cargo tuning.
     public const int PackageBase=450;
     public const float PackagePerMetre=1.25f;
     public const float FragileMult=1.4f, SturdyMult=.9f, PremiumRideMult=1.5f, VipMult=2;
@@ -33,6 +33,18 @@ public static class CareerEconomy
     public const float CargoForgiveDv=3.5f;
     public const float CargoKFragile=1.2f, CargoKStandard=.6f, CargoKSturdy=.3f;
     public const float CargoFullPay=90, CargoZeroPay=20, CargoNoTip=70;
+    public static int PackagePay(float metres, CargoType type)
+    {
+        float multiplier=type==CargoType.Fragile?FragileMult:type==CargoType.Sturdy?SturdyMult:1;
+        return UnityEngine.Mathf.RoundToInt((PackageBase+metres*PackagePerMetre)*multiplier);
+    }
+    public static float CargoImpactBasis(float impact)=>UnityEngine.Mathf.Max(0,impact*impact-CargoForgiveDv*CargoForgiveDv);
+    public static float CargoFactor(CargoType type)=>type==CargoType.Fragile?CargoKFragile:type==CargoType.Sturdy?CargoKSturdy:CargoKStandard;
+    public static float CargoLoss(float impact,CargoType type,bool responsible)
+    {
+        return CargoFactor(type)*CargoImpactBasis(impact)*(responsible?1:.5f);
+    }
+    public static float CargoPay(float condition)=>UnityEngine.Mathf.InverseLerp(CargoZeroPay,CargoFullPay,condition);
     public const int WeekDays=7;
     public const int RentRoom=20000, RentApartment=30000, RentHouse=50000;
     public const int InsuranceNone=0, InsuranceBasic=9000, InsuranceFull=16000;

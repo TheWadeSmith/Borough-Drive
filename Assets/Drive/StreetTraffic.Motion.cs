@@ -47,7 +47,7 @@ public sealed partial class StreetTraffic
         EnsureSlots(slot+1);var car=cars[slot];float best=float.MaxValue;int route=-1;float distance=0;
         var eye=near+Vector3.up*1.6f;
         for(int i=0;i<routes.Length;i++){
-            var r=routes[i];car.route=i;
+            var r=routes[i];if(r.IsTrip)continue;car.route=i;
             for(int j=0;j<r.points.Length;j+=3){
                 car.distance=j*r.step;var p=Position(car,0);float gap=Vector3.Distance(p,near);
                 float cost=Mathf.Abs(gap-EntryDistance);if(gap<40||cost>=best)continue;
@@ -75,7 +75,7 @@ public sealed partial class StreetTraffic
         var c=cars[slot];c.responding=false;c.speed=c.target=0;
         float best=float.MaxValue;var pos=c.body.position;var forward=c.body.rotation*Vector3.forward;
         for(int i=0;i<routes.Length;i++){
-            var r=routes[i];
+            var r=routes[i];if(r.IsTrip)continue;
             for(int j=0;j<r.Segments;j++){
                 var start=r.points[j];var step=r.points[(j+1)%r.points.Length]-start;
                 float t=Mathf.Clamp01(Vector2.Dot(new Vector2(pos.x,pos.z)-start,step)/Mathf.Max(.001f,step.sqrMagnitude));
@@ -137,12 +137,33 @@ public sealed partial class StreetTraffic
 
     void BeginImpactRecovery(Vehicle c){
         c.impactRecovery=true;c.impactPath=null;c.nextImpactSearch=c.recoverUntil;
+        c.impactSupport=null;
         c.rejoining=c.gliding=false;
         c.reverseUntil=c.yieldUntil=0;c.stuckSince=c.heldSince=-1;c.attempts=0;
         c.signalHold=false;c.ahead=-1;
         // MovePosition has no physical impulse to preserve if a car was already kinematic.
         if(c.body.isKinematic){
             c.body.isKinematic=false;c.body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+        }
+    }
+
+    internal void RecordImpactSupport(int id,Collision hit){
+        if(id<0||id>=Count||hit.rigidbody)return;
+        var c=cars[id];
+        if(!c.impactRecovery&&!c.followingImpact)return;
+        var surface=hit.collider;
+        if(!surface||surface.isTrigger)return;
+
+        float now=Time.fixedTime;
+        bool stillSupported=c.impactSupport==surface&&now<c.impactSupportUntil;
+        if(!stillSupported&&Mathf.Abs(hit.impulse.y)<.01f)return;
+        float bottom=c.hull.bounds.min.y;
+        for(int i=0;i<hit.contactCount;i++){
+            var contact=hit.GetContact(i);
+            if(contact.thisCollider!=c.hull||contact.normal.y<.85f||contact.separation>.005f||
+                Mathf.Abs(contact.point.y-bottom)>.05f)continue;
+            c.impactSupport=surface;c.impactSupportUntil=now+.08f;c.impactSupportY=contact.point.y;
+            return;
         }
     }
 
@@ -158,7 +179,7 @@ public sealed partial class StreetTraffic
         var at=GroundPoint(start);
         impactMerges.Clear();checkedMerges.Clear();
         for(int i=0;i<routes.Length;i++){
-            var lane=routes[i];
+            var lane=routes[i];if(lane.IsTrip&&i!=c.route)continue;
             for(int j=0;j<lane.Segments;j++){
                 var a=lane.points[j];var b=lane.points[(j+1)%lane.points.Length];
                 if(Mathf.Abs(a.x-at.x)>ImpactSearchRadius+Mathf.Abs(b.x-a.x)||
@@ -367,12 +388,18 @@ public sealed partial class StreetTraffic
         else c.stuckSince=-1;
         var velocity=body.linearVelocity;float dt=Time.fixedDeltaTime;
         var next=Vector3.MoveTowards(Planar(velocity),wanted,(wanted==Vector3.zero?ImpactBrake:3.8f)*dt);
-        body.linearVelocity=new Vector3(next.x,ImpactVertical(at,velocity.y,dt),next.z);
+        body.linearVelocity=new Vector3(next.x,ImpactVertical(c,at,velocity.y,dt),next.z);
         body.angularVelocity=new Vector3(0,Mathf.MoveTowards(body.angularVelocity.y,steer,3.5f*dt),0);
         return true;
     }
-    static float ImpactVertical(Vector3 at,float vertical,float dt)=>ImpactFloor(at,out var floor)?
-        Mathf.Clamp((floor.point.y-.025f-at.y)*9,-5,5):vertical+Physics.gravity.y*dt;
+    static float ImpactVertical(Vehicle c,Vector3 at,float vertical,float dt){
+        if(!ImpactFloor(at,out var floor))return vertical+Physics.gravity.y*dt;
+        float target=Mathf.Clamp((floor.point.y-.025f-at.y)*9,-5,5);
+        // The hull can rest on a curb above the floor sampled beneath its center.
+        if(target<0&&c.impactSupport&&Time.fixedTime<c.impactSupportUntil&&c.impactSupportY>floor.point.y+.08f)
+            return Mathf.Max(target,vertical);
+        return target;
+    }
 
     bool FollowImpactPose(Vehicle c){
         var body=c.body;var at=body.position;
@@ -380,7 +407,7 @@ public sealed partial class StreetTraffic
         var heading=c.netPose?Quaternion.Euler(0,c.netYaw,0):Rotation(c);
         var gap=goal-at;
         if(!c.netImpact&&gap.sqrMagnitude<.75f*.75f&&Quaternion.Angle(body.rotation,heading)<16){
-            c.followingImpact=false;return false;
+            c.followingImpact=false;c.impactSupport=null;return false;
         }
         var velocity=body.linearVelocity;float dt=Time.fixedDeltaTime;
         var delta=Planar(gap);var horizontal=Planar(velocity);
@@ -397,7 +424,7 @@ public sealed partial class StreetTraffic
         float reach=Mathf.Max(.6f,speedSquared/(2*GuestImpactBrake)+.42f);
         if(!ImpactClear(c,at,Vector3.ClampMagnitude(delta,reach),body.rotation))
             next=Vector3.MoveTowards(horizontal,Vector3.zero,GuestImpactBrake*dt);
-        body.linearVelocity=new Vector3(next.x,ImpactVertical(at,velocity.y,dt),next.z);
+        body.linearVelocity=new Vector3(next.x,ImpactVertical(c,at,velocity.y,dt),next.z);
         float yaw=Mathf.DeltaAngle(body.rotation.eulerAngles.y,heading.eulerAngles.y)*Mathf.Deg2Rad;
         body.angularVelocity=new Vector3(0,Mathf.MoveTowards(body.angularVelocity.y,Mathf.Clamp(yaw*8,-3,3),9*dt),0);
         return true;
@@ -572,12 +599,12 @@ public sealed partial class StreetTraffic
         Quaternion q=BypassHeading(c,travel,side);
         return CorridorClear(c,p,q,true);
     }
-    bool CorridorClear(Vehicle c,Vector3 p,Quaternion q,bool passing=false,bool wholeOneWay=false){
+    bool CorridorClear(Vehicle c,Vector3 p,Quaternion q,bool passing=false,bool wholeOneWay=false,bool checkRoadCells=true){
         Vector3 half=c.hull.size*.5f+new Vector3(.15f,0,.32f);
         for(int z=-1;z<=1;z++){
             for(int x=-1;x<=1;x+=2){
                 var wheel=p+q*new Vector3(x*half.x,0,z*half.z);
-                if(!OnCarriageway(wheel)||!RoadSurface(wheel,out _))return false;
+                if(checkRoadCells&&!OnCarriageway(wheel)||!RoadSurface(wheel,out _))return false;
                 if(passing&&!InTravelLane(c,wheel,wholeOneWay))return false;
             }
         }

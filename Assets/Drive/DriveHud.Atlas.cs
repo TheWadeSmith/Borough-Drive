@@ -259,8 +259,16 @@ public partial class DriveHud
         }
     }
     void DrawWaypoint(Rect frame,Rect uv){
-        var route=GetComponent<DriverCareer>()?.guidance;
-        if(route!=null)DrawGpsRoute(frame,uv,route);
+        var career=GetComponent<DriverCareer>();
+        if(career?.guidance!=null)DrawGpsRoute(frame,uv,career.guidance);
+        if(career&&career.Active)
+        {
+            var focus=career.MapFocus;
+            if(session.GraphicsOptions.HudMode<2)
+                foreach(var job in career.Mine.jobs)
+                    if(job!=focus&&career.ShowsJobMarker(job))DrawJobMapMarker(frame,uv,job,false);
+            if(focus!=null&&career.ShowsJobMarker(focus))DrawJobMapMarker(frame,uv,focus,true);
+        }
         if(!waypoint.HasValue||!uv.Contains(waypoint.Value))return;
         Vector2 p=AtlasPoint(frame,uv,waypoint.Value);
         GUI.BeginGroup(frame);
@@ -270,6 +278,18 @@ public partial class DriveHud
         Box(p.x-2,p.y-16,13,9,ink);Box(p.x,p.y-14,9,5,PinColor);
         GUI.EndGroup();
     }
+    void DrawJobMapMarker(Rect frame,Rect uv,CareerJob job,bool focused)
+    {
+        var world=DriverCareer.StopPosition(job,session.Foot.Mode!=DriverMode.Walking);
+        var p=AtlasPoint(frame,uv,MapUV(world));
+        p.x=Mathf.Clamp(p.x,frame.xMin+18,frame.xMax-18);
+        p.y=Mathf.Clamp(p.y,frame.yMin+12,frame.yMax-12);
+        var color=DriverCareer.StopColor(job);
+        if(!focused)color=Color.Lerp(color,ink,.38f);
+        Box(p.x-16,p.y-9,32,18,ink);
+        Label(p.x-15,p.y-9,30,18,job.StopSymbol,14,color,true,TextAnchor.MiddleCenter);
+    }
+
     float ScaleDistance(Rect frame,Rect uv,float maxWidth,out float width){
         float perUnit=uv.width*2*session.Map.WorldX/frame.width;
         float target=perUnit*maxWidth,power=Mathf.Pow(10,Mathf.Floor(Mathf.Log10(target))),ratio=target/power;

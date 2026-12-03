@@ -753,11 +753,11 @@
     "StreetFinishes/weathertrim-color.png": "92e426fe1e3d8b68da7eadd05663e81cdd84900223d6ab63fd854df286b7f6c5",
     "StreetFinishes/weathertrim-normal.png": "9f9c716d04b36c9670d8be318700037b2fa34fc3301cc1f319f8d8cc02ba456a",
     "StreetFinishes/weathertrim-surface.png": "4a2046c274922a0d136036837fd178df8383b641c03799d21cec65307883650a",
-    "commercial_donors.py": "dfc4247bd6d50e0bc4df46d6c49909aa6bb06cd145941d01aa0f84c4d8db91e5",
+    "commercial_donors.py": "6610f1227ff3f89d4bc19ca02d22317cbfb2f9052069c41208c47ffcbb982fef",
     "finish_tiles.py": "e9df1b25de48806da882bd7f28d7c8b253708ffe6abf1143f8bc8b11d4aafc2d",
     "lot_structures.py": "fa38052cf30aa2b95ab052ec3b85e899a2dda0db1bf2079aff14e2eef9c73282",
     "regional_commonbrick.py": "96d6c0ba7b772d79243ca870105fd41e71c8cafc0d3e9e1eb5c3182df4309e0b",
-    "street_objects.py": "38cc1b54ae26a33c784272391dbdae52795bb2038478d5bdf20544a963abba5c"
+    "street_objects.py": "ce9a8fb027a93bae4804c94860983543ab31c7e75ecfe8063dccd1e91e319c97"
   },
   "revision": 4,
   "schema": 1

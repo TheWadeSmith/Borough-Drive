@@ -22,7 +22,12 @@ public partial class DriveLink
         else if(IsHost&&guestKey!=null&&Time.unscaledTime>=nextCareer){
             nextCareer=Time.unscaledTime+.30f;body=career.Wire(guestKey);kind=8;
         }else return false;
-        var bytes=Encoding.UTF8.GetBytes(body);if(bytes.Length>64000)return false;
+        var bytes=Encoding.UTF8.GetBytes(body);
+        if(bytes.Length>64000)
+        {
+            Debug.LogWarning("Career packet exceeds the 64 KB transfer limit.");
+            return false;
+        }
         BeginControl(kind,bytes.Length);writer.Write(bytes);return true;
     }
     bool ReadCareer(byte type,int length){
