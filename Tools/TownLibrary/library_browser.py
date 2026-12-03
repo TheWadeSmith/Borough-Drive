@@ -1,6 +1,8 @@
 """Set up Blender Asset Browser catalogs, mesh-derived thumbnails and a working gallery."""
 import math
 import uuid
+import tempfile
+from pathlib import Path
 import bpy
 import numpy as np
 from mathutils import Vector
@@ -51,6 +53,9 @@ def thumbnail(asset):
     colors=np.concatenate([c for _,c in chunks])
     low=triangles.min(axis=(0,1))
     high=triangles.max(axis=(0,1))
+    if isinstance(asset,bpy.types.Collection) and any(o.get("source_texture") for o in asset.all_objects):
+        render_cutout_preview(asset,low,high)
+        return low,high
     view=np.array([.55,-.92,.53])
     view/=np.linalg.norm(view)
     right=np.cross([0,0,1],view)
@@ -88,6 +93,60 @@ def thumbnail(asset):
     preview.image_size=(size,size)
     preview.image_pixels_float=img.ravel()
     return low,high
+
+
+def render_cutout_preview(asset,low,high):
+    """Render the actual atlas and transparent card edges for foliage catalog entries."""
+    scene=bpy.data.scenes.new("Foliage preview")
+    camera=bpy.data.cameras.new("Preview camera")
+    eye=bpy.data.objects.new(camera.name,camera)
+    sun=bpy.data.lights.new("Preview sun","SUN")
+    light=bpy.data.objects.new(sun.name,sun)
+    sky=bpy.data.worlds.new("Preview sky")
+    try:
+        scene.collection.children.link(asset)
+        scene.collection.objects.link(eye)
+        scene.collection.objects.link(light)
+        scene.camera=eye
+        scene.world=sky
+        sky.use_nodes=True
+        sky.node_tree.nodes.get("Background").inputs[0].default_value=(.76,.80,.85,1)
+        sun.energy=2.2
+        light.rotation_euler=Vector((.45,.65,-.9)).to_track_quat("-Z","Y").to_euler()
+        direction=Vector((.45,-1,.27)).normalized()
+        center=Vector((low+high)*.5)
+        span=float(np.linalg.norm(high-low))
+        eye.location=center+direction*max(2*span,1.)
+        eye.rotation_euler=(-direction).to_track_quat("-Z","Y").to_euler()
+        camera.type="ORTHO"
+        # Project the actual vertices to frame narrow columnar trees and broad crowns.
+        points=np.concatenate([tri.reshape(-1,3) for tri,_ in geometry(asset)])
+        basis=np.asarray(eye.rotation_euler.to_matrix())
+        projected=(points-np.asarray(center))@basis
+        lo,hi=projected[:,:2].min(0),projected[:,:2].max(0)
+        eye.location+=Vector(basis[:,:2]@((lo+hi)*.5))
+        camera.ortho_scale=max(float(max(hi-lo))*1.09,.05)
+        camera.clip_end=max(span*4,100.)
+        scene.render.engine="CYCLES"
+        scene.cycles.samples=8
+        scene.cycles.transparent_max_bounces=32
+        scene.render.film_transparent=True
+        scene.render.resolution_x=scene.render.resolution_y=128
+        scene.render.resolution_percentage=100
+        scene.render.image_settings.file_format="PNG"
+        scene.render.image_settings.color_mode="RGBA"
+        with tempfile.TemporaryDirectory() as scratch:
+            scene.render.filepath=str(Path(scratch)/"foliage.png")
+            bpy.ops.render.render(write_still=True,scene=scene.name)
+            with bpy.context.temp_override(id=asset):
+                bpy.ops.ed.lib_id_load_custom_preview(filepath=scene.render.filepath)
+    finally:
+        bpy.data.scenes.remove(scene)
+        bpy.data.objects.remove(eye,do_unlink=True)
+        bpy.data.objects.remove(light,do_unlink=True)
+        bpy.data.cameras.remove(camera)
+        bpy.data.lights.remove(sun)
+        bpy.data.worlds.remove(sky)
 
 
 def finish_catalog(scene,masters,out):

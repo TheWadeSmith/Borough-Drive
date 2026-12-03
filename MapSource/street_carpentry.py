@@ -526,10 +526,37 @@ def turret_fronts(edges,roads,street,height,group,face):
     return [e for d,e in active]
 
 
-def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=None,shed=False,entry_footprints=None,nav_solids=None,wide=None,walk_deck=None,*,residential_style=None):
+def glazed_bay_facet(kit,a,b,eave,stone,wood):
+    """Frame one facet in its own plane and fit the glass behind the joinery."""
+    length=math.dist(a,b)
+    dx,dz=(b[0]-a[0])/length,(b[1]-a[1])/length
+    stile=min(.062,length*.16)
+    sill,head=.89,eave-.28
+    left,right=(a[0]+dx*stile,a[1]+dz*stile),(b[0]-dx*stile,b[1]-dz*stile)
+    def back(p):
+        return p[0]+dz*.026,p[1]-dx*.026
+    rear_l,rear_r=back(left),back(right)
+    def panel(l,r,y,top,material):
+        kit.surface([(l[0],y,l[1]),(l[0],top,l[1]),(r[0],top,r[1]),(r[0],y,r[1])],material)
+    for y,top,mat in ((.22,.74,stone),(.74,sill,wood),(head,eave-.12,wood)):
+        panel(a,b,y,top,mat)
+    panel(a,left,sill,head,wood)
+    panel(right,b,sill,head,wood)
+    panel(rear_l,rear_r,sill,head,((70,91,96),23))
+    panel(left,rear_l,sill,head,wood)
+    panel(rear_r,right,sill,head,wood)
+    reveal=[left,rear_l,rear_r,right]
+    kit.surface([(u,sill,d) for u,d in reveal],wood)
+    kit.surface([(u,head,d) for u,d in reversed(reveal)],wood)
+
+
+def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=None,shed=False,entry_footprints=None,nav_solids=None,wide=None,walk_deck=None,*,residential_style=None,landing=None,absolute_face=None):
     from residential_assets import porch_trim, turned_post
     kit=Elevation(edge,group,face);w=kit.span
     style=residential_style or {}
+    if residential_style is not None:
+        # The porch and its optional bay use painted joinery. Separate row trim keeps its weathering.
+        kit.finishes["weathertrim"]="paintedporch"
     clear=min(1.72,offset_to_curb-2.0)
     if w<3.45 or clear<.77 or height<(2.72 if wide else 4.8):return None
     door=max(.79,min(w-.79,door))
@@ -577,23 +604,51 @@ def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=No
                     front=edge,porchDepthM=round(clear,2),projectingBay=False,
                     deckFinish=deck_finish,posts="turned timber" if style.get("turned") else "square timber",
                     source="regional shed porch on a verified approach; dimensions inferred")
-    eave=min(2.89,height*.48); peak=eave+min(.76,(r-l)*.27)
+    from house_fronts import portico_frame_heights
+    eave,beam_bottom=portico_frame_heights(height)
+    peak=eave+min(.76,(r-l)*.27)
     clearance.reserve(edge,"porch",l-.18,r+.18,.10,peak+.08)
     metal="shopframe"; wood="weathertrim";stone="cutstone"
     # Tall columns and a pitched triangular porch roof shade the walk up to the front door.
     deck_finish="boardwalk" if style.get("wood") else stone
-    kit.block(l,r,.11,.26,.02,clear-.10,deck_finish)
+    if landing:
+        base=Elevation(edge,group,absolute_face)
+        base.finishes.update(kit.finishes)
+        base.closed_blocks=True
+        base.collision=True
+        y=landing["level"]
+        base.block(l,r,landing["foundation"],y,landing["near"],landing["far"],deck_finish)
+        if entry_footprints is not None:entry_footprints.extend((landing["deck"],landing["approach"]))
+        if walk_deck is not None:walk_deck(landing["deck"],y)
+        for near,far,step_y,foot,outline in landing["treads"]:
+            base.block(*landing["stair_span"],foot,step_y,near,far,stone)
+            if walk_deck is not None:walk_deck(outline,step_y)
+    else:
+        kit.block(l,r,.11,.26,.02,clear-.10,deck_finish)
     if library and not (style.get("turned") or style.get("square")):
         library.place(kit,"porch",(l+r)*.5,.25,0,((r-l)/2.72,(eave-.25)/2.50,clear/1.5))
     else:
         for x in (l+.17,r-.17):
-            kit.block(x-.13,x+.13,.26,.47,clear-.32,clear-.06,stone)
-            if style.get("turned"):
-                turned_post(kit,x,clear-.185,.47,eave-.18)
+            if landing:
+                foot=landing["level"]
+                column_top=landing["datum"]+eave-.18
+                footing_depth=min(clear-.06,landing['far'])
+                base.block(x-.13,x+.13,foot,foot+.21,clear-.32,footing_depth,stone)
+                if style.get("turned"):
+                    turned_post(base,x,clear-.185,foot+.21,column_top)
+                else:
+                    base.block(x-.075,x+.075,foot+.21,column_top,clear-.26,clear-.11,wood)
+                if nav_solids is not None:
+                    from residential_assets import footprint
+                    nav_solids.append(footprint(base,x-.13,x+.13,clear-.32,footing_depth))
             else:
-                kit.block(x-.075,x+.075,.47,eave-.18,clear-.26,clear-.11,wood)
+                kit.block(x-.13,x+.13,.26,.47,clear-.32,clear-.06,stone)
+                if style.get("turned"):
+                    turned_post(kit,x,clear-.185,.47,eave-.18)
+                else:
+                    kit.block(x-.075,x+.075,.47,eave-.18,clear-.26,clear-.11,wood)
             kit.block(x-.12,x+.12,eave-.27,eave-.09,clear-.31,clear-.07,wood)
-        kit.block(l-.07,r+.07,eave-.15,eave,clear-.16,clear+.08,wood)
+        kit.block(l-.07,r+.07,beam_bottom,eave,clear-.16,clear+.08,wood)
         cx=(l+r)/2
         kit.surface([(l-.13,eave,clear+.08),(cx,peak,clear+.08),(r+.13,eave,clear+.08)],wood)
         for left,right in [((l-.18,eave-.015),(cx,peak+.045)),((cx,peak+.045),(r+.18,eave-.015))]:
@@ -611,18 +666,16 @@ def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=No
                 kit.publish_entry(entry_footprints)
                 return dict(type="covered residential entrance",front=edge,porchDepthM=round(clear,2),projectingBay=True,source="regional porch and bay reference; dimensions and placement inferred")
             poly=[(bx-half,.06),(bx-half*.65,deep),(bx+half*.65,deep),(bx+half,.06)]
-            def vertex(v,y):return (v[0],y,v[1])
             for a,b in zip(poly,poly[1:]):
-                def strip(y,top,mat):
-                    kit.surface([vertex(a,y),vertex(a,top),vertex(b,top),vertex(b,y)],mat)
-                strip(.22,.74,stone);strip(.74,.89,wood);strip(.89,eave-.28,((70,91,96),23));strip(eave-.28,eave-.12,wood)
-                # A swept corner post follows each facet and keeps the two angled lights legible.
-                c=(a[0]*.89+b[0]*.11,a[1]*.89+b[1]*.11)
-                kit.surface([vertex(a,.83),vertex(a,eave-.22),vertex(c,eave-.22),vertex(c,.83)],wood)
-                inner=(bx,eave+.30,.012)
-                kit.surface([vertex(a,eave-.12),inner,vertex(b,eave-.12)],"seamroof")
+                glazed_bay_facet(kit,a,b,eave,stone,wood)
+                kit.surface([(a[0],eave-.12,a[1]),(bx,eave+.30,.012),
+                             (b[0],eave-.12,b[1])],"seamroof")
             bay=True
     kit.publish_entry(entry_footprints)
-    return dict(type="covered residential entrance",front=edge,porchDepthM=round(clear,2),projectingBay=bay,
-                source="regional porch and bay reference; dimensions and placement inferred")
+    receipt=dict(type="covered residential entrance",front=edge,porchDepthM=round(clear,2),projectingBay=bay,
+                 source="regional porch and bay reference; dimensions and placement inferred")
+    if landing:
+        receipt.update(landingY=round(landing["level"],3),treads=len(landing["treads"]),
+                       riserM=round(landing["rise"],3),entryAxisM=round(landing["axis"],3))
+    return receipt
 

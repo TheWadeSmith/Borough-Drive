@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.23",
+      "title": "Town details at street level",
+      "notes": [
+        "Trees use more natural crowns and finer foliage near sidewalks, with a simpler view from farther away.",
+        "Porch rails, steps and exterior fittings have finer edges and joinery. Supported raised entrances gain fitted treads, and painted porch and bay trim is less mottled.",
+        "Loading areas, parking stops, fuel price boards, park fixtures and drain grates have clearer seams and edges. Worn iron and cast concrete have finer surface relief.",
+        "Parking detail generation does less repeated work in large districts. Rerender an older saved area to generate the new object and entrance details."
+      ]
+    },
+    {
       "version": "1.23.22",
       "title": "East Coast town details",
       "notes": [

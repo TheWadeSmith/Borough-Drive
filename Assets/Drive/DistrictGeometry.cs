@@ -31,7 +31,7 @@ public static class DistrictGeometry
         _ => key
     };
     public static void Build(BinaryReader file, GameObject root, DistrictData map, Material material, Material foliage,
-        System.Action<string,Object> save, System.Action<Mesh> prepareCollision, System.Func<string,Texture2D> atlas, Shader signShader, Shader glassShader, Shader landmarkShader, System.Func<string,Texture2D> landmarkTexture, long? meshLength=null)
+        System.Action<string,Object> save, System.Action<Mesh> prepareCollision, System.Func<string,Texture2D> atlas, Shader signShader, Shader glassShader, Shader landmarkShader, System.Func<string,Texture2D> landmarkTexture, long? meshLength=null, Texture2D coniferTexture=null)
     {
         long remaining=(meshLength??(file.BaseStream.Length-file.BaseStream.Position))-8;
         if(Encoding.ASCII.GetString(file.ReadBytes(4))!="BD01")throw new InvalidDataException("Unrecognized district mesh format");
@@ -43,7 +43,7 @@ public static class DistrictGeometry
         int limit=side>3000?140000:40000;
         if(count<1||count>limit)throw new InvalidDataException("Invalid district tile count");
         var meshNames=new HashSet<string>();
-        Material glass=null,fineLeaves=null;
+        Material glass=null,fineLeaves=null,regionalNeedles=null;
         var districtFinishes=new Dictionary<string,Material>();
         var landmarkMaterials=new Dictionary<string,Material>();
         var shopLights=new List<ShopWindowLights.Source>();
@@ -88,7 +88,16 @@ public static class DistrictGeometry
             StreetRoofCover.Collect(title,pos,triangles,roofCover);
             var mesh = new Mesh {name=title, indexFormat=vc>65535 ? IndexFormat.UInt32 : IndexFormat.UInt16};
             mesh.vertices=pos; mesh.uv=uv; mesh.colors32=colors; mesh.triangles=triangles;
-            mesh.RecalculateNormals(); mesh.RecalculateBounds();
+            mesh.RecalculateBounds();
+            if(collides && title.StartsWith("Commercial hardware collision [",System.StringComparison.Ordinal)){
+                save("mesh."+title,mesh);
+                var proxy=new GameObject(title);
+                proxy.transform.SetParent(root.transform,false);
+                prepareCollision?.Invoke(mesh);
+                proxy.AddComponent<MeshCollider>().sharedMesh=mesh;
+                continue;
+            }
+            mesh.RecalculateNormals();
             if(title.StartsWith("Gardens [")||title.StartsWith("Woodland ground [")||title.StartsWith("Shrub beds [")||title.StartsWith("Unclassified ground [")||title.StartsWith("Coastal ground [")){
                 var smooth=new Vector3[pos.Length];
                 float d=Mathf.Max(1,map.ground.step*.5f);
@@ -101,7 +110,18 @@ public static class DistrictGeometry
             }
             if(title.StartsWith("Street furniture"))SmoothCurves(mesh,pos,colors);
             bool tree=title.StartsWith("Tree canopies")||title.StartsWith("Shrub crowns");
-            if(tree){Object.DestroyImmediate(mesh);mesh=StreetTrees.Canopies(title,pos);}
+            bool detailedNeedles=false;
+            if(tree){
+                if(coniferTexture && title.StartsWith("Tree canopies conifer regional",System.StringComparison.Ordinal)){
+                    if(!regionalNeedles){
+                        regionalNeedles=new Material(foliage){name="Regional conifer branchlets",mainTexture=coniferTexture};
+                        save("regional conifer branchlets",regionalNeedles);
+                    }
+                    detailedNeedles=true;
+                }
+                Object.DestroyImmediate(mesh);
+                mesh=StreetTrees.Canopies(title,pos,detailedNeedles:detailedNeedles);
+            }
             finishes.Collect(title,mesh,pos,colors);
             save("mesh."+title,mesh);
             var tile=new GameObject(title);
@@ -111,7 +131,7 @@ public static class DistrictGeometry
             bool measuredFoliage=title.StartsWith("LiDAR foliage");
             string key=FinishKey(title);
             if(key!=null){
-                if(!System.Text.RegularExpressions.Regex.IsMatch(key,"^(paintedbrick[0-9a-f]{6}|stainedwood[0-9a-f]{6}|stationtile|stairaggregate|brownstoneashlar|limestoneband|canvaswine|canvasspruce|canvasflax|coursedstone|ivoryenamel|umberenamel|ironenamel|ivorybase|umberbase|ironbase|buffarch|limestucco|pressedbrick|buffbrick|archbrick|formedstone|sashenamel|displayglass|shopbase|delawaretrim|chesapeaketrim|lancastertrim|flemish|cutstone|seamroof|weathertrim|shopframe|bevelsiding|brick|commonbrick|paintedbrick|clapboard|stone|stucco|metal|earth|gravel|boardwalk|hedge|bark|mulch|worniron|castconcrete|broomconcrete)$"))
+                if(!System.Text.RegularExpressions.Regex.IsMatch(key,"^(paintedbrick[0-9a-f]{6}|stainedwood[0-9a-f]{6}|stationtile|stairaggregate|brownstoneashlar|limestoneband|canvaswine|canvasspruce|canvasflax|coursedstone|ivoryenamel|umberenamel|ironenamel|ivorybase|umberbase|ironbase|buffarch|limestucco|pressedbrick|buffbrick|archbrick|formedstone|sashenamel|displayglass|shopbase|delawaretrim|chesapeaketrim|lancastertrim|flemish|cutstone|seamroof|weathertrim|paintedporch|shopframe|bevelsiding|brick|commonbrick|paintedbrick|clapboard|stone|stucco|metal|earth|gravel|boardwalk|hedge|bark|mulch|worniron|castconcrete|broomconcrete)$"))
                     throw new InvalidDataException("Unknown district finish");
                 if(!districtFinishes.TryGetValue(key,out var skin)){
                     var shader=Shader.Find("Standard");
@@ -185,6 +205,7 @@ public static class DistrictGeometry
                 low.AddComponent<MeshFilter>().sharedMesh=lowMesh;
                 var distant=low.AddComponent<MeshRenderer>();distant.sharedMaterial=renderer.sharedMaterial;
                 distant.shadowCastingMode=ShadowCastingMode.Off;
+                if(detailedNeedles)renderer.sharedMaterial=regionalNeedles;
                 var lod=tile.AddComponent<LODGroup>();
                 // Set local bounds explicitly: vertices are in district coordinates inside an identity tile.
                 lod.localReferencePoint=mesh.bounds.center;lod.size=Mathf.Max(12,mesh.bounds.size.magnitude*.72f);

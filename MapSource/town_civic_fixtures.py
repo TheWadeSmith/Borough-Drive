@@ -141,16 +141,32 @@ def _blue_box(box, polygon, obstacle):
     for side in (-1, 1):
         box(side*.219, .29, 0, .093, .31, .37, BLUE, True)
     box(0, .815, 0, w, .78, .53, BLUE, True)
-    arch = [(1.20 + r*math.sin(i*math.pi/10), r*math.cos(i*math.pi/10)) for i in range(11)]
+    divisions = 16
+    arch = [(1.20 + r*math.sin(i*math.pi/divisions), r*math.cos(i*math.pi/divisions))
+            for i in range(divisions+1)]
+    rolled_edge = (48, 75, 114)
     for i, ((y,z),(yy,zz)) in enumerate(zip(arch, arch[1:])):
-        polygon([(-w/2,y,z),(w/2,y,z),(w/2,yy,zz),(-w/2,yy,zz)], BLUE,
-                (0, math.sin((i+.5)*math.pi/10), math.cos((i+.5)*math.pi/10)))
+        angle = (i+.5)*math.pi/divisions
+        normal = (0,math.sin(angle),math.cos(angle))
+        polygon([(-w/2,y,z),(w/2,y,z),(w/2,yy,zz),(-w/2,yy,zz)], BLUE, normal)
+        # Two narrow rolled seams follow the cap without changing the collision box.
+        dy,dz = .0016*normal[1],.0016*normal[2]
+        for x in (-.283,.283):
+            polygon([(x-.005,y+dy,z+dz),(x+.005,y+dy,z+dz),
+                     (x+.005,yy+dy,zz+dz),(x-.005,yy+dy,zz+dz)], rolled_edge, normal)
     for side in (-1, 1):
         polygon([(side*w/2,y,z) for y,z in arch], BLUE, (side,0,0))
     box(0, 1.18, .27, .42, .046, .014, IRON)
     box(0, 1.14, .285, .46, .037, .035, BLUE)
     box(0, .91, .267, .30, .11, .012, PALE)
     box(0, .91, .276, .21, .052, .014, BLUE)
+    # Rear service door seam and lock. Keep the paint in the original palette.
+    seam = (35, 56, 87)
+    for x in (-.221,.221):
+        box(x,.797,-.267,.009,.494,.005,seam)
+    for y in (.55,1.044):
+        box(0,y,-.267,.442,.009,.005,seam)
+    box(.145,.78,-.270,.024,.033,.010,(89,105,121))
     obstacle(w, .55)
 
 
@@ -160,6 +176,9 @@ def _book_return(tags, box, obstacle, sign):
     box(0,.99,.345,.49,.087,.027,IRON)
     box(0,1.02,.367,.53,.045,.061,GALVANIZED)
     box(.25,.52,.349,.05,.088,.018,GALVANIZED)
+    for x in (-.373,.373):
+        box(x,.55,.337,.010,.64,.005,IRON)
+    box(0,.229,.337,.756,.010,.005,IRON)
     sign("BOOK RETURN", "",0,.798,.365,.55,.14,"schedule")
     obstacle(.88,.73)
 

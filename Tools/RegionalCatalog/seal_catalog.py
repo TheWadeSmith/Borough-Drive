@@ -31,6 +31,7 @@ for part, (pixels, paths, role) in {
     "bevelsiding": (512, [], "painted wood wall"),
     "cutstone": (512, [], "sills, steps and plinths"),
     "weathertrim": (512, [], "painted joinery"),
+    "paintedporch": (512, ["finish_tiles.py"], "painted residential porch and bay joinery"),
     "shopframe": (512, [], "metal frames and fittings"),
     "seamroof": (512, [], "seamed metal cladding"),
 }.items():

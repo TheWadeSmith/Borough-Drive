@@ -3,7 +3,7 @@ import io
 import numpy as np
 from PIL import Image
 
-KINDS=("brick","commonbrick","paintedbrick","clapboard","stone","stucco","metal","gravel","earth","boardwalk","hedge","bark","mulch","worniron","castconcrete","broomconcrete")
+KINDS=("brick","commonbrick","paintedbrick","clapboard","stone","stucco","metal","gravel","earth","boardwalk","hedge","bark","mulch","worniron","castconcrete","broomconcrete","paintedporch")
 DETAIL_FINISHES=("brick","boardwalk","worniron","castconcrete","broomconcrete")
 DETAIL_SIZE=512
 REPEAT_METRES=1.92
@@ -56,7 +56,9 @@ def detailed_tile(kind):
         warmth=np.clip(-patina-.12,0,1)
         color=(np.array((86,89,89))+(5*broad+7*patina+13*flecks)[...,None]
                +warmth[...,None]*np.array((8,4,0)))
-        height=.00055*patina+.00022*grain-.00035*flecks
+        casting=noise(208)
+        pits=np.clip((-casting-.29)*1.65,0,1)
+        height=.00055*patina+.00022*grain+.00018*casting-.00019*pits-.00035*flecks
         smooth=.26+.09*flecks+.035*broad
         metal=.49+.29*flecks-.15*warmth
     else:
@@ -66,6 +68,10 @@ def detailed_tile(kind):
         height=.00040*aggregate+.00022*grain-.00045*pores
         smooth=.17+.045*broad+.028*aggregate
         metal=0
+        if kind=="castconcrete":
+            sand=noise(213)
+            exposed=np.clip((sand+.21*aggregate-.34)*1.48,0,1)
+            height+=.00031*sand+.00025*exposed
         if kind=="broomconcrete":
             # Broom marks run along V. Vary their length without creating bands in the albedo.
             bristles=noise(14,188)
@@ -84,7 +90,33 @@ def detailed_tile(kind):
     return (np.rint(np.clip(color,0,255)).astype(np.uint8),
             np.rint((normal*.5+.5)*255).astype(np.uint8),packed)
 
+def painted_porch_maps():
+    """Quiet lengthwise grain under opaque paint on residential porch joinery."""
+    samples=np.arange(DETAIL_SIZE)/DETAIL_SIZE
+    u,v=np.meshgrid(samples,samples)
+
+    def wave(a,b,phase=0):
+        return np.sin(2*np.pi*(a*u+b*v)+phase)
+
+    grain=np.sin(2*np.pi*(u+48*v+.16*wave(2,1)+.12*wave(3,-2)))
+    fiber=wave(2,91)+.43*wave(3,139,1.63)+.28*wave(-2,161,.78)
+    pigment=1.28*wave(1,2)+1.34*wave(2,-1,1.12)+.90*grain+.42*fiber
+    color=np.rint(np.array((178,168,141))+pigment[...,None]).astype(np.uint8)
+
+    height=.22*grain+.09*fiber
+    texel_mm=1000*REPEAT_METRES/DETAIL_SIZE
+    dx=(np.roll(height,1,axis=1)-np.roll(height,-1,axis=1))/(2*texel_mm)
+    dy=(np.roll(height,-1,axis=0)-np.roll(height,1,axis=0))/(2*texel_mm)
+    normal=np.stack((dx,dy,np.ones_like(height)),axis=-1)
+    normal/=np.linalg.norm(normal,axis=-1,keepdims=True)
+    surface=np.zeros((DETAIL_SIZE,DETAIL_SIZE,4),dtype=np.uint8)
+    surface[...,3]=np.rint(109+grain+1.4*wave(2,-1))
+    return color,np.rint((normal*.5+.5)*255).astype(np.uint8),surface
+
+
 def tiles(kind):
+    if kind == "paintedporch":
+        return painted_porch_maps()
     if kind == "commonbrick":
         from regional_commonbrick import maps
         return maps()

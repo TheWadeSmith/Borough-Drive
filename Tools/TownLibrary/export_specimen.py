@@ -39,6 +39,10 @@ def export(collection):
                 if mat and mat.name.startswith("Finish / ") and mat.name != surface_key(layer,0):
                     layer="District finish "+mat.name.partition(" / ")[2]
                 part=groups.setdefault(layer,dict(layer=layer,positions=[],uv=[],rgba=[],indices=[]))
+                if obj.get("foliage_texture_file") and "normals" not in part:
+                    part.update(normals=[],textureFile=obj["foliage_texture_file"],textureMember=obj["source_texture"],
+                                lod=obj["foliage_lod"],speciesMode=obj["species_mode"],alphaMode="cutout",cull="off")
+                    normal_matrix=evaluated.matrix_world.to_3x3().inverted_safe().transposed()
                 # Swapping Y and Z changes handedness; restore original game winding.
                 for loop in reversed(list(tri.loops)):
                     vi=m.loops[loop].vertex_index
@@ -50,6 +54,9 @@ def export(collection):
                     part["indices"].append(len(part["positions"]))
                     part["positions"].append(p.tolist())
                     part["uv"].append(list(uv.data[loop].uv))
+                    if "normals" in part:
+                        n=(normal_matrix@m.corner_normals[loop].vector).normalized()
+                        part["normals"].append([n.x,n.z,n.y])
                     part["rgba"].append([*(round(v*255) for v in color),mode])
             parts.extend(groups.values())
         finally:

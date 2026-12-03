@@ -96,6 +96,11 @@ def draw_hardware(draw, kind, x, z, heading, size, *, level=ROAD_LEVEL):
     if kind in KERB_HARDWARE or kind == "trench grate":
         width = .107 if kind=="trench grate" else .222 if kind=="gutter grate" else .258
         slots = 5 if kind=="trench grate" else 4 if kind=="gutter grate" else 3
+        # A shallow cast frame catches wear at the rim while the slots stay dark.
+        cast_edge=(109,106,98)
+        bar(0,width*.5+.011,size*.89,.012,.009,cast_edge)
+        if kind!="combination grate":
+            bar(0,-width*.5-.011,size*.89,.012,.009,cast_edge)
         for i in range(-slots,slots+1):
             bar(i*size/(2*slots+2),0,.018 if slots>3 else .024,width,.008,(32,31,28))
         if kind in ("inlet","combination grate"):

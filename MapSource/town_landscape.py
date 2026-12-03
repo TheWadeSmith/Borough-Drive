@@ -63,14 +63,22 @@ def fence_panel(kit, style, height, *, posts=True, material=None):
             half = slot*(.47 if style=="boards" else .25)
             top = height-(.022 if style=="boards" and j%5==1 else 0)
             shoulder = max(bottom,top-.080)
-            kit.block(middle-half,middle+half,bottom,top if style=="boards" else shoulder,-.024,.024,finish)
+            board_finish=finish
+            if material is None:
+                # Keep collision and owner ranges byte-stable. The native wood scan
+                # still supplies the grain; this is just a subtle plank tone shift.
+                phase=round(kit.center[0]*13+kit.center[1]*19)
+                tone=(0,3,-2,1,-4,2,-1)[(phase+j*3)%7]
+                color,mode=finish
+                board_finish=tuple(c+tone for c in color),mode
+            kit.block(middle-half,middle+half,bottom,top if style=="boards" else shoulder,-.024,.024,board_finish)
             if style == "picket":
                 peak = [(middle-half,shoulder),(middle,top),(middle+half,shoulder)]
-                kit.surface([(x,y,.024) for x,y in peak],finish)
-                kit.surface([(x,y,-.024) for x,y in reversed(peak)],finish)
+                kit.surface([(x,y,.024) for x,y in peak],board_finish)
+                kit.surface([(x,y,-.024) for x,y in reversed(peak)],board_finish)
                 for (u,h),(v,k) in zip(peak,peak[1:]):
                     edge=math.hypot(v-u,k-h)
-                    kit.surface([(u,h,.024),(u,h,-.024),(v,k,-.024),(v,k,.024)],finish,
+                    kit.surface([(u,h,.024),(u,h,-.024),(v,k,-.024),(v,k,.024)],board_finish,
                                 [(0,.048),(0,0),(edge,0),(edge,.048)])
         return
     if style == "rails":
@@ -200,7 +208,16 @@ def tree_base(site, stem, form, tags, safe, lawn, walks, group, face, solid):
             tip = (x+a*(size-.085),z+b*(size-.085))
             root = Elevation((point,tip),group,face)
             root.detail_layer = kit.detail_layer
-            brace(root,(.004,.205),(root.span-.004,.151),.048,.070,((98,78,60),22))
+            # Broaden the root where it meets the stem, and submerge its toe in mulch.
+            height = min(.31,.19+stem*.18)
+            stations = [(0,.050,height),(root.span*.55,.031,.194),(root.span,.011,.149)]
+            for (u,wide,top),(v,narrow,tip_top) in zip(stations,stations[1:]):
+                root.surface([(u,top,wide),(u,top,-wide),(v,tip_top,-narrow),(v,tip_top,narrow)],"bark",
+                             [(u,wide),(u,-wide),(v,-narrow),(v,narrow)])
+                root.surface([(u,.143,wide),(u,top,wide),(v,tip_top,narrow),(v,.143,narrow)],"bark",
+                             [(u,.143),(u,top),(v,tip_top),(v,.143)])
+                root.surface([(v,.143,-narrow),(v,tip_top,-narrow),(u,top,-wide),(u,.143,-wide)],"bark",
+                             [(v,.143),(v,tip_top),(u,top),(u,.143)])
         return "mulched pit with soil roots"
     return "mulched tree pit"
 

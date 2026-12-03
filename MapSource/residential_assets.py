@@ -55,12 +55,59 @@ def slope_box(kit, l, r, start, end, near, far, material):
         kit.surface([p[i] for i in indices],material)
 
 
+def profile_beam(kit, start, end, material):
+    """Close a low-poly profiled member without moving its fittings."""
+    for i in range(len(start)):
+        j=(i+1)%len(start)
+        kit.surface([start[i],end[i],end[j],start[j]],material)
+    for ring in (start,end[::-1]):
+        for i in range(1,len(ring)-1):
+            kit.surface([ring[0],ring[i],ring[i+1]],material)
+
+
+def clipped_corners(l, r, b, t, inset):
+    return [(l+inset,b),(r-inset,b),(r,b+inset),(r,t-inset),
+            (r-inset,t),(l+inset,t),(l,t-inset),(l,b+inset)]
+
+
+def rounded_grip(kit, l, r, start, end, near, far):
+    rings=[[(u,y,depth) for u,y in clipped_corners(l,r,*heights,.012)]
+           for heights,depth in ((start,near),(end,far))]
+    profile_beam(kit,*rings,IRON)
+
+
+def moulded_cap(kit, l, r, bottom, top, near, far, material, bevel):
+    # Inset the outer shoulder, retaining the existing height and deck overhang.
+    section=[(bottom,near),(top,near),(top,far-bevel),
+             (top-bevel,far),(bottom,far)]
+    profile_beam(kit,[(l,h,d) for h,d in section],[(r,h,d) for h,d in section],material)
+
+
+def faced_casing(kit, l, r, bottom, top, near, far, material, bevel):
+    # The long face has a narrow pressed return around the same outside envelope.
+    shoulder=clipped_corners(l,r,bottom,top,bevel)
+    face=clipped_corners(l+bevel*.45,r-bevel*.45,bottom+bevel*.45,top-bevel*.45,bevel*.55)
+    start=[(u,y,near) for u,y in shoulder]
+    corner=[(u,y,far-bevel) for u,y in shoulder]
+    front=[(u,y,far) for u,y in face]
+    for i in range(len(start)):
+        j=(i+1)%len(start)
+        kit.surface([start[i],corner[i],corner[j],start[j]],material)
+        kit.surface([corner[i],front[i],front[j],corner[j]],material)
+    for ring in (start,front[::-1]):
+        for i in range(1,len(ring)-1):
+            kit.surface([ring[0],ring[i],ring[i+1]],material)
+
+
 def steps(kit, l, r, runs, kind):
     mat={"stone":"cutstone","concrete":CONCRETE,"brick":"commonbrick"}[kind]
     for bottom, top, near, far in runs:
         tread=.045 if kind=="brick" else 0
-        kit.block(l,r,bottom,top-tread,near,far,mat)
-        if tread:kit.block(l,r,top-tread,top,near,far+.024,"cutstone")
+        if tread:
+            kit.block(l,r,bottom,top-tread,near,far,mat)
+            moulded_cap(kit,l,r,top-tread,top,near,far+.024,"cutstone",.009)
+        else:
+            moulded_cap(kit,l,r,bottom,top,near,far,mat,.010)
     if len(runs)>=3:
         # The grip follows the stair pitch. Its posts stay on the outside of the tread.
         for center in (l+.045,r-.045):
@@ -69,8 +116,8 @@ def steps(kit, l, r, runs, kind):
             d0=min(far-.02,runs[0][3]-.04)
             for depth,y in ((near,y0),(d0,y0),(far,y1)):
                 kit.block(center-.019,center+.019,y,y+.87,depth-.021,depth+.021,IRON)
-            slope_box(kit,center-.03,center+.03,(y0+.82,y0+.88),(y0+.82,y0+.88),near,d0,IRON)
-            slope_box(kit,center-.03,center+.03,(y0+.82,y0+.88),(y1+.82,y1+.88),d0,far,IRON)
+            rounded_grip(kit,center-.03,center+.03,(y0+.82,y0+.88),(y0+.82,y0+.88),near,d0)
+            rounded_grip(kit,center-.03,center+.03,(y0+.82,y0+.88),(y1+.82,y1+.88),d0,far)
 
 
 def turned_post(kit, u, depth, bottom, top):
@@ -94,7 +141,9 @@ def porch_trim(kit, l, r, u, depth, y, nav_solids, *, skirting=True, rails=True)
         if b-a<.55:continue
         if rails:
             near,far=depth-.07,depth-.025
-            kit.block(a,b,y+.78,y+.846,near-.014,far+.014,"weathertrim")
+            cap=[(y+.78,near-.014),(y+.832,near-.014),(y+.846,near+.002),
+                 (y+.846,far-.002),(y+.832,far+.014),(y+.78,far+.014)]
+            profile_beam(kit,[(a,h,d) for h,d in cap],[(b,h,d) for h,d in cap],"weathertrim")
             kit.block(a,b,y+.105,y+.145,near,far,"weathertrim")
             count=max(2,math.ceil((b-a)/.13))
             for i in range(count+1):
@@ -208,8 +257,9 @@ def entry_fittings(edge, door, threshold, half, tags, style, group, face, *, abs
     if storm and half>=.39:
         l,r=door-half+.028,door+half-.028
         for a,b,lo,hi in ((l,l+.052,.05,1.81),(r-.052,r,.05,1.81),
-                          (l,r,.05,.105),(l,r,.97,1.018),(l,r,1.758,1.81)):
-            kit.block(a,b,y+lo,y+hi,.135,.168,"shopframe")
+                          (l+.052,r-.052,.05,.105),(l+.052,r-.052,.97,1.018),
+                          (l+.052,r-.052,1.758,1.81)):
+            faced_casing(kit,a,b,y+lo,y+hi,.135,.168,"shopframe",.006)
         kit.block(l+.05,r-.05,y+1.02,y+1.75,.158,.164,GLASS)
         kit.block(r-.14,r-.09,y+.87,y+1.03,.163,.202,IRON)
         issued.append("storm door")
@@ -224,7 +274,11 @@ def entry_fittings(edge, door, threshold, half, tags, style, group, face, *, abs
     if lamp is not None and tags.get("porch_light")!="no":
         kit.block(lamp-.095,lamp+.095,y+2.03,y+2.08,.025,.16,IRON)
         kit.block(lamp-.067,lamp+.067,y+1.88,y+2.04,.10,.225,LAMP)
-        kit.block(lamp-.083,lamp+.083,y+2.04,y+2.105,.084,.245,IRON)
+        # A flared lantern hat catches a distinct light edge inside the old box.
+        def hat(half, h, rear, front):
+            return [(lamp-half,h,rear),(lamp-half,h,front),
+                    (lamp+half,h,front),(lamp+half,h,rear)]
+        profile_beam(kit,hat(.083,y+2.04,.084,.245),hat(.052,y+2.105,.108,.217),IRON)
         kit.block(lamp-.082,lamp+.082,y+1.85,y+1.89,.085,.245,IRON)
         for x in (lamp-.057,lamp+.057):
             kit.block(x-.009,x+.009,y+1.89,y+2.04,.221,.231,IRON)
@@ -234,7 +288,7 @@ def entry_fittings(edge, door, threshold, half, tags, style, group, face, *, abs
         slot=choose_slot(edge,(door-half-.42,door+half+.42),.175,rel+.80,rel+1.44)
         if slot is not None:
             kit.block(slot-.132,slot+.132,y+1.14,y+1.37,.021,.14,IRON)
-            kit.block(slot-.151,slot+.151,y+1.35,y+1.40,.032,.166,"metal")
+            moulded_cap(kit,slot-.151,slot+.151,y+1.35,y+1.40,.032,.166,"metal",.012)
             kit.block(slot-.075,slot+.075,y+1.295,y+1.31,.137,.144,ZINC)
             clearance.reserve(edge,"wall mailbox",slot-.16,slot+.16,rel+1.14,rel+1.41)
             issued.append("wall mailbox")
@@ -328,7 +382,22 @@ def wall_fittings(edge, edge_top, style, tags, group, face, absolute, ground, da
                     site.collision=True
                     y=max(wet)+.14
                     site.block(u-.45,u+.45,y-.16,y,.08,.69,CONCRETE)
-                    site.block(u-.36,u+.36,y,y+.67,.17,.61,ZINC)
+                    faced_casing(site,u-.36,u+.36,y,y+.652,.17,.61,ZINC,.014)
+                    site.block(u-.36,u+.36,y+.652,y+.67,.17,.225,ZINC)
+                    site.block(u-.36,u+.36,y+.652,y+.67,.555,.61,ZINC)
+                    for a,b in ((u-.36,u-.18),(u+.18,u+.36)):
+                        site.block(a,b,y+.652,y+.67,.225,.555,ZINC)
+                    # Recess the dark fan guard within the existing top envelope.
+                    site.collision=False
+                    d=.39; fan=.145
+                    ring=[(u+fan*math.cos(i*math.tau/12),y+.657,d+fan*math.sin(i*math.tau/12))
+                          for i in range(12)]
+                    for a,b in zip(ring,ring[1:]+ring[:1]):
+                        site.surface([(u,y+.657,d),a,b],IRON)
+                    for offset in (-.10,-.065,-.03,.005,.04,.075,.11):
+                        half=math.sqrt(fan*fan-offset*offset)*.95
+                        site.block(u-half,u+half,y+.658,y+.666,d+offset-.005,d+offset+.005,ZINC)
+                    site.collision=True
                     site.block(u-.28,u+.28,y+.14,y+.56,.605,.627,IRON)
                     for row in range(8):
                         h=y+.17+row*.047
@@ -383,7 +452,7 @@ def air_conditioner(edge, l, r, bottom, top, group, face):
     u=(l+r)*.5
     if r-l<.78 or top-bottom<.78:return False
     kit=kit_for(edge,group,face)
-    kit.block(u-.23,u+.23,bottom-.016,bottom+.27,.073,.30,ZINC)
+    faced_casing(kit,u-.23,u+.23,bottom-.016,bottom+.27,.073,.30,ZINC,.013)
     kit.block(u-.182,u+.182,bottom+.034,bottom+.224,.298,.317,IRON)
     for i in range(6):
         height=bottom+.048+i*.029

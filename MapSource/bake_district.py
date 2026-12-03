@@ -923,7 +923,7 @@ def simple_outbuilding(t,p):
         t.get("building")=="yes" and p.area<16 and not any(t.get(k) for k in ("shop","building:use","height","building:levels","addr:housenumber")))
 from facade_photos import FacadePhotos
 from house_fronts import (build as house_front, confirmed_threshold, entrance_wall_ring, entry_steps,
-                          opening_clear as house_opening_clear)
+                          opening_clear as house_opening_clear, portico_landing, door_half_width)
 from regional_homes import (assessor_dimensions, choose as choose_regional_house, cottage_approach,
                             mapped_mobile, porch_outline, porch_style, region as residential_region, story_count)
 
@@ -1947,6 +1947,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                             record["streetCarpentry"]["roofEdge"]="raised parapet and stepped party-wall returns (regional inference on surveyed shed roof)"
                         joinery_edges={e:v for e,v in edges.items() if e not in subs}
         local_porch=None
+        grade_portico=None
         eligible_fittings=bool(custom and (mid_atlantic or home_region) and not (landmark or contained or custom_house))
         entry_style=porch_style(t,surface,local_home,regional_home) if eligible_fittings else None
         ramp_points=tuple(entrance_points.geometries[i] for i in nearby_doors if
@@ -2020,17 +2021,34 @@ for building_index,(key,t,p) in enumerate(buildings):
                                         flat("Sidewalks",link,.145,(166,161,150),0,True)
                                         entry_walks=entry_walks.union(link)
                     else:
-                        model=covered_entry(entry_edge,u,top,min(curb,access[0]+2),not shed and use in ("semidetached_house","detached","house") and curb>4.75,
-                                            group,reference_face,street_kit,shed=shed,
-                                            entry_footprints=foundation_entry_footprints,nav_solids=nav_solids,
-                                            residential_style=entry_style) if access else None
+                        model=None
+                        grade_fit=eligible_fittings and not shed and not street_kit
+                        if grade_fit and access:
+                            host=min((e for e in pieces_on_wall if e in joinery_edges and joinery_edges[e]==(True,False)),
+                                     key=lambda e:LineString(e).distance(wall.interpolate(u)),default=None)
+                            hosts_entry=(host is not None and LineString(host).distance(wall.interpolate(u))<.025 and
+                                         door_half_width(host,LineString(host).project(wall.interpolate(u))) is not None)
+                            preserves_face=not any(e in observed_faces or face_finishes.get(e,{}).get("openingSchedule") for e in pieces_on_wall)
+                            if hosts_entry and preserves_face and all(t.get(tag)!="no" for tag in ("doors","building:doors","entrance")):
+                                grade_portico=portico_landing(entry_edge,u,top,min(curb-2,access[0]),ground.height,
+                                                             structure_ground,step_blocked)
+                        if access and (not grade_fit or grade_portico):
+                            added_walks=[];post_start=len(nav_solids)
+                            model=covered_entry(entry_edge,u,top,min(curb,access[0]+2),not shed and use in ("semidetached_house","detached","house") and curb>4.75,
+                                                group,reference_face,street_kit,shed=shed,
+                                                entry_footprints=foundation_entry_footprints,nav_solids=nav_solids,
+                                                residential_style=entry_style,landing=grade_portico,absolute_face=absolute_face,
+                                                walk_deck=lambda deck,y:added_walks.append((deck,y)) if grade_portico else None)
+                            if grade_portico and model:
+                                cottage_decks.extend((deck,y,nav_solids[post_start:]) for deck,y in added_walks)
+                            else:grade_portico=None
                     if model:
                         model["approachM"]=round(access[0],2)
                         if local_porch is None and access[1] is not None:
                             flat("Sidewalks",access[1],.145,(166,161,150),0,True)
                             entry_walks=entry_walks.union(access[1])
                         record["coveredEntry"]=model
-                        if shed and entry_style:
+                        if shed and entry_style or grade_portico:
                             local_porch=entry_edge
                         if not located:
                             pt=wall.interpolate(u)
@@ -2061,7 +2079,8 @@ for building_index,(key,t,p) in enumerate(buildings):
         garage_id=house_front(joinery_edges,entrances,wall_top,floors,color,ground,group,reference_face,driveways,frontages.roads,lot_pavement,panel[0] if panel else None,house_roof,unsplit_faces,garage_entries,
                               entry_footprints=foundation_entry_footprints,home_plan=local_home,porch=local_porch,
                               wall_datum=structure_ground if custom else None,confirmed_doors=confirmed_doors,
-                              step_blocked=step_blocked,absolute_face=absolute_face,residential_assets=housing_hardware)
+                              step_blocked=step_blocked,absolute_face=absolute_face,residential_assets=housing_hardware,
+                              portico=grade_portico)
         if housing_hardware and (housing_hardware["issued"] or housing_hardware["unresolved"]):
             record["residentialAssets"]={"parts":sorted(housing_hardware["issued"]),
                                          "unresolved":sorted(housing_hardware["unresolved"]),

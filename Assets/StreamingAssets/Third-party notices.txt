@@ -15,3 +15,11 @@ Terms: https://ee.iisc.ac.in/limmitsdataset/SYSPIN-Dataset-Terms.pdf
 Borough Drive used the model to synthesize Indian English pedestrian and
 vehicle reactions. The takes were trimmed, filtered, adjusted for character
 pitch where applicable, and level-matched for the game.
+
+Regional conifer branchlet atlas (RegionalConiferSprays.png)
+Adapted from Fir Tree 01 by Poly Haven. Photography by Rob Tuytel and
+modeling by Rico Cilliers.
+Source: https://polyhaven.com/a/fir_tree_01
+License: CC0 1.0 Universal. https://creativecommons.org/publicdomain/zero/1.0/
+Borough Drive combined the photographed twig diffuse and alpha into a
+branchlet atlas for the close tree view.

@@ -195,6 +195,13 @@ def fit_gate(fixtures, key, center, fence, half_width, obstructions, roads, path
                 frame.collision = True
                 frame.closed_blocks = True
                 frame.block(-.060,.060,.08,gate_height+.07,-.060,.060,material or TIMBER)
+            # Add hinge knuckles entirely inside the checked leaf envelope.
+            kit.collision=False
+            kit.detail_layer="Yard gate joinery"
+            for fraction in (.25,.76):
+                y=gate_height*fraction
+                kit.block(.025,.118,y-.024,y+.024,.026,.046,"worniron")
+                kit.block(-.010,.036,y-.036,y+.036,.026,.056,"worniron")
             # Separate the upright hinge from the latch across the clear passage.
             outline=[list(pair) for pair in body.convex_hull.exterior.coords[:-1]]
             placed=dict(part="side_gate",feature=str(key),x=round(point.x,3),z=round(point.y,3),
@@ -294,7 +301,15 @@ def shed_joinery(edge,u,group,face,shift=0):
     kit=Elevation(edge,group,face)
     kit.block(u-half,u+half,shift+.26,shift+2.15,.015,.063,"weathertrim")
     kit.block(u-leaf,u+leaf,shift+.27,shift+2.11,.063,.088,((95,100,89),0))
-    kit.block(u+leaf*.65,u+leaf*.78,shift+1.13,shift+1.18,.088,.119,((144,137,114),0))
+    # Shallow painted stops and two dark hinges keep the simple wood leaf legible
+    # within the approved door envelope. The door and its landing stay where fitted.
+    for side in (-1,1):
+        left,right=sorted((u+side*(half-.026),u+side*(half-.060)))
+        kit.block(left,right,shift+.28,shift+2.114,.063,.080,"weathertrim")
+    kit.block(u-half+.022,u+half-.022,shift+2.112,shift+2.136,.063,.080,"weathertrim")
+    for y in (.51,1.87):
+        kit.block(u-leaf+.014,u-leaf+.092,shift+y-.025,shift+y+.025,.088,.104,"worniron")
+    kit.block(u+leaf*.65,u+leaf*.78,shift+1.13,shift+1.18,.088,.119,((144,137,114),17))
 
 
 def garage_shell(poly, pocket, edge, tags, key, top, rise, samples, roof, finish, sides, flat, group, face):

@@ -5,7 +5,7 @@ using UnityEditor.AssetImporters;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-[ScriptedImporter(20,"borough")]
+[ScriptedImporter(21,"borough")]
 public class DistrictImporter : ScriptedImporter
 {
     public override void OnImportAsset(AssetImportContext ctx)
@@ -24,6 +24,8 @@ public class DistrictImporter : ScriptedImporter
         ctx.DependsOnSourceAsset(leafShader);ctx.DependsOnSourceAsset(leafTexture);
         var foliage=new Material(UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>(leafShader)){mainTexture=UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(leafTexture)};
         ctx.AddObjectToAsset("Leaf sprays",foliage);
+        const string coniferTexture="Assets/Resources/RegionalConiferSprays.png";
+        ctx.DependsOnArtifact(coniferTexture);
         const string signShader="Assets/Resources/PrintedSign.shader";
         ctx.DependsOnArtifact(signShader);
         Texture2D Atlas(string name){
@@ -41,7 +43,8 @@ public class DistrictImporter : ScriptedImporter
         DistrictGeometry.Build(file,root,map,material,foliage,(key,obj)=>ctx.AddObjectToAsset(key,obj),
             mesh=>UnityEditor.PhysicsEditorMeshExtensions.SetPreBakeCollisionMesh(mesh,false,true),Atlas,UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>(signShader),
             UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>("Assets/Resources/StoreGlass.shader"),
-            UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>(landmarkShader),LandmarkTexture);
+            UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>(landmarkShader),LandmarkTexture,
+            coniferTexture:ctx.GetReferenceToAssetMainObject(coniferTexture) as Texture2D);
         ctx.AddObjectToAsset("district",root);
         ctx.SetMainObject(root);
     }

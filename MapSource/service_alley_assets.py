@@ -3,6 +3,7 @@
 Front is positive local depth, toward the service approach. Closed gates, bins
 and stairs have collision. Surface patches share the road's existing collider.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 import math
 import re
@@ -117,6 +118,88 @@ def _dumpster(mesh, large, variant):
         mesh.block(u-.06,u+.06,.43,.60,.21,1.14,STEEL)
         mesh.block(u-.05,u+.05,0,.145,.20,.48,IRON)
         mesh.block(u-.05,u+.05,0,.145,.89,1.13,IRON)
+    with _close_up(mesh):
+        _dumpster_detail(mesh,half,lid,finish)
+
+
+@contextmanager
+def _close_up(mesh):
+    """Keep the service assembly collider on its original physical faces."""
+    collision,layer=mesh.collision,mesh.detail_layer
+    mesh.collision=False
+    mesh.detail_layer="Architectural relief alley details"
+    try:
+        yield
+    finally:
+        mesh.collision=collision
+        mesh.detail_layer=layer
+
+
+def _front_folds(mesh, left, right, profile, finishes):
+    for (h0,d0),(h1,d1),finish in zip(profile,profile[1:],finishes):
+        mesh.surface([(left,h0,d0),(left,h1,d1),(right,h1,d1),(right,h0,d0)],finish)
+
+
+def _face_bolt(mesh, u, h, depth, radius):
+    rim=[(u+radius*math.cos(a*math.tau/6),h+radius*math.sin(a*math.tau/6),depth) for a in range(6)]
+    for i in range(1,5):
+        mesh.surface([rim[0],rim[i+1],rim[i]],((100,104,96),0))
+
+
+def _dumpster_detail(mesh, half, lid, finish):
+    color,_=finish
+    shade=lambda offset: (tuple(c+offset for c in color),0)
+
+    def front(h):
+        return 1.05+.24*(h-.12)/(lid-.20)
+
+    # Raised box pressings on the sloped front sheet. The returns identify a
+    # reinforcement rather than a second, full-width surface over the body.
+    pitch=(half-.085)*.63
+    low,high=.30,lid-.24
+    rib=((-.062,.003),(-.036,.017),(.036,.017),(.062,.003))
+    for center in (-pitch,0.,pitch):
+        for (a,da),(b,db),offset in zip(rib,rib[1:],(9,4,-9)):
+            mesh.surface([(center+a,low,front(low)+da),(center+a,high,front(high)+da),
+                          (center+b,high,front(high)+db),(center+b,low,front(low)+db)],shade(offset))
+        for h,direction in ((low,-1),(high,1)):
+            end=h+direction*.037
+            tip=(center,end,front(end)+.003)
+            vertices=[(center+u,h,front(h)+depth) for u,depth in rib]
+            if direction<0:vertices.reverse()
+            for a,b in zip(vertices,vertices[1:]):
+                mesh.surface([a,tip,b],shade(3))
+
+    _front_folds(mesh,-half+.019,half-.019,
+                 [(lid-.109,1.307),(lid-.097,1.314),(lid-.059,1.314),(lid-.048,1.307)],
+                 [shade(-9),shade(3),shade(12)])
+    for left,right in ((-half,-.014),(.014,half)):
+        _front_folds(mesh,left+.032,right-.032,
+                     [(lid+.012,1.286),(lid+.027,1.303),(lid+.051,1.304),(lid+.058,1.269)],
+                     [((37,41,39),0),((51,56,52),0),((63,68,62),0)])
+        # A short hinge barrel and pins at the rear of each molded leaf.
+        u=(left+right)*.5
+        mesh.block(u-.106,u+.106,lid+.024,lid+.058,.105,.163,STEEL)
+        mesh.block(u-.124,u-.095,lid+.023,lid+.054,.111,.153,IRON)
+        mesh.block(u+.095,u+.124,lid+.023,lid+.054,.111,.153,IRON)
+    for side in (-1,1):
+        # The sidewalls are tapered like the front. Let a shallow pressed
+        # channel catch the light just above the pickup sleeve.
+        cleat=half-.13
+        def side_point(h,lift,depth):
+            return (side*(cleat+.13*(h-.12)/(lid-.20)+lift),h,depth)
+        profile=((.664,.003),(.681,.015),(.728,.015),(.751,.003))
+        for (h0,s0),(h1,s1),offset in zip(profile,profile[1:],(-10,2,10)):
+            vertices=[side_point(h0,s0,1.027),side_point(h1,s1,1.027),
+                      side_point(h1,s1,.294),side_point(h0,s0,.294)]
+            if side<0:vertices.reverse()
+            mesh.surface(vertices,shade(offset))
+        # A shadowed pocket mouth surrounded by the original steel fork housing.
+        l,r=sorted((side*(half-.022),side*(half+.049)))
+        _front_folds(mesh,l,r,[(.459,1.141),(.555,1.141)],[((28,31,29),0)])
+        for h in (.449,.562):
+            _front_folds(mesh,l-.007,r+.007,[(h,1.142),(h+.012,1.143)],[((92,98,94),0)])
+        _face_bolt(mesh,side*(half-.024),lid-.077,1.315,.009)
 
 
 def _enclosure(mesh, variant):
@@ -249,6 +332,8 @@ def _stairs(mesh, rise, run, escape):
         for u in (-.49,.49):
             mesh.surface([(u,rise-.07,1.012),(u,rise-.11,1.012),(u,rise-.72,.087),(u,rise-.63,.087)],IRON)
             mesh.surface([(u,rise-.63,.087),(u,rise-.72,.087),(u,rise-.11,1.012),(u,rise-.07,1.012)],IRON)
+        with _close_up(mesh):
+            _landing_detail(mesh,rise,escape)
         return
     n=math.ceil(rise/.179)
     for i in range(n):
@@ -261,6 +346,70 @@ def _stairs(mesh, rise, run, escape):
         _rail(mesh,.58,.58+run,depth,rise,0.)
     for u in (-.48,.48):
         mesh.block(u-.043,u+.043,0,rise-.07,.958,1.038,IRON)
+    with _close_up(mesh):
+        _landing_detail(mesh,rise,escape)
+        for i in range(n):
+            u=.58+i*run/n
+            h=rise*(1-i/n)
+            _tread_detail(mesh,u,u+run/n,h)
+
+
+def _landing_detail(mesh, rise, escape):
+    # Discrete bars read as a steel deck in a close-up. The previously full
+    # deck stays as the walking surface, including under the sketched slots.
+    dark=((51,57,54),0)
+    grate=((82,88,83),0)
+    mesh.surface([(-.532,rise+.002,1.008),(-.532,rise+.002,.133),
+                  (.532,rise+.002,.133),(.532,rise+.002,1.008)],dark)
+    for i in range(17):
+        u=-.516+i*.064
+        mesh.block(u,u+.018,rise+.003,rise+.014,.15,.995,grate)
+    if escape:
+        _front_folds(mesh,-.578,.578,[(rise-.092,1.066),(rise-.081,1.077),
+                     (rise-.033,1.077),(rise-.021,1.067),(rise+.017,1.067)],
+                     [IRON,STEEL,grate,IRON])
+        for u in (-.46,.46):
+            _face_bolt(mesh,u,rise-.057,1.078,.011)
+        for u in (-.49,.49):
+            _knee_brace(mesh,u,rise)
+        for h in (rise-.445,rise+.25,rise+.63):
+            for u in (-.38,.38):
+                mesh.block(u-.036,u+.036,h,h+.036,1.049,1.111,grate)
+    else:
+        _front_folds(mesh,-.578,.578,[(rise+.001,1.064),(rise+.010,1.064),
+                     (rise+.017,1.046)],[IRON,grate])
+
+
+def _knee_brace(mesh, u, rise):
+    h0,d0=rise-.664,.106
+    h1,d1=rise-.100,.990
+    length=math.hypot(h1-h0,d1-d0)
+    dh,dd=-(d1-d0)/length*.024,(h1-h0)/length*.024
+    outline=[(h0-dh,d0-dd),(h1-dh,d1-dd),(h1+dh,d1+dd),(h0+dh,d0+dd)]
+    left=[(u-.017,h,d) for h,d in outline]
+    right=[(u+.017,h,d) for h,d in outline]
+    mesh.surface(left,STEEL)
+    mesh.surface(list(reversed(right)),STEEL)
+    for i in range(4):
+        j=(i+1)%4
+        mesh.surface([left[j],left[i],right[i],right[j]],IRON)
+    mesh.block(u-.049,u+.049,rise-.711,rise-.534,.063,.102,"worniron")
+    for h in (rise-.688,rise-.562):
+        _face_bolt(mesh,u,h,.103,.012)
+
+
+def _tread_detail(mesh, left, right, h):
+    # A dark tread insert and thin return on the exposed edge. Keeping these
+    # within the existing 85 mm tread and rail envelope leaves the steps intact.
+    edge=((81,87,81),0)
+    dark=((60,65,60),0)
+    start=right-.036
+    mesh.surface([(start,h+.004,.977),(start,h+.004,.142),
+                  (right-.006,h+.004,.142),(right-.006,h+.004,.977)],dark)
+    mesh.surface([(right+.002,h-.079,1.018),(right+.002,h-.018,1.018),
+                  (right+.002,h-.018,.104),(right+.002,h-.079,.104)],IRON)
+    mesh.surface([(right+.003,h-.035,1.01),(right+.003,h-.019,1.01),
+                  (right+.003,h-.019,.112),(right+.003,h-.035,.112)],edge)
 
 
 GROUND_PARTS = {

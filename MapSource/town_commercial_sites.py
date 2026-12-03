@@ -86,17 +86,29 @@ def fuel_details(yard, islands, installations, pumpdir, tags, nodes, node_tags, 
 
 def parking_details(poly, clean, region, aisles, entry, stalls, marked, grass, directed, tags,
                     nodes, node_tags, obstacles, ground, group, face, surface, nav, *,
-                    marked_area, island_blocked, lights):
+                    marked_area, island_blocked, lights, emergency=None):
     rows=[]
     laid=[]
     paint=(215,210,182)
     aisle_mask=union_all([line.buffer(2.65,cap_style="flat") for line in aisles])
-    blocked=obstacles.union(aisle_mask)
+    island_masks=island_blocked if isinstance(island_blocked,tuple) else (island_blocked,)
+    island_masks=tuple(mask for mask in island_masks if not mask.is_empty)
+
+    # These consumers only test contact with the masks. Building a district-wide
+    # polygon union for each lot would repeat work without emitting any geometry.
+    def obstructed(shape):
+        return obstacles.intersects(shape) or (emergency is not None and emergency.intersects(shape))
+
+    def blocked(shape):
+        return obstructed(shape) or aisle_mask.intersects(shape)
+
+    def island_excluded(shape):
+        return aisle_mask.intersects(shape) or any(mask.intersects(shape) for mask in island_masks)
 
     def model(name,render,location,axis,width,depth,available,*,exclude=None,floor_offset=.154,collision=True):
         footprint=pad(location,axis,width,depth)
         envelope=footprint.buffer(.10)
-        if (not available.covers(envelope) or (blocked if exclude is None else exclude).intersects(envelope)
+        if (not available.covers(envelope) or (blocked if exclude is None else exclude)(envelope)
                 or any(p.intersects(envelope) for p in laid)):
             return False
         y=ground.height(*location)+floor_offset
@@ -155,7 +167,7 @@ def parking_details(poly, clean, region, aisles, entry, stalls, marked, grass, d
             delta=x-pos[0],z-pos[1]
             run=math.hypot(*delta)
             if model("accessible parking sign",art.access_sign,pos,(delta[0]/run,delta[1]/run),.34,.30,
-                     marked_area,exclude=aisle_mask.union(accessible)):
+                     marked_area,exclude=lambda envelope:aisle_mask.intersects(envelope) or accessible.intersects(envelope)):
                 rows[-1]["source"]=str(key)
                 break
 
@@ -176,7 +188,7 @@ def parking_details(poly, clean, region, aisles, entry, stalls, marked, grass, d
         verts=[move(move(at,forward,p),right,u) for u,p in ((-.12,-1.15),(.12,-1.15),(.12,.29),
                (.47,.29),(0,1.1),(-.47,.29),(-.12,.29))]
         arrow=Polygon(verts)
-        if clean.covers(arrow) and not obstacles.intersects(arrow):
+        if clean.covers(arrow) and not obstructed(arrow):
             surface("Parking stall paint",arrow,.175,paint)
             rows.append(dict(kind="one-way aisle arrow",point=at))
 
@@ -193,7 +205,7 @@ def parking_details(poly, clean, region, aisles, entry, stalls, marked, grass, d
         if lot_access is not None and center.distance(lot_access)<5:
             continue
         model("parking island shrubs",art.island_shrubs,at,(0,1),1.25,.92,inset,
-              exclude=island_blocked.union(aisle_mask),floor_offset=.12)
+              exclude=island_excluded,floor_offset=.12)
         if len(lights)<8 and tags.get("lit")=="yes" and not any(
                 t.get("highway")=="street_lamp" and key in nodes and
                 Point(nodes[key]).distance(center)<17 for key,t in node_tags.items()):
@@ -205,7 +217,7 @@ def parking_details(poly, clean, region, aisles, entry, stalls, marked, grass, d
                         or not island.covers(pad(move(pos,axis,.44),axis,.42,1.50))):
                     continue
                 if model("parking lot pole light",art.pole_light,pos,axis,.40,.40,inset,
-                         exclude=island_blocked.union(aisle_mask),floor_offset=.12,collision=False):
+                         exclude=island_excluded,floor_offset=.12,collision=False):
                     light=dict(base=pos,lens=lens)
                     lights.append(light)
                     rows[-1]["lamp"]=light
@@ -219,8 +231,9 @@ def parking_details(poly, clean, region, aisles, entry, stalls, marked, grass, d
         at=nodes[key]
         if not poly.covers(Point(at)):
             continue
+        parked=union_all([pad((s["x"],s["z"]),yaw(s["yaw"]),s["width"],s["length"]) for s in stalls])
         if model("parking pay station",art.pay_station,at,(0,1),.55,.49,clean,
-                 exclude=blocked.union(union_all([pad((s["x"],s["z"]),yaw(s["yaw"]),s["width"],s["length"]) for s in stalls]))):
+                 exclude=lambda envelope:blocked(envelope) or parked.intersects(envelope)):
             rows[-1]["source"]=str(key)
             break
 
@@ -229,7 +242,7 @@ def parking_details(poly, clean, region, aisles, entry, stalls, marked, grass, d
         at=center.x,center.y
         seam=LineString([move(at,(1,0),-.76),move(at,(1,0),-.26),move(at,(.84,.47),.37),
                          move(at,(.92,.18),.79)]).buffer(.022,cap_style="flat")
-        if clean.covers(seam) and not obstacles.intersects(seam):
+        if clean.covers(seam) and not obstructed(seam):
             surface("Parking stall paint",seam,.168,(70,72,69))
             rows.append(dict(kind="asphalt repair seam",point=at))
     return rows

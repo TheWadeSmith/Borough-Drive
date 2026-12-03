@@ -166,7 +166,22 @@ def bay_surround(m, width, height):
     m.block(0,height+.071,.064,.47,.05,.09,LENS)
 
 
-def price_board(m, compact):
+def _hardware(m, original, visual, *args):
+    # Keep the .22 collision triangles verbatim. The importer's dedicated
+    # collision batch omits a renderer; the new finish casts its own shadows.
+    layer, collides = m.layer, m.collision
+    try:
+        if collides:
+            m.layer="Commercial hardware collision"
+            original(m,*args)
+            m.layer=layer
+            m.collision=False
+        visual(m,*args)
+    finally:
+        m.layer, m.collision = layer, collides
+
+
+def _price_board_collision(m, compact):
     span,height=(1.14,2.20) if compact else (1.75,3.33)
     m.block(0,0,0,.54,.19,.43,STONE)
     for sign in (-1,1):
@@ -182,6 +197,66 @@ def price_board(m, compact):
                 m.block(span*x,y+.044,side*.111,span*.068,.021,.014,RED)
 
 
+def _clipped_corners(x,y,width,height,cx,cy):
+    a,b=x-width/2,x+width/2
+    c,d=y-height/2,y+height/2
+    return [(a+cx,c),(b-cx,c),(b,c+cy),(b,d-cy),(b-cx,d),(a+cx,d),(a,d-cy),(a,c+cy)]
+
+
+def _ring(m, outer, inner, material):
+    for i in range(len(outer)):
+        j=(i+1)%len(outer)
+        m.polygon([outer[i],outer[j],inner[j],inner[i]],material)
+
+
+def _price_board_visual(m, compact):
+    span,height=(1.14,2.20) if compact else (1.75,3.33)
+    footing=span*.54+.23
+    m.block(0,0,0,footing,.163,.43,STONE)
+    m.block(0,.161,0,footing-.05,.029,.39,STONE)
+    paint=((68,77,75),0)
+    gasket=((45,50,48),0)
+    blue=((63,99,133),0)
+    digit=((140,67,52),0)
+    for side in (-1,1):
+        x=side*span*.27
+        m.block(x,.19,0,.075,height-.80,.070,IRON)
+        m.block(x,.19,0,.119,.055,.116,IRON)
+        m.beam((x,.23,-.033),(x,.48,.020),.025,paint)
+        m.block(x,height-.91,0,.119,.14,.091,IRON)
+
+    y=height-.41
+    outer=_clipped_corners(0,y,span,.86,.034,.034)
+    rim=_clipped_corners(0,y,span-.022,.838,.026,.026)
+    opening=_clipped_corners(0,y,span-.089,.778,.019,.019)
+    for side in (1,-1):
+        def profile(shape,depth):
+            pts=[(x,h,side*depth) for x,h in shape]
+            return pts[::side]
+        a,b,c=profile(outer,.070),profile(rim,.090),profile(opening,.090)
+        _ring(m,a,b,IRON)
+        _ring(m,b,c,paint)
+        cover=profile(opening,.071)
+        _ring(m,c,cover,gasket)
+        m.polygon(cover,gasket)
+        m.block(0,height-.27,side*.079,span-.144,.177,.009,blue)
+        for row in (height-.719,height-.507):
+            m.block(0,row,side*.080,span-.166,.148,.012,INK)
+            m.block(-span*.24,row+.023,side*.088,span*.24,.047,.006,PAPER)
+            for col in (-.08,.04,.16):
+                m.block(span*col,row+.012,side*.088,span*.064,.024,.006,digit)
+        for x in (-span*.43,span*.43):
+            for h in (height-.76,height-.13):
+                m.block(x,h,side*.093,.016,.016,.006,IRON)
+    back=[(x,y,-.070) for x,y in outer]
+    front=[(x,y,.070) for x,y in outer]
+    _ring(m,back,front,IRON)
+
+
+def price_board(m, compact):
+    _hardware(m,_price_board_collision,_price_board_visual,compact)
+
+
 def inspection(m):
     m.block(0,0,0,.12,1.52,.12,IRON)
     m.block(0,1.44,0,.53,.34,.045,BLUE)
@@ -189,9 +264,33 @@ def inspection(m):
     m.block(0,1.57,.040,.20,.020,.010,INK)
 
 
-def wheel_stop(m):
+def _wheel_stop_collision(m):
     m.block(0,0,0,1.54,.093,.18,STONE)
     m.block(0,.092,0,.87,.014,.16,SAFETY)
+
+
+def _wheel_stop_visual(m):
+    def profile(width, depth, height, corner):
+        return [(x,height,z) for x,z in _clipped_corners(0,0,width,depth,*corner)]
+    base=profile(1.54,.18,0.,(.080,.026))
+    edge=profile(1.54,.18,.036,(.080,.026))
+    top=profile(1.44,.132,.093,(.080,.026))
+    m.polygon(base,STONE)
+    _ring(m,edge,base,STONE)
+    _ring(m,top,edge,STONE)
+    m.polygon(top[::-1],STONE)
+
+    # Pigment stays nearly flush with the crest, around the two anchor pockets.
+    paint=((178,136,49),0)
+    for x in (-.28,.28):
+        m.block(x,.093,0,.224,.002,.122,paint)
+    for x in (-.476,.476):
+        m.round(x,.093,0,.027,.027,.002,INK,10)
+        m.round(x,.095,0,.012,.010,.007,IRON,8)
+
+
+def wheel_stop(m):
+    _hardware(m,_wheel_stop_collision,_wheel_stop_visual)
 
 
 def access_sign(m):

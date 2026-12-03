@@ -23,6 +23,7 @@ from district_io import pieces, ground_height
 from materials import Materials, surface_key
 from street_context import parked_cars
 from library_browser import finish_catalog
+from native_foliage import apply_native_leaf, StudyCrowns
 
 SITES = {
     "01 West South row houses": ((252.,-251.,1.67), (253.,-235.8,2.2), 53),
@@ -158,6 +159,8 @@ def fixture_items(paths,lib,materials,report):
                 if len(faces):
                     obj=mesh(part["layer"],pos,part["uv"],rgba,faces,layer_faces(part["layer"],rgba,faces),coll,materials)
                     obj["source_layer"]=part["layer"]
+                    if part.get("textureFile") and "normals" in part:
+                        apply_native_leaf(obj,part,path.parent)
                     count += len(faces)
             if not count:
                 raise ValueError("Empty specimen " + item["name"])
@@ -293,6 +296,7 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--fixture",type=Path,action="append",default=[])
     parser.add_argument("--finishes",type=Path,help="Optional worker-emitted finish PNG ZIP")
+    parser.add_argument("--foliage",type=Path,help="Archive-bound renderer crown buffers for the three scenes")
     parser.add_argument("--width",type=int,default=1280)
     parser.add_argument("--samples",type=int,default=20)
     parser.add_argument("--device",default="CPU",choices=("CPU","CUDA","OPTIX","HIP","METAL"))
@@ -337,10 +341,13 @@ def main():
         bpy.context.scene.name=first
         scenes={first:bpy.context.scene,**{name:bpy.data.scenes.new(name) for name in rest}}
         study_dir.mkdir(parents=True,exist_ok=True)
-        for label,name,layer,collides,verts,faces in pieces(archive,bounds):
+        native_crowns=StudyCrowns(args.foliage,area_hash,bounds) if args.foliage else None
+        foliage_digest=hashlib.sha256(args.foliage.read_bytes()).hexdigest() if args.foliage else None
+        for label,name,layer,collides,verts,faces in pieces(archive,bounds,native_crowns):
             obj=mesh(name,verts["p"],verts["uv"],verts["rgba"],faces,layer_faces(layer,verts["rgba"],faces),scenes[label].collection,mats)
             obj["native_collision"]=collides
             obj["source_layer"]=layer
+        counts=native_crowns.add(scenes,mesh,mats) if native_crowns is not None else {}
         for idx,(label,scene) in enumerate(scenes.items()):
             for field,atlas in (("shopSigns","Storefronts"),("plaques","BuildingPlaques"),("civicSigns","CivicSigns")):
                 signs(scene,city[field],atlas,*bounds[label],mats)
@@ -353,9 +360,12 @@ def main():
                 dusk_sashes(scene)
             render_setup(scene,args.width,args.samples,args.device)
             report["scenes"][label]={"meshObjects":sum(o.type=="MESH" for o in scene.objects),
-                                     "triangles":sum(len(o.data.polygons) for o in scene.objects if o.type=="MESH"),"pose":SITES[label],"occupancyScaleModels":occupied}
+                                     "triangles":sum(len(o.data.polygons) for o in scene.objects if o.type=="MESH"),"pose":SITES[label],"occupancyScaleModels":occupied,
+                                     "nativeCrownCount":counts.get(label),"foliageSourceSHA256":foliage_digest}
         notes=bpy.data.texts.new("Sources and interpretation")
-        notes.write("Borough Drive metric town library\n\nStreet studies use saved district triangles and sign atlases. Lighting is Blender Cycles. Saved parked-car poses use original class-scale stand-ins, and leaf cards use the actual source crown envelopes. Unity shaders, animated vehicles, weather and crowds are outside this Blender study. Fitted donor examples show a reference envelope; see object and collection attribution.\n\n"+json.dumps(report,indent=2,ensure_ascii=False))
+        leaves=("The crowns use the supplied renderer buffers, source normals and cutout atlases." if native_crowns is not None
+                else "The foliage cards are fitted to saved crown envelopes.")
+        notes.write("Borough Drive metric town library\n\nStreet studies use saved district triangles and sign atlases. Lighting is Blender Cycles. Saved parked-car poses use class-scale stand-ins. "+leaves+"\n\n"+json.dumps(report,indent=2,ensure_ascii=False))
         bpy.context.window.scene=next(iter(scenes.values()))
         for screen in bpy.data.screens:
             for area in screen.areas:

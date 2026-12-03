@@ -100,7 +100,59 @@ def entry_steps(edge, u, threshold, ground, blocked, group, face, footprints, *,
     return 0
 
 
-def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None,home_plan=None,porch=None,wall_datum=None,confirmed_doors=(),step_blocked=None,absolute_face=None,*,residential_assets=None):
+def portico_frame_heights(height):
+    """Gabled porch eave and front beam underside above the host datum."""
+    eave=min(2.89,height*.48)
+    return eave,eave-.15
+
+
+def portico_landing(edge,u,height,reach,ground,datum,blocked):
+    """Fit a level deck and risers under an otherwise supported porch entrance."""
+    a,b=edge; span=math.dist(a,b)
+    if span<3.45 or not .79<=u<=span-.79:return None
+    if clearance.fit_entry(edge,u,.79) != u:return None
+    dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span
+    left,right=max(.06,u-1.36),min(span-.06,u+1.36)
+    near,far=.025,min(1.72,reach)-.10
+    if far<.67:return None
+    def at(x,d):return a[0]+dx*x+dz*d,a[1]+dz*x-dx*d
+    def outline(l,r,n,f):return Polygon([at(x,d) for x,d in ((l,n),(r,n),(r,f),(l,f))])
+    def samples(l,r,n,f):
+        return [ground(*at(x,d)) for x in (l,(l+r)/2,r) for d in (n,(n+f)/2,f)]
+    deck=outline(left,right,near,far)
+    grades=samples(left,right,near,far)
+    if max(grades)-min(grades)>.29 or blocked(deck):return None
+    level=max(grades)+.24
+    _,beam_bottom=portico_frame_heights(height)
+    if level-datum+1.94>beam_bottom:return None
+    half=min(.65,u-left-.025,right-u-.025)
+    if half<.46:return None
+    start,end=u-half,u+half
+    for count in range(1,5):
+        toe=far+(count-1)*.29
+        if toe+.38>reach:continue
+        stair_path=outline(start,end,far,toe+.38)
+        if blocked(stair_path):continue
+        toe_grades=samples(start,end,toe+.04,toe+.13)
+        bottom=max(toe_grades)+.10
+        riser=(level-bottom)/count
+        if not .08<=riser<=.18 or riser+max(toe_grades)-min(toe_grades)>.205:continue
+        target=samples(start,end,toe+.27,toe+.38)
+        if max(abs(h-bottom+.10) for h in target)>.16:continue
+        treads=[]
+        for i in range(1,count):
+            d0=far+(i-1)*.29; d1=d0+.29
+            y=level-i*riser
+            footing=samples(start,end,d0,d1)
+            if max(footing)>y-.025:break
+            treads.append((d0,d1,y,min(y,*footing)-.13,outline(start,end,d0,d1)))
+        if len(treads)!=count-1:continue
+        return dict(level=level,datum=datum,axis=u,edge=edge,left=left,right=right,near=near,far=far,
+                    foundation=min(grades)-.17,deck=deck,treads=treads,stair_span=(start,end),
+                    approach=stair_path,rise=riser)
+
+
+def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None,home_plan=None,porch=None,wall_datum=None,confirmed_doors=(),step_blocked=None,absolute_face=None,*,residential_assets=None,portico=None):
     fronts=[edge for edge,(front,party) in edges.items() if front and not party and edge!=painted and math.dist(*edge)>2.]
     exposed=[edge for edge,(_,party) in edges.items() if not party and edge!=painted and math.dist(*edge)>.10]
     if not exposed:return
@@ -187,6 +239,16 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
         confirmed={}
         for d in doors:
             pt=line.interpolate(d)
+            porch_door=portico is not None and pt.distance(LineString(portico["edge"]).interpolate(portico["axis"]))<.03
+            if porch_door:
+                half=door_half_width(edge,d)
+                y=portico["level"]
+                if half is None or y-wall_datum+1.94>edge_top:
+                    confirmed[d]=None
+                    continue
+                confirmed[d]=(y,half)
+                clearance.reserve(edge,"fitted porch doorway",d-half,d+half,y-wall_datum,y-wall_datum+1.88)
+                continue
             if wall_datum is not None and absolute_face is not None and any(pt.distance(p)<.05 for p in confirmed_doors):
                 half=door_half_width(edge,d)
                 threshold=confirmed_threshold(edge,d,edge_top,ground.height,wall_datum)

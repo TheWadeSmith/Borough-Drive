@@ -14,6 +14,10 @@ Pass the saved `.borougharea`, the current repository and an output directory to
 
 The default render device is CPU. Add `--device OPTIX`, `CUDA`, `HIP` or `METAL` to use an available GPU. The scene cameras use vertical fields of view and their positions are measured against the saved terrain. Each study keeps full faces intersecting a 154 m context square.
 
+For a renderer-matched tree study, add `--foliage path/to/scene-crowns.json.gz`. The document identifies the saved area by SHA-256 and gives the three study rectangles in game X/Z. Its `items` each carry a BD01 tile name, zero-based crown number and renderer-emitted `part`. Export from the complete tile so the production crown-density budget sees the full neighbourhood. Each part carries native positions, indices, normals, UVs, RGBA and a relative `textureFile`. Keep the corresponding atlas beside the fixture at that path. The importer checks coverage of all intersecting seeds, swaps coordinate axes, uses the packed atlas and writes each scene’s crown count and buffer digest into its receipt.
+
+Foliage assemblies in the artist catalog use the same cutout material and source normals. Their Asset Browser thumbnails are rendered through the actual alpha atlas. Choose Material Preview or Rendered viewport shading to see the cutout edges while editing.
+
 ## Edit and return one assembly
 
 Worker specimens carry a base anchor and a source-layer name. Import swaps the game Y and Z axes and reverses winding. Each mesh retains per-vertex color and shader mode, and its UV layer stores the original worker UV. Named finish materials apply a 1.92 m texture repeat, with packed color, normal and metallic/smoothness images where the worker supplies them.

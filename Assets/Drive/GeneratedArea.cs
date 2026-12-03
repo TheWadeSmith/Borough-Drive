@@ -120,7 +120,8 @@ public sealed class GeneratedArea
                 throw new InvalidDataException("Missing or oversized District.borough");
             using(var mesh=new BinaryReader(new BufferedStream(meshEntry.Open(),128*1024)))
                 DistrictGeometry.Build(mesh,geometry,map,street,foliage,(key,obj)=>native.Add(obj),null,Load<Texture2D>,signs,Resources.Load<Shader>("StoreGlass"),
-                    Resources.Load<Shader>("LandmarkExterior"),name=>Resources.Load<Texture2D>("LandmarkSurfaces/"+name),meshEntry.Length);
+                    Resources.Load<Shader>("LandmarkExterior"),name=>Resources.Load<Texture2D>("LandmarkSurfaces/"+name),meshEntry.Length,
+                    Resources.Load<Texture2D>("RegionalConiferSprays"));
             using var walk=new BinaryReader(new MemoryStream(Read(archive,"Walks.bytes",96*1024*1024),false));
             var district=ScriptableObject.CreateInstance<PedestrianDistrict>();assets["WalkingDistrict"]=district;
             district.nav=DistrictNavigation.Build(walk,out district.destinations);native.Add(district.nav);

@@ -12,7 +12,7 @@ VERTEX = np.dtype([("p", "<f4", 3), ("uv", "<f4", 2), ("rgba", "u1", 4)])
 TILE = re.compile(r"^(.*?) \[(-?\d+),\s*(-?\d+)\]$")
 
 
-def pieces(archive, bounds):
+def pieces(archive, bounds, native_crowns=None):
     data = archive.read("District.borough")
     if data[:4] != b"BD01":
         raise ValueError("Unsupported district geometry")
@@ -42,6 +42,12 @@ def pieces(archive, bounds):
             if hi[0] < x0 or hi[2] < z0 or lo[0] > x1 or lo[2] > z1:
                 continue
             if layer.startswith(("Tree canopies", "Shrub crowns")) and len(verts) % 91 == 0:
+                if native_crowns is not None:
+                    seed=pos.reshape(-1,91,3)
+                    low,high=seed.min(axis=1),seed.max(axis=1)
+                    needed=np.flatnonzero((high[:,0]>=x0)&(high[:,2]>=z0)&(low[:,0]<=x1)&(low[:,2]<=z1))
+                    native_crowns.check(scene,name,needed)
+                    continue
                 from street_context import foliage
                 sprays, indices = foliage(layer, verts, (x0,z0,x1,z1))
                 if len(indices):

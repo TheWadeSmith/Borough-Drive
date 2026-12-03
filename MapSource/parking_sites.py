@@ -1241,13 +1241,14 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             cars[:]=[c for c in cars if c["site"]!=key or (round(c["x"],1),round(c["z"],1)) not in reserved]
         lot=dict(id=key,name=name,kind=kind,source="municipal pavement inventory" if key.startswith("city-") else "OSM parking polygon",layout="mapped aisles" if not inferred else "inferred aisles",boundary=pts(clean.exterior),aisles=[pts(q) for q in local],entry=access,stalls=len(stalls)-start)
         if town_art:
-            permitted=poly.difference(join([forbidden,walks,pavement,lot_barriers,emergency]))
+            marks_here=[mark for mark in access_marked if mark[2].intersects(poly)]
+            permitted=poly.difference(join([forbidden,walks,pavement,lot_barriers,emergency])) if marks_here else Polygon()
             local_arrows=[(q,sign) for q,sign in directed_aisles if q.intersects(clean)]
-            extras=parking_details(poly,clean,region,local,access,stalls[start:],access_marked,grass,local_arrows,
-                                   t,nodes,fixture_tags,obstructions.union(emergency),ground,group,face,surface,nav,
-                                   marked_area=permitted,island_blocked=join([walks,shells,water,lot_barriers,
-                                                                             pavement,emergency]),
-                                   lights=lot_lamps)
+            extras=parking_details(poly,clean,region,local,access,stalls[start:],marks_here,grass,local_arrows,
+                                   t,nodes,fixture_tags,obstructions,ground,group,face,surface,nav,
+                                   marked_area=permitted,
+                                   island_blocked=(walks,shells,water,lot_barriers,pavement,emergency),
+                                   lights=lot_lamps,emergency=emergency)
             if extras:
                 lot["townFixtures"]=extras
         lots.append(lot)
