@@ -35,7 +35,7 @@ def acquire(geo, load, activity):
     return None,None
 
 
-def network(osm, origin, scale, perimeter, us=False):
+def network(osm, origin, scale, perimeter, us=False, *, left_hand=False):
     def tags(element):
         return {p.get("k"):p.get("v") for p in element.findall("tag")}
     nodes={n.get("id"):((float(n.get("lon"))-origin[0])*scale[0],(float(n.get("lat"))-origin[1])*scale[1])
@@ -53,7 +53,7 @@ def network(osm, origin, scale, perimeter, us=False):
         line=LineString([nodes[n] for n in refs])
         if line.length<.25 or not bounds.intersects(line):
             continue
-        surface,width,count=carriage.make(key,t,line,refs,nodes,us=us)
+        surface,width,count=carriage.make(key,t,line,refs,nodes,us=us,left_hand=left_hand)
         if t.get("highway") in MOTORWAYS and not t.get("oneway"):
             t["oneway"]="yes"
         shape=surface.intersection(bounds)

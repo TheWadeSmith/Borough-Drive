@@ -18,3 +18,10 @@ def country(config):
             if geom.covers(point):return code
             nearest=min(nearest,(geom.distance(point),code))
     return nearest[1]
+
+
+def us_road_markings(config):
+    """The two built-in districts are Frederick and Manhattan."""
+    if config is None:
+        return True
+    return country(config) in {"US", "AS", "GU", "MP", "PR", "UM", "VI"}

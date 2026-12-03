@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "version": "1.23.39",
+      "title": "U.S. road markings",
+      "notes": [
+        "Create Area uses U.S. pavement marking conventions for opposing traffic, same-direction lanes and highway edges.",
+        "Mapped turn lanes and pedestrian crossings use their road direction and elevation. Stop and yield markings span the supported approach lanes."
+      ]
+    },
+    {
       "version": "1.23.38",
       "title": "Faster ground generation",
       "notes": [

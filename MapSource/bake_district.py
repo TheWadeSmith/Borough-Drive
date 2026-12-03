@@ -28,7 +28,10 @@ from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
 from area_progress import activity, detail as progress_detail, stage
 from geometry_reuse import cached_surface_union
-from street_markings import dividers
+from street_markings import road_markings
+from street_infrastructure import ramp_edge_openings
+from turn_lane_arrows import mapped_turn_arrows
+from area_country import us_road_markings
 from town_surface_details import FINISH_TAG, BROOM_SUFFIX, CAST_SUFFIX, GRAVEL_SUFFIX, connected_parking_aprons, paint_wear, bake_walk_details, concrete_kerbs, concrete_kerb_fit
 from elevation import Ground,RELIEF_SCALE
 from street_objects import category,owns_footprint,bake as bake_street_objects
@@ -61,6 +64,7 @@ SCALE = (111320 * math.cos(math.radians(ORIGIN[1])), 111070)
 english_dtm=source/(city+"-dtm.tif")
 left_hand=bool(custom and (source/"sources.json").exists() and "ea_dtm" in json.loads((source/"sources.json").read_text()))
 if custom and custom.get("drivingSide"):left_hand=custom["drivingSide"]=="left"
+us_markings=us_road_markings(custom)
 ground = Ground(english_dtm if english_dtm.exists() else source / (city+"-3dep.tif"), ORIGIN, SCALE, VIEW, step=10 if custom else 20)
 xml = ET.parse(gzip.open(source / ("district.osm.gz" if manhattan else city+".osm.gz"))).getroot()
 if custom:ground.relief_scale=1.0
@@ -339,8 +343,10 @@ from carriageways import (ASPHALT_ROAD, CONCRETE_ROAD, Carriageways, MOTORWAYS, 
 from road_grades import Road, grade_kind, road_admitted, solve as solve_road_grades, terrain_cut
 road_types = ROAD_TYPES
 road_query=[]
+paint_axes={}
 shoulder_surfaces={}
 decks={};ground_roads=[];road_grade_inputs=[]
+stock_crossing_roads=[]
 public_barrier_roads=[]
 walks=[]
 paving=collections.defaultdict(list)
@@ -392,12 +398,14 @@ for key,(t,rr) in ways.items():
         continue
     if h in MOTORWAYS and not t.get("oneway"):
         t["oneway"]="yes"
-    us_road=bool(custom and custom.get("countryCode")=="US")
-    surface,width,lanes=carriageways.make(key,t,line,refs,nodes,us=us_road)
+    us_road=us_markings
+    surface,width,lanes=carriageways.make(key,t,line,refs,nodes,us=us_road,left_hand=left_hand)
     if us_road and any(k.startswith("shoulder") for k in t):
         shoulder_surfaces[key]=surface
     if custom:
         road_grade_inputs.append(Road(key,t,tuple(refs),line,width,surface.intersection(VIEW)))
+    elif us_markings:
+        stock_crossing_roads.append(Road(key,t,tuple(refs),line,width,surface.intersection(VIEW)))
     if not custom or grade=="ground":
         ground_roads.append(surface)
         if (custom and t.get("service") not in ("driveway","parking_aisle","drive-through")
@@ -421,6 +429,8 @@ for key,(t,rr) in ways.items():
     for ls in pieces(line.intersection(VIEW),"LineString"):
         if ls.length>.25:
             road_query.append((key,t,ls,width,lanes))
+            if us_markings:
+                paint_axes[key]=line
 road_profiles,grade_crossings=solve_road_grades(road_grade_inputs,ground.height,ground.patches)
 decks={key:profile for key,profile in road_profiles.items() if profile.kind!="ground"}
 roads=unary_union([*surfaces,carriageways.mapped]).intersection(VIEW).difference(carriageways.pedestrian)
@@ -3152,6 +3162,7 @@ build_piers(arcade_piers,solid)
 print("Street-facing architectural edges:",frontages.edges,"municipal roof matches:",heights.matches)
 junctions=[Point(nodes[n]) for n,ns in road_nodes.items() if len(ns)>1 and VIEW.covers(Point(nodes[n]))]
 junction_cut=unary_union([q.buffer(8.8,quad_segs=4) for q in junctions])
+ramp_marking_cuts=ramp_edge_openings(road_query,ways,nodes) if us_markings else {}
 if custom:stage(73,"Setting up streets and destinations")
 data={"roads":[],"signs":[],"lamps":[],"ramps":[],"halfX":HX,"halfZ":HZ}
 if custom and road_profiles:
@@ -3194,7 +3205,7 @@ if custom:
     print("Parking sites:",len(parking["lots"]),"parked vehicles:",len(parking["cars"]),"fuel sites:",len(parking["stations"]),flush=True)
 
 from traffic_routes import MAX_TRAFFIC_ROUTES,bake as bake_traffic,controls_for,mapped_route_places,open_motorways,distributed_circuits
-controls=controls_for(road_query,ways,nodes,node_tags,traffic_area.buffer(-4),roads,building_union,left_hand)
+controls=controls_for(road_query,ways,nodes,node_tags,traffic_area.buffer(-4),roads,building_union,left_hand,us_markings=us_markings)
 from route_rules import Restrictions
 # Test the complete lane line against the playable surface, including curved
 # links whose endpoints might be inside a concave outline on either side.
@@ -3220,6 +3231,20 @@ if custom and traffic_arrivals:
     circuits.extend(trips)
     print("Civilian destination trips:",len(trips),flush=True)
 traffic_data={"controls":controls,"routes":circuits}
+if us_markings:
+    dimensions={key:(width,lanes) for key,_,_,width,lanes in road_query}
+    from us_crosswalks import mapped_crossings
+    crossing_sites=list(mapped_crossings(road_grade_inputs if custom else stock_crossing_roads,ways,nodes,node_tags))
+    turn_arrows=mapped_turn_arrows(ways,nodes,dimensions,left_hand,crossing_sites)
+    for road in road_grade_inputs if custom else stock_crossing_roads:
+        if road.key not in turn_arrows:
+            continue
+        for arrow in pieces(turn_arrows[road.key],"Polygon"):
+            if not road.footprint.covers(arrow) or arrow.intersects(junction_cut):
+                continue
+            profile=road_profiles.get(road.key)
+            paint_y=(lambda x,z:profile.height(x,z)-.009) if profile else -.009
+            flat("Lane paint",arrow,paint_y,rgb("e6e1d3"),0,False)
 spawn_goal=Point(0,0) if custom else Point(((-74.00955-ORIGIN[0])*SCALE[0],(40.70376-ORIGIN[1])*SCALE[1]))
 spawn_options=[]
 for key,t,ls,width,lanes in road_query:
@@ -3247,11 +3272,22 @@ for key,t,ls,width,lanes in road_query:
             dx,dz=dx/mag,dz/mag
             if (manhattan and dz<0) or custom and t.get("oneway")=="-1": dx,dz=-dx,-dz
             spawn_options.append((a.distance(spawn_goal),[a.x+dz*1.85,a.y-dx*1.85,math.degrees(math.atan2(dx,dz))]))
-    for paint,dash in dividers(ls,width,lanes,t,left_hand,junction_cut,surface_roads):
+    # A way that leaves and re-enters VIEW still owns a single continuous stripe.
+    paint_axis=paint_axes.pop(key,None) if us_markings else ls
+    if paint_axis is None:
+        continue
+    paint_surface=surface_roads
+    paint_cut=junction_cut
+    if us_markings and key in decks:
+        paint_surface=decks[key].footprint
+        paint_cut=unary_union([Point(nodes[n]).buffer(8.8,quad_segs=4) for n in ways[key][1]
+                               if n in nodes and len(road_nodes.get(n,()))>1])
+    for paint,color in road_markings(paint_axis,width,lanes,t,left_hand,paint_cut,paint_surface,us=us_markings,
+                                      defer_surveyed_shoulders=bool(custom and us_markings and not left_hand),edge_opening=ramp_marking_cuts.get(key)):
         if custom and grade_kind(t) == "ground":
             paint=paint_wear(paint)
         for p in pieces(paint,"Polygon"):
-            flat("Lane paint",p,(lambda x,z:road_profiles[key].height(x,z)-.009) if key in road_profiles else -.009,rgb("e6e1d3" if dash or left_hand else "e4b95e"),0,False)
+            flat("Lane paint",p,(lambda x,z:road_profiles[key].height(x,z)-.009) if key in road_profiles else -.009,rgb("e6e1d3" if color=="white" else "e4b95e"),0,False)
 if not spawn_options and not custom:raise ValueError("No drivable spawn road inside this area. Move the center to a public street.")
 data["spawn"]=min(spawn_options)[1] if spawn_options else None
 if custom:
@@ -3306,10 +3342,24 @@ rng=random.Random(26)
 crossed=[]
 nav_crossings=[]
 data["curbCrossings"]=[]
+if us_markings:
+    for crossing in crossing_sites:
+        x,z=crossing.location
+        if not VIEW.covers(Point(x,z)):
+            continue
+        dx,dz=crossing.axis
+        if crossing.at_grade:
+            nav_crossings.append(crossing.walk)
+            data["curbCrossings"].append(dict(x=round(x,3),z=round(z,3),dx=round(dx,5),dz=round(dz,5),reach=round(crossing.reach+2,2)))
+        for key,marks in crossing.paint:
+            profile=road_profiles.get(key)
+            paint_y=(lambda x,z:profile.height(x,z)+.002) if profile else .002
+            for polygon in pieces(marks,"Polygon"):
+                flat("Crosswalks",polygon,paint_y,rgb("e4e1d3"),0,False)
 for n,t in node_tags.items():
     pos=nodes[n]; q=Point(pos)
     if not VIEW.covers(q):continue
-    if t.get("highway")=="crossing" and n in road_nodes and all(q.distance(prev)>5 for prev in crossed):
+    if not us_markings and t.get("highway")=="crossing" and n in road_nodes and all(q.distance(prev)>5 for prev in crossed):
         crossed.append(q)
         _,_,ls,w,_=min(road_query,key=lambda rec:rec[2].distance(q))
         d=ls.project(q); a=ls.interpolate(max(0,d-.6));b=ls.interpolate(min(ls.length,d+.6))
@@ -3432,7 +3482,7 @@ if custom:
                 face(group(layer,a,False),verts+verts,uv+uv,
                      rgb("a39d90" if cast else "a5abb1"),0,[0,1,2,0,2,3,6,5,4,7,6,4])
     data["inferredKerbMetres"] = round(sum(edge.length for edge in kerbs))
-    if custom.get("countryCode")=="US" and not left_hand:
+    if us_markings and not left_hand:
         from street_infrastructure import edges as road_edges
         from parking_sites import rect as parking_rectangle
         stalls=[]
@@ -3441,7 +3491,8 @@ if custom:
             stalls.append(parking_rectangle((stall["x"],stall["z"]),(math.sin(heading),math.cos(heading)),stall["width"],stall["length"]))
         openings=unary_union([*curb_openings,vehicle_access,*stalls]).buffer(.22)
         colors={"kerb":"515352","white":"e6e1d3","yellow":"e4b95e"}
-        for style,geometry in road_edges(at_grade_roads,kerbs,openings,junction_cut,road_query,shoulder_surfaces):
+        for style,geometry in road_edges(at_grade_roads,kerbs,openings,junction_cut,road_query,shoulder_surfaces,
+                                        ramp_openings=ramp_marking_cuts):
             if style=="kerb":
                 kerb_finishes.append(geometry)
                 continue

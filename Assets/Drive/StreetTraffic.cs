@@ -83,6 +83,9 @@ using UnityEngine;
 [Serializable] public class LaneStop {public float at;public int control;}
 [Serializable] public class RoadControl {
     public float x,z,poleX,poleZ,yaw,mastX,mastZ,mastSpan,mastHeight;
+    public float paintSpan,paintOffset,paintRoom;
+    public bool unpaintedApproach;
+    public bool HasPaintSpan=>paintSpan>=1&&paintSpan<=60&&paintOffset>=0&&paintOffset<=30;
     public int group,phase,kind;
     public bool Overhead=>kind==0&&mastSpan>=1.5f&&mastSpan<=11&&mastHeight>=5&&mastHeight<=8
         &&(new Vector2(mastX-poleX,mastZ-poleZ)).sqrMagnitude<45*45;

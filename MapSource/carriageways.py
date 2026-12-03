@@ -41,12 +41,12 @@ def travel_direction(tags):
     return 0
 
 
-def shoulder_widths(tags, us_motorway, available=None):
+def shoulder_widths(tags, us_motorway, available=None, *, left_hand=False):
     """Physical left/right edges in OSM node order, separate from driving lanes."""
     general=tags.get("shoulder")
     defaults=(.9,2.4) if tags.get("highway")=="motorway_link" else (1.2,3.05)
     direction=travel_direction(tags)
-    if direction<0:defaults=defaults[::-1]
+    if direction and ((direction<0) != (us_motorway and left_hand)):defaults=defaults[::-1]
     if direction==0:defaults=(2.4,2.4)
     result=[]
     for i,side in enumerate(("left","right")):
@@ -100,7 +100,7 @@ class Carriageways:
                 if len(axes)==1:
                     self.crossings[axes[0]].append((wid,nodes[refs[lo]],nodes[refs[hi]]))
 
-    def make(self, key, tags, line, refs, nodes, us=False):
+    def make(self, key, tags, line, refs, nodes, us=False, *, left_hand=False):
         kind = tags["highway"]
         one = bool(travel_direction(tags))
         default = 2 if kind=="motorway" else 1 if one or kind in ("living_street","service") else 2
@@ -122,7 +122,7 @@ class Carriageways:
         if kind in MOTORWAYS:
             total=not carriageway and (explicit or inventory or estimate)
             cap=max(0.,width-lanes*min(3.4,lane_width/lanes)) if total else None
-            shoulders=shoulder_widths(tags,us,cap)
+            shoulders=shoulder_widths(tags,us,cap,left_hand=left_hand)
             if total:
                 width-=sum(shoulders)
             self.shoulders[key]=shoulders

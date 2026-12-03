@@ -5,7 +5,8 @@ import random
 import re
 import numpy as np
 from shapely.geometry import Point, LineString
-from carriageways import surface_level
+from carriageways import surface_level, travel_direction
+from street_markings import unpainted_surface
 from street_infrastructure import posted_speed_tag
 
 
@@ -77,17 +78,61 @@ def route_evidence_summary(routes):
                 spansWithMappedPlace=sum("placeIds" in span for span in spans),
                 mappedPlaces=len({place for span in spans for place in span.get("placeIds",())}))
 
-def controls_for(query,ways,nodes,node_tags,play,roads,buildings,left_hand=False):
+def approach_paint(tags, width, lanes, direction, control_tags=None):
+    """Place stop/yield paint across the approach lanes with a known cross-section."""
+    control_tags=control_tags or {}
+    marking="yield_line" if control_tags.get("highway")=="give_way" else "stop_line"
+    if unpainted_surface(tags) or any(t.get(marking)=="no" for t in (tags,control_tags)):
+        return dict(unpaintedApproach=True)
+    if (not surface_level(tags) or not 1<=lanes<=14 or not 2.4<=width/lanes<=4.2
+            or tags.get("lanes:both_ways","0")!="0"
+            or tags.get("oneway") in ("alternating","reversible")
+            or any(k.startswith(("parking:", "cycleway:")) and v not in ("no","none","separate")
+                   for k,v in tags.items()) or tags.get("cycleway") in ("lane","opposite_lane")):
+        return {}
+    one=travel_direction(tags)
+    if one:
+        return dict(paintSpan=round(width-.30,3),paintOffset=0.) if direction==one else {}
+    # Split the through carriageway between the two legal approaches. Preserve
+    # the former single-lane treatment if mapped counts conflict or are unknown.
+    forward,backward=tags.get("lanes:forward"),tags.get("lanes:backward")
+    if any(v is not None and (not v.isascii() or not v.isdecimal() or len(v)>2) for v in (forward,backward)):
+        return {}
+    if forward is not None and backward is not None and int(forward)+int(backward)!=lanes:
+        return {}
+    if forward is not None:
+        forward=int(forward)
+    elif backward is not None:
+        forward=lanes-int(backward)
+    elif lanes==2:
+        forward=1
+    else:
+        return {}
+    if not 0<forward<lanes:
+        return {}
+    approach_width=width*(forward if direction==1 else lanes-forward)/lanes
+    return dict(paintSpan=round(approach_width-.30,3),paintOffset=round((width-approach_width)/2,3))
+
+
+def controls_for(query,ways,nodes,node_tags,play,roads,buildings,left_hand=False,*,us_markings=False):
     controls=[];clusters=[]
-    for key,t,_,width,_ in query:
-        refs=ways[key][1];one=t.get("oneway","")
+    junction_degree=defaultdict(int)
+    if us_markings:
+        for key in dict.fromkeys(row[0] for row in query):
+            refs=ways[key][1]
+            for a,b in zip(refs,refs[1:]):
+                if a!=b:
+                    junction_degree[a]+=1
+                    junction_degree[b]+=1
+    for key,t,_,width,lanes in query:
+        refs=ways[key][1];one=travel_direction(t) if us_markings else t.get("oneway","")
         for i,n in enumerate(refs):
             tag=node_tags.get(n,{})
             kind=tag.get("highway")
             if kind not in ("traffic_signals","stop","give_way") or not play.covers(Point(nodes[n])):continue
             direction=tag.get("traffic_signals:direction",tag.get("direction",""))
             for sign in (1,-1):
-                if sign==1 and (one=="-1" or direction=="backward") or sign==-1 and (one in ("1","yes") or direction=="forward"):continue
+                if sign==1 and (one in (-1,"-1") or direction=="backward") or sign==-1 and (one in (1,"1","yes") or direction=="forward"):continue
                 j=i-sign
                 if not 0<=j<len(refs) or refs[j] not in nodes:continue
                 p=np.array(nodes[n]);v=p-np.array(nodes[refs[j]]);length=np.linalg.norm(v)
@@ -100,8 +145,25 @@ def controls_for(query,ways,nodes,node_tags,play,roads,buildings,left_hand=False
                 if mast is None:continue
                 cluster=next((k for k,(pos,axis) in enumerate(clusters) if math.dist(pos,p)<29),None)
                 if cluster is None:cluster=len(clusters);clusters.append((p,v))
+                paint=approach_paint(t,width,lanes,sign,tag) if us_markings else {}
+                if "paintSpan" in paint:
+                    # A translated full-width bar needs a straight supporting approach. Bound
+                    # its upstream reach at the first bend, junction or source-way endpoint.
+                    reach=0.
+                    k=j
+                    while 0<=k<len(refs) and refs[k] in nodes:
+                        delta=p-np.array(nodes[refs[k]])
+                        along=float(np.dot(delta,v))
+                        if along<=reach or abs(float(np.dot(delta,right)))>.15:
+                            break
+                        reach=min(60.,along)
+                        if reach==60. or junction_degree[refs[k]]>2:
+                            break
+                        k-=sign
+                    paint["paintRoom"]=round(max(0.,reach-.30),3)
                 controls.append(dict(x=float(stop[0]),z=float(stop[1]),poleX=float(mast[0]),poleZ=float(mast[1]),yaw=yaw,
-                    group=cluster,phase=int(abs(np.dot(v,clusters[cluster][1]))<.68),kind={"traffic_signals":0,"stop":1,"give_way":2}[kind]))
+                    group=cluster,phase=int(abs(np.dot(v,clusters[cluster][1]))<.68),kind={"traffic_signals":0,"stop":1,"give_way":2}[kind],
+                    **paint))
     return controls
 
 def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,decks=None,ground=None,public_services=False,*,place_nodes=None,limit=36,attempts=2200,quiet=False,height_at=None):
@@ -226,7 +288,6 @@ def open_motorways(query, ways, nodes, play, roads, height, left_hand=False, res
     """Connect true outer-boundary portals through directed, shared OSM junctions."""
     from shapely import prepare
     from shapely.ops import unary_union
-    from carriageways import travel_direction
     from shapely.geometry import Polygon
 
     if play.is_empty or roads.is_empty or limit <= 0:

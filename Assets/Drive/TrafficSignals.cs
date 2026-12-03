@@ -11,7 +11,7 @@ public sealed class TrafficSignals
     readonly GameObject[] masts;
     public bool Dark(int i)=>masts[i] && !masts[i].activeSelf;
     float next;
-    Mesh yieldMark;
+    readonly Dictionary<int,Mesh> yieldMarks=new();
     // Baked controls sit 3.7 m before the junction node, which can be on a crosswalk or inside a
     // wide junction. Move each one back to about 1.2 m before the crosswalk, or 1 m before the
     // crossing carriageway, and move the lane stops with it. Returns, per control, the distance
@@ -37,11 +37,22 @@ public sealed class TrafficSignals
             }
             float crosswalk=0;
             foreach(var x in crossings){
-                var across=new Vector2(x.dx,x.dz).normalized;if(Mathf.Abs(Vector2.Dot(across,v))>.5f)continue;
+                var across=new Vector2(x.dx,x.dz).normalized;
+                if(c.HasPaintSpan){
+                    float trafficSide=map.drivingSide=="left"?-1:1;
+                    crosswalk=Mathf.Max(crosswalk,ApproachCrosswalkSetback(node,v,across,x,trafficSide*c.paintOffset,c.paintSpan,edge));
+                    continue;
+                }
+                if(Mathf.Abs(Vector2.Dot(across,v))>.5f)continue;
                 var rel=node-new Vector2(x.x,x.z);float upstream=Vector2.Dot(rel,v),side=Mathf.Abs(rel.x*v.y-rel.y*v.x);
                 if(side<4.5f&&upstream>-1&&upstream<edge+8)crosswalk=Mathf.Max(crosswalk,upstream+CrosswalkHalf+1.2f);
             }
             float setback=Mathf.Min(MaxSetback,Mathf.Max(BakedSetback,edge+1,crosswalk));
+            // Wider approaches can have a skewed crosswalk more than 20 m from the intersection centre.
+            if(c.HasPaintSpan){
+                setback=Mathf.Max(setback,crosswalk);
+                if(setback>c.paintRoom)c.unpaintedApproach=true;
+            }
             shift[i]=setback-BakedSetback;c.x-=v.x*shift[i];c.z-=v.y*shift[i];
             clearance[i]=setback+Mathf.Max(3,Mathf.Max(edge,far));
         }
@@ -60,6 +71,22 @@ public sealed class TrafficSignals
             stop.at=route.Station(at);
         }
         return clearance;
+    }
+    internal static float ApproachCrosswalkSetback(Vector2 node,Vector2 travel,Vector2 across,
+        CrossingApproaches.Crossing crossing,float lateralCenter,float span,float junctionEdge){
+        var right=new Vector2(travel.y,-travel.x);
+        float lateral=Vector2.Dot(across,right),along=Vector2.Dot(across,travel);
+        if(Mathf.Abs(lateral)<.70f)return 0;
+        var delta=new Vector2(crossing.x,crossing.z)-node;
+        float upstream=-Vector2.Dot(delta,travel);
+        if(upstream< -1||upstream>junctionEdge+8)return 0;
+        float center=Vector2.Dot(delta,right),left=lateralCenter-span*.5f,rightEdge=lateralCenter+span*.5f;
+        float reach=crossing.reach*Mathf.Abs(lateral)+CrosswalkHalf*Mathf.Abs(along);
+        if(center+reach<left||center-reach>rightEdge)return 0;
+        // Project both ends of the painted bar against the near edge of the skew crossing.
+        float skew=along/lateral;
+        float nearEdge=upstream+Mathf.Max((center-left)*skew,(center-rightEdge)*skew);
+        return nearEdge+(CrosswalkHalf+1.22f)/Mathf.Abs(lateral)+.18f;
     }
     internal static float SegmentDistance(Vector2 p,Vector2 a,Vector2 b){
         var d=b-a;float t=d.sqrMagnitude<1e-6f?0:Mathf.Clamp01(Vector2.Dot(p-a,d)/d.sqrMagnitude);
@@ -115,6 +142,7 @@ public sealed class TrafficSignals
                 int control=i;
                 furniture.AddSignal(mast.gameObject,first+i,()=>SetAspect(control,-1));
             }else Part(mast,"Regulatory face",PrimitiveType.Quad,new Vector3(0,2.38f,-.08f),new Vector3(.83f,.83f,1),c.kind==1?regulatory:yieldFace);
+            if(c.unpaintedApproach)continue;
             var dir=Quaternion.Euler(0,c.yaw,0);
             var right=dir*Vector3.right;
             float side=furniture.Map.drivingSide=="left"?-1:1;
@@ -122,20 +150,22 @@ public sealed class TrafficSignals
             // lane using the surveyed mast setback and conform it to both road gradients.
             float verge=Vector3.Dot(new Vector3(c.poleX-c.x,0,c.poleZ-c.z),right)*side;
             float lane=Mathf.Clamp(verge-1.1f,2.35f,3.6f);
-            var at=new Vector3(c.x,0,c.z)+right*(side*lane*.5f);
+            float span=c.HasPaintSpan?c.paintSpan:lane-.18f;
+            var at=new Vector3(c.x,0,c.z)+right*(side*(c.HasPaintSpan?c.paintOffset:lane*.5f));
             at.y=ground.Height(at.x,at.z)-.010f;
             var normal=new Vector3(ground.Height(at.x-.4f,at.z)-ground.Height(at.x+.4f,at.z),.8f,
                 ground.Height(at.x,at.z-.4f)-ground.Height(at.x,at.z+.4f)).normalized;
             dir=Quaternion.LookRotation(Vector3.ProjectOnPlane(dir*Vector3.forward,normal),normal);
             if(c.kind==2){
-                if(!yieldMark)yieldMark=MakeYieldMark();
+                int count=c.HasPaintSpan?Mathf.Max(1,1+Mathf.FloorToInt((span-.32f)/.49f)):5;
+                if(!yieldMarks.TryGetValue(count,out var yieldMark))yieldMarks.Add(count,yieldMark=MakeYieldMark(count));
                 var teeth=new GameObject("Yield line");teeth.transform.SetParent(parent,false);
                 teeth.transform.SetPositionAndRotation(at+Vector3.up*.008f,dir);
                 teeth.AddComponent<MeshFilter>().sharedMesh=yieldMark;
                 var renderer=teeth.AddComponent<MeshRenderer>();renderer.sharedMaterial=white;
                 renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
             }else{
-                var bar=Part(parent,"Stop line",PrimitiveType.Cube,at,new Vector3(lane-.18f,.008f,.29f),white);
+                var bar=Part(parent,"Stop line",PrimitiveType.Cube,at,new Vector3(span,.008f,c.HasPaintSpan ? .36f : .29f),white);
                 bar.transform.rotation=dir;bar.GetComponent<Renderer>().shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
             }
         }
@@ -171,10 +201,10 @@ public sealed class TrafficSignals
             furniture.AddSignPost(root.gameObject,first+i);
         }
     }
-    static Mesh MakeYieldMark(){
-        var vertices=new Vector3[15];var indices=new int[15];
-        for(int i=0;i<5;i++){
-            int j=i*3;float x=(i-2)*.49f;
+    static Mesh MakeYieldMark(int count){
+        var vertices=new Vector3[3*count];var indices=new int[3*count];
+        for(int i=0;i<count;i++){
+            int j=i*3;float x=(i-(count-1)*.5f)*.49f;
             vertices[j]=new Vector3(x-.16f,0,.17f);
             vertices[j+1]=new Vector3(x+.16f,0,.17f);
             vertices[j+2]=new Vector3(x,0,-.27f);
@@ -193,5 +223,5 @@ public sealed class TrafficSignals
         current[i]=aspect;
         for(int j=0;j<3;j++)lenses[i][j].sharedMaterial=j==aspect?lit[j]:unlit[j];
     }
-    public void Dispose(){if(yieldMark)Object.Destroy(yieldMark);foreach(var m in materials)Object.Destroy(m);}
+    public void Dispose(){foreach(var mesh in yieldMarks.Values)Object.Destroy(mesh);foreach(var m in materials)Object.Destroy(m);}
 }

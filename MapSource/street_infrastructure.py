@@ -2,6 +2,7 @@
 import math
 import re
 from collections import defaultdict
+from itertools import combinations
 
 from shapely import prepare, union_all
 from shapely.geometry import LineString, Point
@@ -29,31 +30,113 @@ def lines(geometry):
         yield from lines(part)
 
 
-def edges(roads, kerbs, openings, junctions, query, by_way):
-    # Edge finish follows the proven curb and remains on the road mesh.
+def ramp_edge_openings(query, ways, nodes):
+    """Reserve the actual shared travel strip where a mapped ramp joins another road."""
+    rows = defaultdict(list)
+    ramp_nodes = set()
+    for key,tags,line,width,_ in query:
+        if key not in ways:
+            continue
+        rows[key].append((line,width))
+        refs = ways[key][1]
+        if refs and tags.get("highway","").endswith("_link"):
+            ramp_nodes.update((refs[0],refs[-1]))
+    junctions = defaultdict(dict)
+    for key in rows:
+        tags,refs = ways[key]
+        for i,node in enumerate(refs):
+            if node in ramp_nodes and node in nodes:
+                neighbors = set(refs[max(0,i-1):i]) | set(refs[i+1:i+2])
+                junctions[node][key] = (tags.get("highway","").endswith("_link"),neighbors)
+    cuts = defaultdict(list)
+    for node,incident in junctions.items():
+        if len(set().union(*(adjacent for _,adjacent in incident.values()))) < 3:
+            continue
+        q = Point(nodes[node])
+        strips = {}
+        for key in incident:
+            strips[key] = union_all([line.buffer(width/2, cap_style="flat", quad_segs=2)
+                                     for line,width in rows[key] if line.distance(q) < .02])
+        # A single way may later pass over this ramp. Select only the shared
+        # pavement connected to the actual junction node, at either road's grade.
+        for k1,k2 in combinations(incident,2):
+            if not (incident[k1][0] or incident[k2][0]):
+                continue
+            overlap = strips[k1].intersection(strips[k2])
+            for part in getattr(overlap,"geoms",(overlap,)):
+                if part.geom_type=="Polygon" and part.distance(q)<.02:
+                    cuts[k1].append(part)
+                    cuts[k2].append(part)
+    return {key:union_all(parts) for key,parts in cuts.items()}
+
+
+def _edge_line_plan(tags, width, lanes, left_hand):
+    # 11th ed. MUTCD 3B.09-10. A "trunk" tag alone does not establish an
+    # expressway. Use rural context and daily volume for the rural warrant.
+    kind = tags.get("highway")
+    freeway = kind in ("motorway", "motorway_link")
+    expressway = tags.get("expressway") == "yes"
+    rural = tags.get("rural") == "yes" or tags.get("urban") == "no"
+    volume = str(tags.get("aadt", tags.get("adt", "")))
+    widths = {}
+    for side in ("left", "right"):
+        shoulder = tags.get("shoulder:"+side, tags.get("shoulder"))
+        measured = measured_width(tags.get("shoulder:"+side+":width") or tags.get("shoulder:width"))
+        if measured and shoulder not in ("no", "none", "0") and (shoulder not in ("left","right") or shoulder == side):
+            widths[side] = measured
+    # The motorway width owner already excludes shoulders. Other OSM roads
+    # can include both shoulders in the total mapped width.
+    included = {} if freeway or measured_width(tags.get("width:carriageway")) else widths
+    traveled = width - sum(included.values())
+    rural_warrant = (rural and kind in ARTERIAL and traveled >= 6.096
+                     and volume.isdecimal() and len(volume) <= 9 and int(volume) >= 3000)
+    highway_edges = freeway or expressway or rural_warrant
+    if not highway_edges and (kind not in ARTERIAL or not widths):
+        return
+    if traveled < max(2.4, lanes * 2.5):
+        return
+    direction = travel_direction(tags)
+    for side, sign in (("left", 1), ("right", -1)):
+        if tags.get("parking:"+side, tags.get("parking:both")) in ("lane", "street_side", "on_street", "parallel", "marked"):
+            continue
+        if tags.get("cycleway:"+side,tags.get("cycleway:both",tags.get("cycleway"))) in ("lane", "shared_lane", "share_busway"):
+            continue
+        if not highway_edges and not .55 <= widths.get(side,0.) <= 4.:
+            continue
+        # Keep the full 6-inch stroke inside paved travel width. Color is
+        # relative to legal travel, including ways mapped in reverse.
+        inset = included.get(side, 0.)
+        color = "yellow" if sign == (-direction if left_hand else direction) else "white"
+        yield sign * (width/2 - inset - .0762), color, inset, highway_edges
+
+
+def us_edge_lines(line, width, tags, junctions, surface, *, lanes, left_hand=False, defer_surveyed_shoulders=False, edge_opening=None):
+    for offset, color, _, highway_edges in _edge_line_plan(tags, width, lanes, left_hand):
+        if defer_surveyed_shoulders and not highway_edges and public_road(tags):
+            continue
+        paint = line.offset_curve(offset).buffer(.0762,cap_style="flat").intersection(surface).difference(junctions)
+        if edge_opening is not None:
+            paint = paint.difference(edge_opening)
+        if not paint.is_empty:
+            yield paint, color
+
+
+def edges(roads, kerbs, openings, junctions, query, by_way, *, ramp_openings=None):
+    from street_markings import us_paint_allowed
+    # Kerb finish and surveyed shoulder strips use the final driveway and stall cuts.
     kerb_edge = union_all([kerb.buffer(.28, cap_style="flat") for kerb in kerbs])
     yield "kerb", kerb_edge.intersection(roads).difference(openings)
     for way, tags, line, width, lanes in query:
         own=by_way.get(way)
-        if own is None or own.is_empty or not public_road(tags) or tags["highway"] not in ARTERIAL:
+        if own is None or own.is_empty or not public_road(tags) or not us_paint_allowed(tags):
             continue
-        direction = travel_direction(tags)
-        shoulders = []
-        for side, sign in (("left", 1), ("right", -1)):
-            parking = tags.get("parking:"+side, tags.get("parking:both"))
-            if parking in ("lane", "street_side", "on_street", "parallel", "marked"):
+        for offset, color, inset, highway_edges in _edge_line_plan(tags, width, lanes, False):
+            if highway_edges:
                 continue
-            marked = tags.get("shoulder:"+side, tags.get("shoulder"))
-            measured = measured_width(tags.get("shoulder:"+side+":width") or tags.get("shoulder:width"))
-            if marked in ("yes", "both", side, "paved") and measured and .55 <= measured <= 4:
-                shoulders.append((sign, measured))
-        if width - sum(value for _, value in shoulders) < lanes * 2.85:
-            continue
-        for sign, measured in shoulders:
-            stroke = line.offset_curve(sign * (width * .5 - measured))
-            paint = stroke.buffer(.065, cap_style="flat")
-            yield ("yellow" if sign == direction else "white",
-                   paint.intersection(own).intersection(roads).difference(openings.buffer(measured)).difference(junctions))
+            paint = line.offset_curve(offset).buffer(.0762,cap_style="flat")
+            if ramp_openings and way in ramp_openings:
+                paint=paint.difference(ramp_openings[way])
+            yield color, paint.intersection(own).intersection(roads).difference(openings.buffer(inset)).difference(junctions)
 
 
 def offset(point, along, across, advance=0., lateral=0.):

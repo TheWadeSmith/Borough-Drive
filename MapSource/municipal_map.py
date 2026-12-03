@@ -9,7 +9,10 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from types import SimpleNamespace
 from modern_city import place as modern_city_sites
-from street_markings import dividers
+from street_markings import road_markings
+from street_infrastructure import ramp_edge_openings
+from turn_lane_arrows import mapped_turn_arrows
+from area_country import us_road_markings
 from municipal_water import MunicipalWater
 from urllib.parse import urlencode
 
@@ -412,7 +415,7 @@ def outer_road_plan(config, path, geo, perimeter, core, height, core_tracks, cor
         solve_scope=core_identity.union(outer_identity)
         traffic_scope=solve_scope.intersection(perimeter)
     roads, ways, nodes, lanes, shoulders = (
-        network(road_osm,(lon,lat),scale,solve_scope,config.get("countryCode")=="US")
+        network(road_osm,(lon,lat),scale,solve_scope,us_road_markings(config),left_hand=config.get("drivingSide")=="left")
         if road_osm is not None else ([],{},{},{},{}))
     by_id={road.key:road for road in roads}
     terrain=lambda x,z:float(height(np.asarray(x),np.asarray(z)))
@@ -517,6 +520,7 @@ def prepare_municipal_water(config, path, perimeter, core, local_grid, water, oc
 
 
 def build(c, streets, output, directory, source_boundary, discovered=None, *, water_plan, core_osm=None):
+    us_markings=us_road_markings(c)
     name,geo,url,osm_id=source_boundary
     stage(65,"Rendering the full municipality of "+name)
     directory.mkdir(exist_ok=True)
@@ -548,11 +552,25 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
     road_osm,road_source,render_osm=grade.osm,grade.source,grade.render_osm
     roads_osm,road_ways,road_nodes,road_lanes,road_shoulders=grade.roads,grade.ways,grade.nodes,grade.lanes,grade.shoulders
     road_tracks,road_crossings,road_at=grade.tracks,grade.crossings,grade.road_at
+    ramp_marking_cuts=(ramp_edge_openings(((r.key,r.tags,r.line,r.width,road_lanes[r.key]) for r in roads_osm),
+                                        road_ways,road_nodes) if us_markings else {})
+    turn_arrows={}
     def grade_height(x,z):
         return float(height(np.asarray(x),np.asarray(z)))
     page_road_index=shapely.STRtree([road.footprint for road in roads_osm])
     boundary_roads=[(road.key,road.tags,line,road.width,road_lanes[road.key])
                     for road in roads_osm for line in parts(road.line.intersection(grade.traffic_scope),"LineString") if line.length>.25]
+    outer_crosswalks={}
+    if us_markings and road_osm is not None:
+        from us_crosswalks import mapped_crossings
+        crossing_nodes={n.get("id"):{p.get("k"):p.get("v") for p in n.findall("tag")}
+                        for n in road_osm.iter("node") if n.find("tag") is not None}
+        crossing_sites=list(mapped_crossings(grade.shown,road_ways,road_nodes,crossing_nodes))
+        turn_arrows=mapped_turn_arrows(road_ways,road_nodes,
+            {road.key:(road.width,road_lanes[road.key]) for road in roads_osm},streets.get("drivingSide")=="left",crossing_sites)
+        for crossing in crossing_sites:
+            for key,marks in crossing.paint:
+                outer_crosswalks.setdefault(key,[]).append(marks)
     roadside_archive=RoadsideArchive(directory)
     barriers=mapped_rows(road_ways,road_nodes,grade.outer_identity) if grade.shown else []
     barrier_index=shapely.STRtree([row.source for row in barriers])
@@ -713,6 +731,12 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 road_top(section.intersection(ground_concrete),-.025,road_y,True)
             else:
                 road_top(section,-.025,road_y,concrete_road(road_tags))
+            if key in turn_arrows:
+                for arrow in parts(turn_arrows[key],"Polygon"):
+                    if road.footprint.covers(arrow):
+                        graded(PALE_PAINT,arrow.intersection(section),-.009,road_y)
+            for marks in outer_crosswalks.get(key,()):
+                graded(PALE_PAINT,marks.intersection(section),.002,road_y)
             if road.kind=="bridge":
                 graded(ROAD,section,-BRIDGE_SOFFIT_DEPTH,road_y,down=True)
             if road.kind!="ground":
@@ -744,7 +768,11 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                         for edge in deck_guard_returns(fitted,replaced):
                             groups[WALL].road_edge(edge,
                                 lambda x,z:road_at(key,x,z)-.025,edge_top)
-            for line in parts(road.line.intersection(raw_mask),"LineString"):
+            clipped_axes=list(parts(road.line.intersection(raw_mask),"LineString"))
+            if us_markings and not any(segment.length>=.25 for segment in clipped_axes):
+                # The road's paved flank can enter a page without its centreline.
+                paint_roads.append((key,road.line,width,road_lanes[key],road_tags,section,road_y,-.009,road.line))
+            for line in clipped_axes:
                 if line.length<.25:
                     continue
                 lanes=road_lanes[key]
@@ -752,12 +780,13 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 for end in (line.coords[0],line.coords[-1]):
                     point=tuple(round(v,1) for v in end)
                     road_ends[point]=road_ends.get(point,0)+1
-                if lanes>=2:
-                    paint_roads.append((key,line,width,lanes,road_tags,section,road_y,-.009))
+                if lanes>=2 or us_markings:
+                    paint_roads.append((key,line,width,lanes,road_tags,section,road_y,-.009,road.line if us_markings else line))
                 road_name=road_tags.get("name") or road_tags.get("ref") or "Unnamed road"
                 xy=list(line.coords);roads.append((road_name,width,xy))
                 draw.line([pixel(x,z) for x,z in xy],fill="#d2cbb9",width=max(1,round(width*size[0]/(2*hx))))
-        for props,g in features("transportation"):
+        for props,raw_feature,_ in municipal_features(tile,"transportation",tx,ty,local,mask,clip=not us_markings):
+            g=raw_feature.intersection(mask) if us_markings else raw_feature
             kind=props.get("class")
             if props.get("brunnel")=="tunnel":continue
             if kind not in DRIVE:
@@ -778,7 +807,14 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 continue
             if not raw_mask.is_empty:
                 g=g.intersection(fallback_mask)
-            for line in parts(g,"LineString"):
+            if us_markings:
+                # Vector tiles retain a feature-local axis; their provider may have already
+                # divided a longer OSM way before we receive it.
+                spans=((axis,line) for axis in parts(raw_feature,"LineString")
+                       for line in parts(axis.intersection(fallback_mask),"LineString"))
+            else:
+                spans=((line,line) for line in parts(g,"LineString"))
+            for axis,line in spans:
                 if line.length<1:continue
                 width=DRIVE[kind];roadname=props.get("name","")
                 if labels and not roadname:
@@ -799,7 +835,16 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 tags={**props,"oneway":"yes" if one in (True,1,"1","yes") else "-1" if one in (-1,"-1") else "no"}
                 if not raw_lanes.isdigit() and (tags["oneway"]!="no" or props.get("ramp") or props.get("brunnel")):lanes=0
                 key=f"{tx}/{ty}/{len(roads)}"
-                if lanes>=2:paint_roads.append((key,line,width,lanes,tags,surface,height,.124))
+                if us_markings:
+                    # Vector tiles use class/ramp and often omit explicit one-way state.
+                    # Preserve that distinction so a motorway never gets an opposing line.
+                    tags["highway"] = kind+"_link" if props.get("ramp") in (1, "1", True, "yes") else kind
+                    if one is None:
+                        tags.pop("oneway",None)
+                    else:
+                        tags["oneway"]=str(one).lower()
+                if lanes>=2 or us_markings:
+                    paint_roads.append((key,line,width,lanes,tags,surface,height,.124,axis))
                 road_query.append((key,{"highway":"residential" if kind=="minor" else kind},line,width,0))
                 fallback_pavement.append((surface,concrete_road(props)))
                 xy=list(line.coords);roads.append((roadname or "Unnamed road",width,xy))
@@ -808,10 +853,18 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         left_hand=streets.get("drivingSide")=="left"
         lines=[rec[2] for rec in road_query]
         road_index=shapely.STRtree(lines)
-        for key,line,width,lanes,tags,surface,road_y,paint_offset in paint_roads:
+        paint_jobs={}
+        for key,line,width,lanes,tags,surface,road_y,paint_offset,axis in paint_roads:
+            # A bent road may enter a page more than once. Paint its full axis
+            # once after collecting all local cuts and visible surface components.
+            owner=id(axis)
+            if owner not in paint_jobs:
+                paint_jobs[owner]=SimpleNamespace(key=key,axis=axis,width=width,lanes=lanes,tags=tags,
+                    road_y=road_y,offset=paint_offset,cuts=[junctions],surfaces={})
+            job=paint_jobs[owner]
+            job.surfaces[id(surface)]=surface
             # Tiles can keep an arterial continuous at a side-street junction.
             # Leave shared endpoints of a continuous, two-segment road painted.
-            cuts=[junctions]
             for other_idx in road_index.query(line,predicate="intersects"):
                 other=lines[other_idx]
                 if other is line:continue
@@ -820,9 +873,13 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                         continue
                     d1=line.project(hit);d2=other.project(hit)
                     if min(d1,line.length-d1)>.25 or min(d2,other.length-d2)>.25:
-                        cuts.append(hit.buffer(8.8,quad_segs=4))
-            for marks,dashed in dividers(line,width,lanes,tags,left_hand,shapely.union_all(cuts),surface):
-                graded(PALE_PAINT if dashed or left_hand else YELLOW_PAINT,marks,paint_offset,road_y)
+                        job.cuts.append(hit.buffer(8.8,quad_segs=4))
+        for job in paint_jobs.values():
+            surfaces=list(job.surfaces.values())
+            surface=surfaces[0] if len(surfaces)==1 else shapely.union_all(surfaces)
+            for marks,color in road_markings(job.axis,job.width,job.lanes,job.tags,left_hand,shapely.union_all(job.cuts),surface,
+                                              us=us_markings,edge_opening=ramp_marking_cuts.get(job.key)):
+                graded(PALE_PAINT if color=="white" else YELLOW_PAINT,marks,job.offset,job.road_y)
         for props,outline,_ in municipal_features(tile,"building",tx,ty,local,mask,clip=False):
             for footprint in parts(outline,"Polygon"):
                 top,roof,raised_base=outer_building_span(props,footprint,height)
