@@ -183,7 +183,8 @@ class Cover:
         nir=self.nir[j:l,i:k]
         plants=(g>r*1.065)&(g>=b*1.05)&(g>45)&(nir>110)&(nir-r>.30*(nir+r+1))
         traced=self.contour(plants,self.x+i*self.dx,self.z-j*self.dz,self.dx,self.dz)
-        return traced.intersection(footprint)
+        # A mixed footprint intersected with an empty raster trace can fail in GEOS.
+        return traced if traced.is_empty else traced.intersection(footprint)
 
     def exposed_play_surface(self, footprint):
         """Trace distinct exposed tan cover inside a mapped play area; its material is unspecified."""
@@ -202,7 +203,7 @@ class Cover:
         if np.count_nonzero(warm&bare)<3:
             return Polygon()
         traced=self.contour(warm&bare,self.x+i*self.dx,self.z-j*self.dz,self.dx,self.dz)
-        return traced.intersection(footprint)
+        return traced if traced.is_empty else traced.intersection(footprint)
 
     def crown_peaks(self,surface,ground):
         """A green patch must also stand above ground in the independent surface survey."""

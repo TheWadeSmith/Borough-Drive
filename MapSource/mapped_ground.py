@@ -178,7 +178,7 @@ def shared_lawn_edge(lawn, infill, soil, excluded, pieces):
         return LineString()
     possible=infill.boundary.intersection(soil.boundary)
     if not excluded.is_empty:
-        possible=possible.difference(excluded)
+        possible=area_difference(possible,excluded)
     lines=pieces(possible,"LineString")
     if not lines:
         return LineString()
@@ -260,19 +260,33 @@ def galleria_apron_join(ways, origin, scale, remaining, protected):
         return Polygon(), Polygon()
     edge = LineString([((lon-origin[0])*scale[0], (lat-origin[1])*scale[1])
                        for lon,lat in GALLERIA_APRON_JOIN])
-    exposed = remaining.intersection(edge.buffer(1.20, cap_style="flat")).buffer(0)
+    exposed = area_intersection(remaining,edge.buffer(1.20, cap_style="flat")).buffer(0)
     for mask in protected:
         if not exposed.disjoint(mask):
             exposed = exposed.difference(mask)
     # Looking along the trace from west to east, gray pavers are on the
     # left and the red brick walk is on the right.
     gray = exposed.intersection(edge.buffer(1.20, single_sided=True))
-    brick = exposed.intersection(edge.buffer(-1.20, single_sided=True)).difference(gray)
+    brick = area_difference(exposed.intersection(edge.buffer(-1.20, single_sided=True)),gray)
     return gray, brick
 
 
+def area_intersection(left, right):
+    # GEOS can reject an empty operand paired with a mixed collection.
+    return Polygon() if left.is_empty or right.is_empty else left.intersection(right)
+
+
+def area_difference(surface, mask):
+    if surface.is_empty:
+        return surface
+    return surface.difference(mask)
+
+
 def clip_walk_pavement(pavement, walks, buildings, surveyed):
-    return pavement.intersection(walks).difference(buildings).difference(surveyed) if walks.area>0 else Polygon()
+    if pavement.is_empty or walks.area<=0:
+        return Polygon()
+    clipped=area_intersection(pavement,walks)
+    return area_difference(area_difference(clipped,buildings),surveyed)
 
 
 def protected_surfaces(ground_masks, lawn_masks, water, pieces):
@@ -290,11 +304,11 @@ def lawn_margins(remaining, public_open, surveyed_grass, protected, cover):
     # Park boundaries can follow a path through a continuous lawn. Require both
     # a nearby surveyed grass edge and current four-band plant returns beyond it.
     if not public_open.is_empty and not surveyed_grass.is_empty:
-        fringe=remaining.intersection(public_open.buffer(10))
+        fringe=area_intersection(remaining,public_open.buffer(10))
         if not fringe.is_empty:
             seed=surveyed_grass.intersection(fringe.envelope.buffer(8))
-            scope=union_all([scope,fringe.intersection(seed.buffer(8))],grid_size=.025)
-    eligible=remaining.intersection(scope).difference(protected)
+            scope=union_all([scope,area_intersection(fringe,seed.buffer(8))],grid_size=.025)
+    eligible=area_difference(area_intersection(remaining,scope),protected)
     return cover.lawn_growth(eligible)
 
 
@@ -302,9 +316,11 @@ def fountain_apron(remaining, public_open, basins, impervious, protected, cover)
     """Recover exposed hardscape beside mapped park basins using survey and imagery."""
     if cover.rgb is None or cover.nir is None or public_open.is_empty or remaining.is_empty:
         return Polygon()
-    corridor=basins.buffer(10).intersection(public_open).intersection(remaining)
-    evidence=corridor.intersection(impervious).difference(protected)
-    return cover.path_surface(evidence,verify_mineral=True).intersection(evidence)
+    corridor=area_intersection(basins.buffer(10),public_open)
+    corridor=area_intersection(corridor,remaining)
+    evidence=area_difference(area_intersection(corridor,impervious),protected)
+    sampled=cover.path_surface(evidence,verify_mineral=True)
+    return area_intersection(sampled,evidence)
 
 
 def fountain_apron_fringe(remaining, apron, public_open, basins, impervious, water, protected, cover):
@@ -360,12 +376,12 @@ def frontage_hardscape(remaining, measured_walk, impervious, cover):
     """Finish corroborated hard margins without tagging them as sidewalk or a specific paving material."""
     if remaining.is_empty or measured_walk.is_empty or impervious.is_empty or cover.rgb is None:
         return Polygon()
-    margin=remaining.intersection(measured_walk.buffer(1.30)).intersection(impervious)
+    margin=area_intersection(area_intersection(remaining,measured_walk.buffer(1.30)),impervious)
     if margin.is_empty:
         return Polygon()
     # Widen only the sample window at coarse NAIP spacing. Geometry remains in the supported margin.
     sampled=cover.path_surface(margin.buffer(.72),max_spacing=2.5)
-    return margin.intersection(sampled)
+    return area_intersection(margin,sampled)
 
 
 def select_broom_basis(evidence,kind,slab):

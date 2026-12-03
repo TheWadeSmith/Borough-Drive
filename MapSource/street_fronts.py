@@ -6,7 +6,7 @@ from functools import cache, partial
 from shapely import (coverage_is_valid, geos_version, get_coordinate_dimension, get_parts, get_precision,
                      get_srid, get_type_id)
 from shapely.errors import GEOSException
-from shapely.geometry import LineString, Point, Polygon, box
+from shapely.geometry import GeometryCollection, LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.prepared import prep
 from shapely.strtree import STRtree
@@ -177,6 +177,64 @@ def entry_surface_coverage(pavement, margin, survey_paths, rendered):
         if surveyed_frontage and cut_margin is not None and not remainder.is_empty:
             remainder = cut_margin(remainder)
         return remainder.is_empty or (survey_paths.covers(remainder) and rendered.covers(remainder))
+
+    return supports
+
+
+def inferred_entry_surface_coverage(pavement, margin, survey_paths, rendered):
+    """Check a new inferred approach against nearby, original walking surfaces."""
+    @cache
+    def prepare_mask(name):
+        surface = {"pavement": pavement, "margin": margin, "survey": survey_paths, "rendered": rendered}[name]
+        parts = _entry_mask_parts(surface)
+        if parts is None:
+            return None
+        if surface.geom_type == "Polygon":
+            parts = (surface,)
+        # Lines and points cannot supply walking area. Keep the original
+        # polygon coordinates, precision, and component order for subtraction.
+        polygons = [part for part in parts if part.geom_type == "Polygon" and not part.is_empty]
+        return surface.geom_type, STRtree(polygons)
+
+    def subset(mask, approach):
+        kind, index = mask
+        hits = index.query(approach, predicate="intersects")
+        if not len(hits):
+            return Polygon()
+        if len(hits) == 1:
+            return index.geometries[hits[0]]
+        polygons = index.geometries[sorted(hits)]
+        return GeometryCollection(polygons) if kind == "GeometryCollection" else MultiPolygon(polygons)
+
+    def supports(approach, surveyed_frontage=False):
+        try:
+            if (approach.geom_type != "Polygon" or approach.is_empty or not approach.is_valid
+                    or not _floating_entry_geometry(approach)):
+                return False
+            primary = prepare_mask("pavement")
+            if primary is None:
+                return False
+            remainder = approach.difference(subset(primary, approach))
+            if remainder.is_empty:
+                return True
+            if surveyed_frontage and margin is not None:
+                extension = prepare_mask("margin")
+                if extension is None:
+                    return False
+                remainder = remainder.difference(subset(extension, remainder))
+                if remainder.is_empty:
+                    return True
+            # Both authoritative masks must cover all residual geometry. A
+            # traced path or rendered slab by itself is insufficient.
+            for name in ("survey", "rendered"):
+                mask = prepare_mask(name)
+                if mask is None or not subset(mask, remainder).covers(remainder):
+                    return False
+            return True
+        except GEOSException:
+            # The new inferred lane can withhold a doorway when coverage at
+            # a difficult boundary is indeterminate.
+            return False
 
     return supports
 

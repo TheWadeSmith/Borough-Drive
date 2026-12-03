@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.36",
+      "title": "Create Area ground coverage repair",
+      "notes": [
+        "Create Area handles empty ground survey and imagery results while fitting lawns, sidewalks and paved frontages.",
+        "Inferred building entrances check nearby pavement to avoid repeated whole-map calculations.",
+        "Show details includes the worker source location when an area build fails."
+      ]
+    },
+    {
       "version": "1.23.35",
       "title": "Create Area generation, loading and building fronts",
       "notes": [

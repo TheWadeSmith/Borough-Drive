@@ -372,7 +372,7 @@ from cape_planimetrics import Survey as CapeSurvey
 cape=CapeSurvey(source,ORIGIN,SCALE,VIEW)
 from residential_pavement import Pavement
 lot_pavement=Pavement(source,ORIGIN,SCALE,VIEW,bool(custom))
-from mapped_ground import GroundSurfaces,draw_surfaces,protected_surfaces,clip_walk_pavement,frontage_hardscape,lawn_margins,fountain_apron,fountain_apron_fringe,galleria_planting_bed,shared_lawn_edge,emit_shared_lawn_edge,galleria_apron_join
+from mapped_ground import GroundSurfaces,draw_surfaces,protected_surfaces,clip_walk_pavement,area_intersection,area_difference,frontage_hardscape,lawn_margins,fountain_apron,fountain_apron_fringe,galleria_planting_bed,shared_lawn_edge,emit_shared_lawn_edge,galleria_apron_join
 from park_trails import pedestrian_openings
 gate_widths = pedestrian_openings(ways,nodes,node_tags) if custom else {}
 surveys=GroundSurfaces(cape,lot_pavement,all_polys if custom else (),ways if custom else {},nodes,VIEW,roads,gate_widths)
@@ -869,13 +869,13 @@ if custom:
                      mapped_grass,cape.lawn,state_cover.grass):
             if not reviewed_bed.disjoint(mask):
                 reviewed_bed=reviewed_bed.difference(mask)
-        reviewed_bed=union_all([reviewed_bed.intersection(lawn),reviewed_bed.intersection(remaining)])
+        reviewed_bed=union_all([area_intersection(reviewed_bed,lawn),area_intersection(reviewed_bed,remaining)])
         if not reviewed_bed.is_empty:
             # Each owner is cut independently against the same reviewed bed.
             with ThreadPoolExecutor(max_workers=1) as worker:
-                soil=worker.submit(remaining.difference,reviewed_bed)
-                lawn=lawn.difference(reviewed_bed)
-                lawn_infill=lawn_infill.difference(reviewed_bed)
+                soil=worker.submit(area_difference,remaining,reviewed_bed)
+                lawn=area_difference(lawn,reviewed_bed)
+                lawn_infill=area_difference(lawn_infill,reviewed_bed)
                 remaining=soil.result()
     # Give mapped and reviewed finishes the first claim on their footprints.
     if not rendered_apron.is_empty:
@@ -948,7 +948,7 @@ from street_carpentry import byerly_upper
 from building_evidence import matched as match_evidence, LOWER_REGENT, QUADRANT, LISTINGS
 from roof_heights import Heights, fallback_options, measured_training_height
 from street_fronts import (Frontages, delmonico_porch, entry_surface_coverage,
-                           fit_shop_grade, RETAIL_RECESS_DEPTH, SHOP_THRESHOLD)
+                           inferred_entry_surface_coverage, fit_shop_grade, RETAIL_RECESS_DEPTH, SHOP_THRESHOLD)
 from facade_records import FacadeSurvey, address_key, landmark_for, surface as survey_surface
 from facade_learning import context as facade_context, shadow_material
 from shapely.strtree import STRtree
@@ -964,6 +964,8 @@ from residential_approach import SetbackApproaches, setback_owner
 
 rendered_entry_approach=entry_surface_coverage(pavement,classified_frontage if custom else None,
                                                 surveys.paths,survey_surfaces)
+inferred_entry_approach=inferred_entry_surface_coverage(pavement,classified_frontage if custom else None,
+                                                        surveys.paths,survey_surfaces)
 
 def addressed_entry_grade(edge,axis,*,continuous=False,surveyed_frontage=False):
     """Fit a shallow, locally level threshold to a verified pedestrian approach."""
@@ -2505,7 +2507,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                 blank=any(t.get(k)=="no" for k in ("building:windows","windows")),
                 ground=ground.height,datum=structure_ground,
                 face_top=lambda e:house_roof.wall_height(*e) if house_roof else wall_top,
-                supports=partial(rendered_entry_approach,surveyed_frontage=False),blocked=step_blocked,owner="house joinery",setback=fit_yard,
+                supports=inferred_entry_approach,blocked=step_blocked,owner="house joinery",setback=fit_yard,
                 reuse_setback=reuse_setback if not setback_exclusion else None)
             record.setdefault("frontageRecovery",[]).append(house_assessment)
         garage_id=house_front(joinery_edges,entrances,wall_top,floors,color,ground,group,reference_face,driveways,frontages.roads,lot_pavement,panel[0] if panel else None,house_roof,unsplit_faces,garage_entries,
@@ -2920,7 +2922,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                 known_entries=entrances,protected=protected,authored_entry=explicit_owner,
                 blank=any(t.get(k)=="no" for k in ("building:windows","windows")),
                 ground=ground.height,datum=structure_ground,face_top=recovery_top,
-                supports=partial(rendered_entry_approach,surveyed_frontage=True),blocked=step_blocked,
+                supports=partial(inferred_entry_approach,surveyed_frontage=True),blocked=step_blocked,
                 owner="ordinary ground frontage",preferred=window_face or inferred_front,stock_height=wall_top)
             assessed_edge=frontage_recovery["edge"]
             if assessed_edge==window_face and window_face:
