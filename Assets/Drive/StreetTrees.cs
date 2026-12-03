@@ -25,6 +25,10 @@ static class StreetTrees
             var random=new System.Random(Mathf.RoundToInt(center.x*151+center.z*327));
             float Rand()=> (float)random.NextDouble();
             bool fine=name.Contains(" fine [");
+            if(distant && !pine && !shrub){
+                DistantBroadleaf(bounds,fine,random,verts,uv,norm,colors,indices);
+                continue;
+            }
             var lean=new Vector3(Rand()-.5f,0,Rand()-.5f)*radius*.45f;
             var treeTint=Color.Lerp(new Color(.64f,.76f,.55f),new Color(.97f,1,.81f),Rand());
             int rings=regionalPine?(distant?5:6):distant?(pine?3:2):shrub?2:pine?5:4;
@@ -93,6 +97,57 @@ static class StreetTrees
         }
         var mesh=new Mesh{name=name,indexFormat=verts.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};
         mesh.SetVertices(verts);mesh.SetNormals(norm);mesh.SetUVs(0,uv);mesh.SetColors(colors);mesh.SetTriangles(indices,0);mesh.RecalculateBounds();return mesh;
+    }
+
+    static void DistantBroadleaf(Bounds bounds,bool fine,System.Random random,List<Vector3> verts,List<Vector2> uv,
+                                 List<Vector3> norm,List<Color32> colors,List<int> indices)
+    {
+        var center=bounds.center;
+        var extent=bounds.extents;
+        float Rand()=> (float)random.NextDouble();
+        float phase=Rand()*2*Mathf.PI;
+        var tint=Color.Lerp(new Color(.64f,.76f,.55f),new Color(.97f,1,.81f),Rand());
+
+        Vector3 At(Vector3 offset,float height){
+            float horizontal=Mathf.Max(1,Mathf.Sqrt(offset.x*offset.x+offset.z*offset.z));
+            return center+new Vector3(extent.x*offset.x/horizontal,
+                                      extent.y*(2*Mathf.Clamp(height,0,1)-1),
+                                      extent.z*offset.z/horizontal);
+        }
+
+        // Spend the existing ten quads across the height of the crown.
+        // Adjacent sprays turn and tilt independently, overlapping in projection
+        // without leaving the gap across the middle of two flat whorls.
+        for(int spray=0;spray<10;spray++){
+            float tier=(spray*3%10)/9f;
+            float height=.22f+.56f*tier+(Rand()-.5f)*.08f;
+            float heading=phase+spray*2.399963f+(Rand()-.5f)*.26f;
+            var radial=new Vector3(Mathf.Cos(heading),0,Mathf.Sin(heading));
+            float fullness=Mathf.Sin(Mathf.PI*tier);
+            float reach=.14f+.29f*fullness+.08f*Rand();
+            float width=(.54f+.25f*fullness)*(.89f+.22f*Rand());
+            float tilt=(Rand()-.5f)*.23f;
+            var wing=Vector3.Cross(Vector3.up,radial)*width;
+            var bottom=radial*(reach*.60f);
+            var top=radial*(reach+.16f);
+            float span=.19f+.07f*Rand();
+            int k=verts.Count;
+            verts.Add(At(bottom-wing*.72f,height-span-tilt));
+            verts.Add(At(bottom+wing*.72f,height-span+tilt));
+            verts.Add(At(top-wing,height+span-tilt));
+            verts.Add(At(top+wing,height+span+tilt));
+            float u0=.002f,u1=.498f;
+            if(spray%2==0)(u0,u1)=(u1,u0);
+            uv.Add(new Vector2(u0,.10f));uv.Add(new Vector2(u1,.10f));
+            uv.Add(new Vector2(u0,fine?.93f:.87f));uv.Add(new Vector2(u1,fine?.93f:.87f));
+            var normal=(radial+Vector3.up*.88f).normalized;
+            var shade=tint*Mathf.Lerp(.78f,1.03f,tier*.65f+Rand()*.35f);
+            for(int i=0;i<4;i++){
+                norm.Add(normal);colors.Add(shade);
+            }
+            indices.Add(k);indices.Add(k+1);indices.Add(k+3);
+            indices.Add(k);indices.Add(k+3);indices.Add(k+2);
+        }
     }
 
     static void Broadleaf(Bounds bounds,bool fine,List<Vector3> verts,List<Vector2> uv,

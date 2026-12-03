@@ -132,6 +132,35 @@ def merge_city_trails(survey,records,roads,water,buildings,view):
         survey.hard=union_all([survey.hard,*added],grid_size=.025)
         survey.sources["PhiladelphiaParkTrailM2"]=round(union_all(added).area)
 
+# East planting area at Galleria Fountain. The city Galleria promenade plan,
+# sheet 11, identifies the existing planting area and retained brick wall.
+# The boundary follows the inside edges in Maryland iMAP three-inch 2025 imagery.
+# https://cityoffrederick.granicus.com/MetaViewer.php?event_id=5625&meta_id=183994&view_id=12#page=11
+# https://mdgeodata.md.gov/imagery/rest/services/ThreeInch/MD_ThreeInchImagery/ImageServer
+GALLERIA_EAST_BED = (
+    (-77.40631062, 39.41245508), (-77.40628653, 39.41246472), (-77.40625995, 39.41247501),
+    (-77.40623006, 39.41248852), (-77.40620182, 39.41250267), (-77.40617192, 39.41251553),
+    (-77.40613953, 39.41252775), (-77.40610548, 39.41253739), (-77.40607558, 39.41254061),
+    (-77.40603986, 39.41254125), (-77.40599751, 39.41254125), (-77.40595266, 39.41254061),
+    (-77.40590199, 39.41253804), (-77.40590781, 39.41251489), (-77.40591113, 39.41249752),
+    (-77.40591362, 39.41248273), (-77.40591694, 39.41247244), (-77.40593605, 39.41247759),
+    (-77.40595764, 39.41248402), (-77.4059809, 39.41249238), (-77.40600747, 39.41250009),
+    (-77.40603405, 39.41250588), (-77.40606063, 39.41250974), (-77.40608471, 39.41250974),
+    (-77.40611378, 39.41250653), (-77.40614036, 39.41250074), (-77.40616527, 39.41249302),
+    (-77.40619019, 39.41248337), (-77.40621926, 39.41246923), (-77.40624667, 39.41245765),
+    (-77.40627158, 39.41244736), (-77.40628819, 39.41244286), (-77.40629816, 39.41244414),
+    (-77.40630563, 39.412448),
+)
+
+
+def galleria_planting_bed(ways, origin, scale, view):
+    fountain=ways.get("437671824")
+    if not fountain or fountain[0].get("amenity")!="fountain":
+        return Polygon()
+    return Polygon([((lon-origin[0])*scale[0], (lat-origin[1])*scale[1])
+                    for lon,lat in GALLERIA_EAST_BED]).intersection(view)
+
+
 def lawn_margins(remaining, public_open, surveyed_grass, protected, cover):
     """Classify credible low vegetation without enlarging a remotely sensed footprint."""
     if remaining.is_empty or cover.rgb is None or (public_open.is_empty and surveyed_grass.is_empty):

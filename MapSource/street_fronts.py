@@ -2,9 +2,11 @@
 import opening_clearance as clearance
 import math
 from dataclasses import dataclass
+from functools import partial
 from shapely.geometry import Point, LineString, Polygon
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
+from street_carpentry import Elevation
 from wall_surfaces import wall_local_uv
 
 
@@ -98,6 +100,53 @@ def fit_shop_grade(edge, doors, signs, ground, walk, datum, shell, upper_parts):
     return ShopGrade(level,height,recess_head,owner,upper_edge,cut)
 
 
+def graded_doorway(kit, left, right, sill, ceiling, commercial):
+    """Dress the clear area below the existing fascia. Return the masonry start."""
+    leaf_head = sill + 2.10
+    if ceiling < leaf_head + .09:
+        return None
+
+    # The threshold owns collision. The entrance is a painted frame and
+    # recessed leaf, with a short light only where there is room above the head.
+    block = kit.block
+    kit.closed_blocks = False
+    jamb = min(.045, (right-left)*.12)
+    frame = ((91,96,92) if commercial else (161,155,139),0)
+    casing = ((116,119,112) if commercial else (186,179,159),0)
+    leaf = ((85,69,53) if commercial else (62,78,74),0)
+    panel = ((68,55,44) if commercial else (49,65,62),0)
+    glass = ((52,70,70),23)
+
+    rail_top = leaf_head + .075
+    glazed = ceiling - rail_top >= .23
+    head = min(ceiling, sill + 2.62) if glazed else rail_top
+    inside_l, inside_r = left+jamb, right-jamb
+    block(left,inside_l,sill,head,-.36,.015,frame)
+    block(inside_r,right,sill,head,-.36,.015,frame)
+    block(left,right,head-.035,head,-.047,.044,casing)
+    block(inside_l,inside_r,leaf_head,rail_top if glazed else head-.035,-.33,-.035,frame)
+    if glazed:
+        block(inside_l,inside_r,rail_top,head-.035,-.265,-.225,glass)
+
+    # A single timber leaf. The glass and panel occupy the two recessed
+    # fields between proud stiles and rails.
+    l, r = inside_l+.009, inside_r-.009
+    stile = min(.105, (r-l)*.22)
+    inner_l, inner_r = l+stile, r-stile
+    block(l,r,sill+.025,leaf_head,-.30,-.225,leaf)
+    block(l,inner_l,sill+.025,leaf_head,-.225,-.177,leaf)
+    block(inner_r,r,sill+.025,leaf_head,-.225,-.177,leaf)
+    for lo,hi in ((.025,.20),(.87,1.10),(1.87,2.10)):
+        block(inner_l,inner_r,sill+lo,sill+hi,-.225,-.177,leaf)
+    block(inner_l,inner_r,sill+.20,sill+.87,-.225,-.214,panel)
+    block(inner_l,inner_r,sill+1.10,sill+1.87,-.225,-.206,glass)
+    handle = r-stile*.52
+    plate = ((135,120,91),0)
+    block(handle-.022,handle+.022,sill+.93,sill+1.06,-.177,-.159,plate)
+    block(handle-.049,handle+.016,sill+.995,sill+1.026,-.159,-.116,plate)
+    return head
+
+
 class Frontages:
     def __init__(self, buildings, roads):
         self.solids=STRtree([p for _,_,p in buildings])
@@ -128,7 +177,7 @@ class Frontages:
         return False,party
 
     def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=(),*,infer_ground_windows=True,wall_finish=None,
-              shop_grades=None,ground=None,inferred_front=None,inferred_entry=None,absolute_face=None):
+              shop_grades=None,ground=None,inferred_front=None,inferred_entry=None,absolute_face=None,edge_face=None,wall_datum=None):
         ring=list(orient(poly,1).exterior.coords)
         if landmark in ("citizens","square","acnb","jeweler"):
             ring=list(orient(poly.simplify(.17,preserve_topology=True),1).exterior.coords)
@@ -149,34 +198,41 @@ class Frontages:
             self.edges+=1
             fit=shop_grades.get((a,b)) if shop_grades else None
             emit=fit.absolute_face(face,ground) if fit else face
+            if edge_face is not None:
+                emit=edge_face((a,b),emit)
             g=group("Architectural relief",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
             def vertex(u,y,d):return (a[0]+dx*u+nx*d,y,a[1]+dz*u+nz*d)
-            def panel(points,col,material=0,uvs=None,mesh=None):
+            def panel(points,col,material=0,uvs=None,mesh=None,*,datum=None):
                 # A clockwise elevation faces the street. Triangulate convex panels only.
                 verts=[vertex(*pt) for pt in points]
-                emit(g if mesh is None else mesh,verts,uvs if uvs is not None else [(u,y) for u,y,d in points],col,material,[v for i in range(1,len(verts)-1) for v in (0,i,i+1)])
-            def box(l,r,lo,hi,d,col,back=.008,material=0,*,field=None,mesh=None):
+                emitter=emit
+                if datum is not None:
+                    verts=[(x,y+datum,z) for x,y,z in verts]
+                    emitter=absolute_face
+                emitter(g if mesh is None else mesh,verts,uvs if uvs is not None else [(u,y) for u,y,d in points],col,material,[v for i in range(1,len(verts)-1) for v in (0,i,i+1)])
+            def box(l,r,lo,hi,d,col,back=.008,material=0,*,field=None,mesh=None,datum=None):
                 if hi<=lo or r<=l:return
                 front=[(l,lo,d),(l,hi,d),(r,hi,d),(r,lo,d)]
                 top=[(l,hi,d),(l,hi,back),(r,hi,back),(r,hi,d)]
                 left=[(l,lo,back),(l,hi,back),(l,hi,d),(l,lo,d)]
                 right=[(r,lo,d),(r,hi,d),(r,hi,back),(r,lo,back)]
                 bottom=[(l,lo,back),(l,lo,d),(r,lo,d),(r,lo,back)]
+                draw=panel if datum is None else partial(panel,datum=datum)
                 if field is not None:
                     mesh,tint,mode=field
                     for points,direction in ((front,(0,0)),(top,(0,1)),(left,(-1,0)),
                                              (right,(1,0)),(bottom,(0,-1))):
                         uv=wall_local_uv(points,(a,b),d,unfold=direction)
-                        panel(points,tint,mode,uv,mesh)
+                        draw(points,tint,mode,uv,mesh)
                     return
-                panel(front,col,material,mesh=mesh)
+                draw(front,col,material,mesh=mesh)
                 shade=tuple(round(v*.78) for v in col)
                 wrap=material if material>=64 else 0
                 inset=abs(d-back) if wrap else 0
-                panel(top,col,wrap,[(l,hi),(l,hi+inset),(r,hi+inset),(r,hi)],mesh=mesh)
-                panel(left,shade,wrap,[(l-inset,lo),(l-inset,hi),(l,hi),(l,lo)],mesh=mesh)
-                panel(right,shade,wrap,[(r,lo),(r,hi),(r+inset,hi),(r+inset,lo)],mesh=mesh)
-                panel(bottom,shade,wrap,[(l,lo-inset),(l,lo),(r,lo),(r,lo-inset)],mesh=mesh)
+                draw(top,col,wrap,[(l,hi),(l,hi+inset),(r,hi+inset),(r,hi)],mesh=mesh)
+                draw(left,shade,wrap,[(l-inset,lo),(l-inset,hi),(l,hi),(l,lo)],mesh=mesh)
+                draw(right,shade,wrap,[(r,lo),(r,hi),(r+inset,hi),(r+inset,lo)],mesh=mesh)
+                draw(bottom,shade,wrap,[(l,lo-inset),(l,lo),(r,lo),(r,lo-inset)],mesh=mesh)
             def arch(center,half,lo,spring,d,col,material=0):
                 points=[(center-half,lo,d)]
                 for i in range(13):
@@ -355,11 +411,11 @@ class Frontages:
                     stop=(u+portals[i+1])*.5 if i+1<len(portals) else length-.08
                     left,right=max(start,u-half),min(stop,u+half)
                     if right<=left:continue
-                    bays.append((start,left,False));bays.append((left,right,True));start=right
-                bays.append((start,length-.08,False))
+                    bays.append((start,left,None));bays.append((left,right,u));start=right
+                bays.append((start,length-.08,None))
                 if (a,b) not in display_fronts:
-                    for l,r,isdoor in bays:
-                        if isdoor:clearance.reserve((a,b),"entrance",l,r,.10,top-.29)
+                    for l,r,portal in bays:
+                        if portal is not None:clearance.reserve((a,b),"entrance",l,r,.10,top-.29)
                 trimcol=(135,91,75) if hanover else (83,87,87) if hotel or kind==2 else trim
                 plinth=(93,97,94) if kind==2 or hotel else tuple(round(v*.75) for v in color)
                 cladding=64+kind if kind in (1,3,10,13) and not hotel else 0
@@ -372,11 +428,12 @@ class Frontages:
                     else:
                         field=(g,*wall_finish)
 
-                def wall_box(l,r,lo,hi,d,tint,material):
-                    box(l,r,lo,hi,d,tint,back=-.36,material=material,field=field)
+                def wall_box(l,r,lo,hi,d,tint,material,*,datum=None):
+                    box(l,r,lo,hi,d,tint,back=-.36,material=material,field=field,datum=datum)
                 wall_box(.01,length-.01,top-.24,top,.14,wall_tint,cladding)
                 if (a,b) in display_fronts:bays=[]
-                for left,right,door in bays:
+                for left,right,portal in bays:
+                    door=portal is not None
                     if right-left<.12:continue
                     n=1 if door else max(1,round((right-left)/(3.2 if retail else 2.6)))
                     for j in range(n):
@@ -387,15 +444,22 @@ class Frontages:
                         wall_box(r-pier,r,.10,top-.16,.08,wall_tint,cladding)
                         l+=pier;r-=pier
                         if door and local_sills:
-                            from street_carpentry import Elevation
                             kit=Elevation((a,b),group,absolute_face)
-                            sill=local_sills[portals[0]]
+                            sill=local_sills[portal]
                             kit.detail_layer="Inferred entrance threshold"
                             kit.collision=True
                             kit.closed_blocks=True
                             kit.block(l,r,sill-.20,sill,-.36,.24,(plinth,0))
                             kit.collision=False
                             kit.detail_layer="Architectural relief"
+                            datum=wall_datum
+                            if datum is not None and top-.19>=2.82:
+                                head=graded_doorway(kit,l,r,sill,datum+top-.32,retail or hotel)
+                                if head is not None:
+                                    # Match the piers' field and UV phase. The top
+                                    # seats 5 cm inside the opaque fascia.
+                                    wall_box(l,r,head-datum,top-.19,.08,wall_tint,cladding,datum=datum)
+                                    continue
                             kit.block(l,r,sill,sill+2.18,-.35,-.25,(metal,0))
                             kit.block(l+.035,r-.035,sill+.025,sill+2.10,-.25,-.19,((85,69,53),0))
                             kit.block(l+.09,r-.09,sill+1.05,sill+1.85,-.19,-.15,((52,70,70),23))

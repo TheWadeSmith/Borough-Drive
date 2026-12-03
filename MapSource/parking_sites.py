@@ -6,7 +6,8 @@ from functools import lru_cache
 import numpy as np
 from shapely.geometry import Point,LineString,Polygon,MultiPolygon,MultiPoint
 from shapely.ops import unary_union,nearest_points,substring
-from shapely import affinity, get_coordinates
+from shapely import affinity, covers, get_coordinate_dimension, get_coordinates, get_parts, get_precision, intersects
+from shapely.errors import GEOSException
 from shapely.strtree import STRtree
 from parking_sources import collect
 from fuel_station_evidence import (
@@ -254,6 +255,72 @@ def entry_line(entry):
 
 def local_shapes(index, region):
     return join(index.geometries[index.query(region, predicate="intersects")])
+
+
+class MarkedLotArea:
+    # The local overlay cuts edges before differencing them. Use a conservative
+    # band around those edges for double-precision district coordinates.
+    boundary_tolerance=1e-6
+
+    @staticmethod
+    def supports(shape):
+        return get_precision(shape)==0 and (shape.is_empty or (
+            shape.geom_type in ("Polygon","MultiPolygon")
+            and get_coordinate_dimension(shape)==2
+            and all(abs(value)<=1_000_000 for value in shape.bounds)))
+
+    def __init__(self,lot,blockers,index,barriers,emergency):
+        self.lot=lot
+        self.blockers=(*blockers,barriers,emergency)
+        self.exact=None
+        self.local=None
+        self.inner=None
+        self.outer=None
+        if index is None or not all(self.supports(shape) for shape in (lot,barriers,emergency)):
+            return
+        try:
+            # Trim connected district-wide shapes such as the road network.
+            candidates=index.geometries[index.query(lot,predicate="intersects")]
+            if not all(self.supports(shape) for shape in candidates):
+                return
+            window=lot.envelope
+            masks=[shape.intersection(window) for shape in candidates]
+            masks.extend(shape.intersection(window) for shape in (barriers,emergency) if not shape.is_empty)
+            local=lot.difference(join(masks))
+            if not local.is_empty and local.is_valid and self.supports(local):
+                self.local=local
+                self.boundary=local.boundary
+        except GEOSException:
+            # If clipping fails, use the original GEOS operation on demand.
+            self.local=None
+
+    def _query(self,shape,covering):
+        predicate=covers if covering else intersects
+        if self.exact is None and self.local is not None and self.supports(shape) and shape.is_valid:
+            try:
+                margin=self.boundary_tolerance
+                result=predicate(self.local,shape)
+                if not self.boundary.dwithin(shape,margin):
+                    return result
+                # A clear crossing is decisive even if an edge touches. Use
+                # the stock overlay for the remaining boundary decisions.
+                if covering and not result:
+                    if self.outer is None:self.outer=self.local.buffer(margin)
+                    if not self.outer.covers(shape):return False
+                elif result and not covering:
+                    if self.inner is None:self.inner=self.local.buffer(-margin)
+                    if self.inner.intersects(shape):return True
+            except GEOSException:
+                pass
+        if self.exact is None:
+            self.exact=self.lot.difference(join(self.blockers))
+        return covers(self.exact,shape) if covering else intersects(shape,self.exact)
+
+    def covers(self,shape):
+        return self._query(shape,True)
+
+    def intersects(self,shape):
+        return self._query(shape,False)
 
 
 PASSENGER_HALF_WIDTH = 1.25
@@ -1159,6 +1226,9 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
     if town_art:
         access_marked.extend((str(k),{**tg,"parking_space":"access_aisle"},p) for k,tg,p in all_polys
                              if tg.get("access:aisle")=="yes" and tg.get("parking_space")!="access_aisle")
+    marking_blockers=(forbidden,walks,pavement)
+    marking_exclusions=(STRtree(get_parts(marking_blockers)) if town_art and access_marked
+                        and all(MarkedLotArea.supports(shape) for shape in marking_blockers) else None)
     def slot(key,c,v,w,l,kind,row,index,region,scope,prob):
         shape=rect(c,v,w,l)
         if not region.covers(shape) or intersects_block(shape) or keep.intersects(shape.buffer(-.09)):return
@@ -1263,7 +1333,8 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         lot=dict(id=key,name=name,kind=kind,source="municipal pavement inventory" if key.startswith("city-") else "OSM parking polygon",layout="mapped aisles" if not inferred else "inferred aisles",boundary=pts(clean.exterior),aisles=[pts(q) for q in local],entry=access,stalls=len(stalls)-start)
         if town_art:
             marks_here=[mark for mark in access_marked if mark[2].intersects(poly)]
-            permitted=poly.difference(join([forbidden,walks,pavement,lot_barriers,emergency])) if marks_here else Polygon()
+            permitted=(MarkedLotArea(poly,marking_blockers,marking_exclusions,lot_barriers,emergency)
+                       if marks_here else Polygon())
             local_arrows=[(q,sign) for q,sign in directed_aisles if q.intersects(clean)]
             extras=parking_details(poly,clean,region,local,access,stalls[start:],marks_here,grass,local_arrows,
                                    t,nodes,fixture_tags,obstructions,ground,group,face,surface,nav,

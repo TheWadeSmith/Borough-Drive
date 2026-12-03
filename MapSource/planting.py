@@ -11,8 +11,8 @@ from urllib.request import Request, urlopen
 
 import numpy as np
 from PIL import Image
-from shapely import get_parts
-from shapely.geometry import Point, LineString, Polygon, box
+from shapely import get_coordinate_dimension, get_parts, get_precision
+from shapely.geometry import MultiPolygon, Point, LineString, Polygon, box
 from shapely.geometry.base import BaseGeometry
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, unary_union
@@ -50,6 +50,41 @@ def regional_profile(origin, country=""):
     if local:
         return local
     return "mid atlantic" if country in ("","US") and chesapeake_coverage(origin) else None
+
+
+def _local_planting_intersections(surface):
+    """Limit repeated small clips to the original polygons in each query extent."""
+    if (surface.geom_type!="MultiPolygon" or len(surface.geoms)<64 or
+            get_precision(surface) or get_coordinate_dimension(surface)!=2 or not surface.is_valid):
+        return surface.intersection
+    parts=STRtree(surface.geoms)
+
+    def intersect(window):
+        if get_precision(window):
+            return surface.intersection(window)
+        indices=parts.query(window)
+        if not len(indices):
+            return Polygon()
+        if len(indices)==len(parts.geometries):
+            return surface.intersection(window)
+        # Keep the source component order for tied nearest points.
+        return MultiPolygon(parts.geometries[np.sort(indices)]).intersection(window)
+
+    return intersect
+
+
+def _woodland_clearance(blocked):
+    """Avoid overlaying a district polygon when a tree inset does not touch it."""
+    if (blocked.geom_type not in ("Polygon","MultiPolygon") or get_precision(blocked) or
+            get_coordinate_dimension(blocked)!=2 or not blocked.is_valid):
+        return lambda inset: inset.difference(blocked)
+    prepared=prep(blocked)
+    empty=Polygon()
+
+    def clear(inset):
+        return inset.difference(blocked if get_precision(inset) or prepared.intersects(inset) else empty)
+
+    return clear
 
 
 def woodland_gap_sites(fringe, established):
@@ -378,11 +413,12 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         # survey alignments. A legal trunk site still needs separate ground evidence.
         open_cover=green if woodland is None else green.union(woodland)
         verge=clear_ground.intersection(open_cover).buffer(-.48)
+        clip_verge=_local_planting_intersections(verge)
         canopy=prep(overhanging.buffer(.85))
         ground_space=prep(view.difference(unary_union([roads,water,trunk_solids])))
         for identifier,t,point in displaced:
             if not ground_space.covers(point) or not canopy.covers(point):continue
-            candidates=verge.intersection(point.buffer(2.6))
+            candidates=clip_verge(point.buffer(2.6))
             if candidates.is_empty:continue
             _,site=nearest_points(point,candidates)
             if not ground_space.covers(LineString([point,site])):continue
@@ -393,7 +429,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                                       mappedX=round(point.x,3),mappedZ=round(point.y,3)))
         for patch in getattr(overhanging,"geoms",(overhanging,)):
             if not 9<=patch.area<=170:continue
-            candidates=verge.intersection(patch.buffer(1.15))
+            candidates=clip_verge(patch.buffer(1.15))
             if candidates.is_empty:continue
             _,site=nearest_points(patch.representative_point(),candidates)
             identifier=f"overhang/{site.x:.2f}/{site.y:.2f}"
@@ -502,10 +538,11 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     if report_detail:report_detail("Fitting vegetation to woodland and open ground")
     if woodland is not None and not woodland.is_empty:
         if regional:
+            clear_inset=_woodland_clearance(blocked)
             for patch in getattr(woodland,"geoms",(woodland,)):
                 # The regular woodland grid can skip small roadside canopy patches.
                 if not 12<=patch.area<=75:continue
-                viable=patch.buffer(-.75).difference(blocked)
+                viable=clear_inset(patch.buffer(-.75))
                 if viable.is_empty:continue
                 site=viable.representative_point()
                 identifier=f"canopy/{site.x:.2f}/{site.y:.2f}"

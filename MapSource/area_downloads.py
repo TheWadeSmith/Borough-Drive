@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import numpy as np
 from PIL import Image, TiffImagePlugin
@@ -74,20 +74,22 @@ def fetch(url, limit, timeout, activity):
         raise ServiceError(f"{host} did not complete the download ({type(exc).__name__})") from exc
 
 
-def cached(path, days):
+def cached(path, days, *, max_bytes=None):
     if not path:
         return None
     try:
         if time.time()-path.stat().st_mtime <= days*86400:
             with ZipFile(path) as entry:
+                if max_bytes is not None and (entry.getinfo("data").file_size > max_bytes
+                                              or entry.getinfo("source.json").file_size > 4096):
+                    return None
                 return entry.read("data"), json.loads(entry.read("source.json"))
     except (OSError, BadZipFile, KeyError, ValueError):
         pass
     return None
 
 
-def save_cache(path, data, info):
-    budget = 160 * 1024 * 1024
+def save_cache(path, data, info, *, budget=160 * 1024 * 1024, compress=False):
     if not path or len(data) >= budget:
         return
     tmp = None
@@ -95,7 +97,8 @@ def save_cache(path, data, info):
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as file:
             tmp = Path(file.name)
-            with ZipFile(file, "w") as entry:
+            with ZipFile(file, "w", ZIP_DEFLATED if compress else ZIP_STORED,
+                         compresslevel=1 if compress else None) as entry:
                 entry.writestr("data", data)
                 entry.writestr("source.json", json.dumps(info))
         os.replace(tmp, path)

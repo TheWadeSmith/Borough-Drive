@@ -21,6 +21,7 @@ def catalog(path):
 class FrontageIndex:
     def __init__(self,origin,scale,buildings,roads,places,city,source,extent):
         self.records=defaultdict(list)
+        self.opening_surveys={entry["way"]:entry for entry in catalog(DATA/"street-openings.json")}
         self.photos={(r["way"],street_key(r["street"])):r for r in catalog(DATA/"shop-covers.json")}
         photographed={way for way,_ in self.photos}
         for key,_,_ in buildings:
@@ -131,6 +132,29 @@ class FrontageIndex:
                  and 3.6<=math.dist(*edge)<=8.5
                  and street_key(self.facing(edge)) in streets]
         return choices[0] if len(choices)==1 else None
+
+    def documented_opening_face(self,key,tags,edges):
+        evidence=self.opening_surveys.get(key)
+        if evidence is None:
+            return None
+        street=street_key(evidence["street"])
+        addresses=self.address_streets.get(key,set())
+        if tags.get("addr:street"):
+            addresses=addresses | {street_key(tags["addr:street"])}
+        if street not in addresses:
+            return None
+        matches=[]
+        nx,nz=evidence["normal"]
+        for edge,status in edges.items():
+            a,b=edge
+            span=math.dist(*edge)
+            if status!=(True,False) or abs(span-evidence["span"])>.40:
+                continue
+            if ((b[1]-a[1])*nx+(a[0]-b[0])*nz)/span<.94:
+                continue
+            if street_key(self.facing(edge))==street:
+                matches.append(edge)
+        return (matches[0],evidence) if len(matches)==1 else None
 
     def select(self,key,edges):
         by_street=defaultdict(list)

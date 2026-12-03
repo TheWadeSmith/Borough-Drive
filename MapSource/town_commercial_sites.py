@@ -141,7 +141,7 @@ def parking_details(poly, clean, region, aisles, entry, stalls, marked, grass, d
                 break
 
     accessible=union_all([p for _,t,p in marked if t.get("parking_space") in ("disabled","access_aisle")
-                          and p.intersects(marked_area)])
+                          and marked_area.intersects(p)])
     for key,t,shape in marked:
         if t.get("parking_space") not in ("disabled","access_aisle") or not marked_area.covers(shape):
             continue

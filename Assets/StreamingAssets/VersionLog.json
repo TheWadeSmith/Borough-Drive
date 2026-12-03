@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "version": "1.23.29",
+      "title": "Frederick street fronts and faster map geometry",
+      "notes": [
+        "Street entrances have fitted frames, paneled doors and transoms where the opening has room. The corner house at 200 East Church Street has its offset entrance and shuttered windows on Church and Carroll. Documented windows return to 313 North Market and 244 West Patrick, along with the right-hand doorway at 244. Distant park trees keep a fuller crown. Galleria Fountain's east planting bed follows the curved wall and leaves the gravel approach to the benches clear.",
+        "Create Area narrows the geometry it checks for tree planting and accessible parking markings. Repeat builds can reuse three unchanged surface calculations in the local area cache."
+      ]
+    },
+    {
       "version": "1.23.28",
       "title": "Create Area learns from local building surveys",
       "notes": [
