@@ -368,7 +368,7 @@ from cape_planimetrics import Survey as CapeSurvey
 cape=CapeSurvey(source,ORIGIN,SCALE,VIEW)
 from residential_pavement import Pavement
 lot_pavement=Pavement(source,ORIGIN,SCALE,VIEW,bool(custom))
-from mapped_ground import GroundSurfaces,draw_surfaces,frontage_hardscape,lawn_margins,fountain_apron,galleria_planting_bed,galleria_lawn_join
+from mapped_ground import GroundSurfaces,draw_surfaces,frontage_hardscape,lawn_margins,fountain_apron,galleria_planting_bed,shared_lawn_edge,emit_shared_lawn_edge,galleria_apron_join
 from park_trails import pedestrian_openings
 gate_widths = pedestrian_openings(ways,nodes,node_tags) if custom else {}
 surveys=GroundSurfaces(cape,lot_pavement,all_polys if custom else (),ways if custom else {},nodes,VIEW,roads,gate_widths)
@@ -811,10 +811,12 @@ if custom:
                       and t.get("layer","0") in ("","0")],grid_size=.025)
     protected_lawn=union_all([protected_ground,mapped_woods,mapped_scrub,chesapeake.overhanging,
                               bare_ground,basins,surveys.hard,water.buffer(.22)],grid_size=.025)
-    lawn_infill=lawn_margins(remaining,open_lawns,chesapeake.grass,protected_lawn,ground_photo)
+    traced_margin=lawn_margins(remaining,open_lawns,chesapeake.grass,protected_lawn,ground_photo)
+    lawn_infill=unary_union(pieces(traced_margin,"Polygon"))
     if not lawn_infill.is_empty:
+        # Preserve the admitted contour in both owners after the split.
         remaining=remaining.difference(lawn_infill)
-        lawn=union_all([lawn,lawn_infill],grid_size=.025)
+        lawn=lawn_infill.union(lawn)
         surveys.sources["corroboratedLawnMarginM2"]=round(lawn_infill.area)
     if not basins.is_empty and not chesapeake.other_impervious.is_empty:
         apron=fountain_apron(remaining,open_lawns,basins,chesapeake.other_impervious,protected_lawn,ground_photo)
@@ -823,6 +825,15 @@ if custom:
             for p in pieces(apron,"Polygon"):
                 flat("Mapped paving",p,.115,rgb("96958e"),118,True)
             surveys.sources["corroboratedFountainPavingM2"]=round(apron.area)
+    gray, brick = galleria_apron_join(
+        ways, ORIGIN, SCALE, remaining,
+        (protected_lawn, lawn, walk_surface, surface_roads, building_union))
+    if not gray.is_empty or not brick.is_empty:
+        remaining = remaining.difference(union_all([gray, brick]))
+        for finish, color, mode in ((gray,"96958e",118),(brick,"868279",119)):
+            for part in pieces(finish, "Polygon"):
+                flat("Mapped paving", part, .115, rgb(color), mode, True)
+        surveys.sources["reviewedGalleriaPavingJoinM2"] = round(gray.area + brick.area, 1)
     classified_frontage=frontage_hardscape(remaining,surveys.surfaces.get(("Sidewalk","Concrete"),Polygon()),
                                           chesapeake.other_impervious,ground_photo)
     if not classified_frontage.is_empty:
@@ -842,25 +853,8 @@ if custom:
         if not reviewed_bed.is_empty:
             remaining=remaining.difference(reviewed_bed)
             lawn=lawn.difference(reviewed_bed)
-    if not reviewed_bed.is_empty:
-        seam_protected = (reviewed_bed, protected_ground, surveys.hard,
-                          walk_surface, basins, water, surface_roads)
-        remaining, lawn_join = galleria_lawn_join(ways, ORIGIN, SCALE, lawn, remaining, seam_protected)
-        # Close the 5 mm finish step with a vertical turf face. The foot is
-        # embedded in soil; its footprint adds no walkable or coplanar surface.
-        seen = set()
-        for edge in pieces(lawn_join, "LineString"):
-            for patch in ground.patches(edge):
-                for line in pieces(patch, "LineString"):
-                    for a,b in zip(line.coords, list(line.coords)[1:]):
-                        key = tuple(sorted((a,b)))
-                        if key in seen or math.dist(a,b) < .0001:
-                            continue
-                        seen.add(key)
-                        coords = [point(a,.120),point(b,.120),point(b,.112),point(a,.112)]
-                        uv = [a,b,b,a]
-                        face(group("Gardens", a, False), coords+coords, uv+uv,
-                             rgb("76994f"), 6, [0,1,2,0,2,3,6,5,4,7,6,4])
+            lawn_infill=lawn_infill.difference(reviewed_bed)
+    lawn_join=shared_lawn_edge(lawn,lawn_infill,remaining,transit_cut,pieces)
     for geom,layer,tone,mode in [(woodland,"Woodland ground","687249",0),(shrubs,"Shrub beds","65824b",0),(coast,"Coastal ground","c5b995",0),(lots,"Paved lots","797b78",4),(remaining,"Unclassified ground","978e77",0)]:
         for p in pieces(geom,"Polygon"):flat(layer,p,.115,rgb(tone),mode,True)
     pavement=(pavement.intersection(walk_surface).difference(building_union).difference(surveys.hard)
@@ -869,6 +863,8 @@ for p in pieces(pavement,"Polygon"):
     flat("Sidewalks",p,.12,rgb("c2bdaf"),5)
 for p in pieces(lawn,"Polygon"):
     flat("Gardens",p,.12,rgb("76994f"),6,True)
+if custom and not lawn_join.is_empty:
+    emit_shared_lawn_edge(lawn_join,ground,group,pieces)
 for p in pieces(paths,"Polygon"):
     flat("Walkways",p,.14,rgb("cdbda6"),5,False)
 if frederick:
@@ -919,7 +915,8 @@ from local_roof_learning import (NATIVE_FORM, ORDINARY_REGIONAL_FAMILIES, fitted
 from street_carpentry import byerly_upper
 from building_evidence import matched as match_evidence, LOWER_REGENT, QUADRANT, LISTINGS
 from roof_heights import Heights, fallback_options, measured_training_height
-from street_fronts import Frontages, delmonico_porch, fit_shop_grade, RETAIL_RECESS_DEPTH, SHOP_THRESHOLD
+from street_fronts import (Frontages, delmonico_porch, entry_surface_difference,
+                           fit_shop_grade, RETAIL_RECESS_DEPTH, SHOP_THRESHOLD)
 from facade_records import FacadeSurvey, address_key, landmark_for, surface as survey_surface
 from facade_learning import context as facade_context, shadow_material
 from shapely.strtree import STRtree
@@ -928,16 +925,19 @@ from area_surveys import region as survey_region
 style_city=survey_region(*ORIGIN) if custom else city
 heights=Heights(city,ORIGIN,SCALE,source);frontages=Frontages(street_level,road_query)
 
-def addressed_entry_grade(edge,axis,*,continuous=False,confirmed_margin=None):
+cut_entry_pavement=entry_surface_difference(pavement)
+cut_entry_margin=entry_surface_difference(classified_frontage) if custom else None
+
+def addressed_entry_grade(edge,axis,*,continuous=False,surveyed_frontage=False):
     """Fit a shallow, locally level threshold to a verified pedestrian approach."""
     a,b=edge
     span=math.dist(a,b)
     dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span
     walk_sources=(mapped_walks,pavement,surveys.paths)
-    if confirmed_margin is not None:
-        walk_sources=(*walk_sources,confirmed_margin)
+    if surveyed_frontage:
+        walk_sources=(*walk_sources,classified_frontage)
     if continuous:
-        depth=.95 if confirmed_margin is not None else .65
+        depth=.95 if surveyed_frontage else .65
         approach=Polygon([(a[0]+dx*u+dz*d,a[1]+dz*u-dx*d)
                           for u,d in ((axis-.43,.23),(axis+.43,.23),
                                       (axis+.43,depth),(axis-.43,depth))])
@@ -945,9 +945,9 @@ def addressed_entry_grade(edge,axis,*,continuous=False,confirmed_margin=None):
             return None
         # Use the rendered pavement mask. A survey trace can extend past a
         # clipped sidewalk slab, so require both records for its contribution.
-        remainder=approach.difference(pavement)
-        if confirmed_margin is not None:
-            remainder=remainder.difference(confirmed_margin)
+        remainder=cut_entry_pavement(approach)
+        if surveyed_frontage and not remainder.is_empty:
+            remainder=cut_entry_margin(remainder)
         if not remainder.is_empty and not (surveys.paths.covers(remainder) and survey_surfaces.covers(remainder)):
             return None
     grades=[]
@@ -2529,7 +2529,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                     and edge not in face_finishes and not entrances.get(edge)):
                 eave=sampled.frontage_height(edge) if isinstance(sampled,SurveyRoof) else wall_top
                 finished=observed_street_openings(edge,eave,evidence,structure_ground,group,reference_face,
-                                                 absolute_face,partial(addressed_entry_grade,confirmed_margin=classified_frontage),
+                                                 absolute_face,partial(addressed_entry_grade,surveyed_frontage=True),
                                                  t.get("entrance")!="no" and t.get("building:doors")!="no"
                                                  and t.get("doors")!="no")
                 if finished:
@@ -3522,6 +3522,10 @@ data["vegetation"]=plant(
     surveyed_canopy=planting_canopy,activity_surfaces=planting_activity_surfaces,reviewed_catalog=regional_catalog,
     reviewed_bed=reviewed_bed if custom else None,cape_canopy=cape.canopy,motorway=motorway if custom else None,tree_road_surface=tree_road_surface,
     progress=stage if custom else None,report_detail=progress_detail if custom else None)
+if data["vegetation"].get("inferredLowBedClumps"):
+    leaf_atlas = RES/"Finishes"/"groundcover-color.png"
+    leaf_atlas.parent.mkdir(exist_ok=True)
+    leaf_atlas.write_bytes((ROOT/"MapSource/StreetFinishes"/leaf_atlas.name).read_bytes())
 data["treeLocations"]=tree_locations
 if custom:data["regionalAssetCatalog"]=regional_catalog.receipt()
 data["fineFoliage"]=any(k[0].startswith("Tree canopies") and k[0].endswith(" fine") for k in chunks)
@@ -3656,17 +3660,22 @@ mesh_budget=district_mesh_budget(HX*2,HZ*2)
 def chunk_bytes(entry):
     (name,x,z,coll),(vv,ii)=entry
     return len(f"{name} [{x},{z}]".encode())+11+len(vv.buffer)+ii.itemsize*len(ii)
-detail=[(k,v) for k,v in chunks.items() if k[0]=="Upper facade bays"]
-size=8+sum(chunk_bytes(e) for e in chunks.items() if e[0][0]!="Upper facade bays")
-for tile,buffers in sorted(detail,key=lambda e:(e[0][1]*96+48-data["spawn"][0])**2+(e[0][2]*96+48-data["spawn"][1])**2):
+def optional_detail(tile):
+    return tile[0] in ("Upper facade bays","Natural lawn edge")
+detail=[(k,v) for k,v in chunks.items() if optional_detail(k)]
+size=8+sum(chunk_bytes(e) for e in chunks.items() if not optional_detail(e[0]))
+# Admit the established upper windows before the optional natural finish strips.
+for tile,buffers in sorted(detail,key=lambda e:(e[0][0]!="Upper facade bays",
+        (e[0][1]*96+48-data["spawn"][0])**2+(e[0][2]*96+48-data["spawn"][1])**2)):
     cost=chunk_bytes((tile,buffers))
     if custom and size+cost>mesh_budget-1024*1024:
         del chunks[tile]
         continue
     size+=cost
-    for key,count in window_tiles[tile[1:3]].items():
-        record=architecture[key]
-        record["modeledUpperWindows"]=record.get("modeledUpperWindows",0)+count
+    if tile[0]=="Upper facade bays":
+        for key,count in window_tiles[tile[1:3]].items():
+            record=architecture[key]
+            record["modeledUpperWindows"]=record.get("modeledUpperWindows",0)+count
 if custom and size>mesh_budget:
     raise ValueError("This district exceeds the player mesh budget. Reduce its width or depth.")
 stage(84,"Writing district geometry and street data")

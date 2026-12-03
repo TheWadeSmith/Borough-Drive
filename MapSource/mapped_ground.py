@@ -1,10 +1,13 @@
 """Terrain-following meshes for documented pedestrian and vehicle surfaces."""
+import math
 import re
+from struct import Struct
 from survey_clip_cache import SurveyClipCache
 from collections import defaultdict
 from time import monotonic
-from shapely import union_all
-from shapely.geometry import LineString,Polygon
+import numpy as np
+from shapely import contains_xy, get_coordinates, union_all
+from shapely.geometry import LineString,MultiLineString,Polygon
 from shapely.strtree import STRtree
 
 from town_surface_details import BROOM_SUFFIX,GRAVEL_SUFFIX,broom_projection
@@ -162,33 +165,109 @@ def galleria_planting_bed(ways, origin, scale, view):
                     for lon,lat in GALLERIA_EAST_BED]).intersection(view)
 
 
-# Reviewed join west of the Galleria benches. Restrict repair to this edge;
-# the surrounding lawn, paving and surveyed planting outline have their own datums.
-GALLERIA_LAWN_JOIN = ((-77.406232215, 39.412466898), (-77.406223727, 39.412460415))
+def shared_lawn_edge(lawn, infill, soil, excluded, pieces):
+    """Return a directed join with lawn on the left and finished soil on the right."""
+    if lawn.is_empty or infill.is_empty or soil.is_empty:
+        return LineString()
+    # A difference can retain line fragments alongside valid polygon support.
+    def polygons(surface):
+        return surface if surface.geom_type in ("Polygon","MultiPolygon") else union_all(pieces(surface,"Polygon"))
+    lawn,infill,soil=polygons(lawn),polygons(infill),polygons(soil)
+    if lawn.is_empty or infill.is_empty or soil.is_empty:
+        return LineString()
+    possible=infill.boundary.intersection(soil.boundary)
+    if not excluded.is_empty:
+        possible=possible.difference(excluded)
+    lines=pieces(possible,"LineString")
+    if not lines:
+        return LineString()
+    coordinates,owners=get_coordinates(lines,return_index=True)
+    continuous=owners[:-1]==owners[1:]
+    a,b=coordinates[:-1][continuous],coordinates[1:][continuous]
+    delta=b-a
+    length=np.linalg.norm(delta,axis=1)
+    valid=length>0
+    a,b,delta,length=a[valid],b[valid],delta[valid],length[valid]
+    middle=(a+b)*.5
+    # Test the two sides within the width of a packed coordinate. Ignore ambiguous
+    # edges rather than making a face visible from the high side.
+    offset=delta[:,[1,0]]*[-1.,1.]*(.000002/length[:,None])
+    left,right=(middle+offset).T,(middle-offset).T
+    lawn_left,lawn_right=contains_xy(lawn,*left),contains_xy(lawn,*right)
+    forward=lawn_left&~lawn_right&contains_xy(soil,*right)
+    reverse=lawn_right&~lawn_left&contains_xy(soil,*left)
+    directed=np.concatenate((np.stack((a[forward],b[forward]),axis=1),
+                             np.stack((b[reverse],a[reverse]),axis=1)))
+    return MultiLineString(directed.tolist())
 
 
-def galleria_lawn_join(ways, origin, scale, lawn, soil, protected):
+def emit_shared_lawn_edge(join, ground, group, pieces):
+    """Emit a one-sided render strip without changing terrain tops or their collision."""
+    packed_xy=Struct("<2f")
+    tiles={}
+    for line in pieces(join,"LineString"):
+        for a,b in zip(line.coords,list(line.coords)[1:]):
+            if a==b:
+                continue
+            dx,dz=b[0]-a[0],b[1]-a[1]
+            for patch in ground.patches(LineString((a,b))):
+                for cut in pieces(patch,"LineString"):
+                    u,v=cut.coords[0],cut.coords[-1]
+                    if (v[0]-u[0])*dx+(v[1]-u[1])*dz<0:
+                        u,v=v,u
+                    packed_u=packed_xy.pack(*u)
+                    packed_v=packed_xy.pack(*v)
+                    if packed_u==packed_v:
+                        continue
+                    centre=((u[0]+v[0])*.5,(u[1]+v[1])*.5)
+                    tile=(math.floor(centre[0]/96),math.floor(centre[1]/96))
+                    if tile not in tiles:
+                        tiles[tile]=(*group("Natural lawn edge",centre,False),{},set())
+                    vertices,indices,columns,seen=tiles[tile]
+                    edge=(packed_u,packed_v)
+                    if edge in seen:
+                        continue
+                    seen.add(edge)
+                    for key,p in ((packed_u,u),(packed_v,v)):
+                        if key not in columns:
+                            x,z=p
+                            h=ground.height(x,z)
+                            columns[key]=len(vertices)
+                            vertices.append((x,h+.120,z,x,z,118,153,79,6))
+                            vertices.append((x,h+.114,z,x,z,118,153,79,6))
+                    top_a,top_b=columns[packed_u],columns[packed_v]
+                    indices.extend((top_a,top_b,top_b+1,top_a,top_b+1,top_a+1))
+
+
+# The existing gray apron and brick walk meet on this curve in Maryland
+# iMAP 2025 three-inch imagery. The city plan (sheet 11) confirms the two
+# finishes. Only repair the surveyed interval, close to the observed join.
+GALLERIA_APRON_JOIN = (
+    (-77.406401145, 39.412464081), (-77.406379552, 39.412467296),
+    (-77.406334703, 39.412476943), (-77.406313109, 39.412487232),
+    (-77.406290684, 39.412499451), (-77.406272413, 39.412511027),
+    (-77.406259955, 39.412521959), (-77.406248327, 39.412533535),
+    (-77.406233378, 39.412546397), (-77.406224242, 39.412560545),
+    (-77.406220920, 39.412575979),
+)
+
+
+def galleria_apron_join(ways, origin, scale, remaining, protected):
+    """Finish exposed ground immediately beside the documented paving join."""
     fountain = ways.get("437671824")
     if not fountain or fountain[0].get("amenity") != "fountain":
-        return soil, LineString()
-    trace = LineString([((lon-origin[0])*scale[0], (lat-origin[1])*scale[1])
-                        for lon,lat in GALLERIA_LAWN_JOIN])
-    scope = trace.buffer(.075, cap_style="flat")
-    adjacent = scope.buffer(.02)
-    # A clipped geometry collection can include lines and points alongside
-    # lawn polygons. Only its area has a turf edge in the player.
-    local_lawn = lawn.intersection(adjacent).buffer(0)
-    local_soil = soil.intersection(adjacent)
-    if local_lawn.is_empty or local_soil.area == 0:
-        return soil, LineString()
+        return Polygon(), Polygon()
+    edge = LineString([((lon-origin[0])*scale[0], (lat-origin[1])*scale[1])
+                       for lon,lat in GALLERIA_APRON_JOIN])
+    exposed = remaining.intersection(edge.buffer(1.20, cap_style="flat")).buffer(0)
     for mask in protected:
-        if not scope.disjoint(mask):
-            scope = scope.difference(mask)
-    # Only close lawn edges that are immediately beside the exposed ground.
-    edge = local_lawn.boundary.intersection(scope).intersection(local_soil.buffer(.012))
-    if edge.is_empty:
-        return soil, edge
-    return soil.difference(local_lawn.intersection(scope)), edge
+        if not exposed.disjoint(mask):
+            exposed = exposed.difference(mask)
+    # Looking along the trace from west to east, gray pavers are on the
+    # left and the red brick walk is on the right.
+    gray = exposed.intersection(edge.buffer(1.20, single_sided=True))
+    brick = exposed.intersection(edge.buffer(-1.20, single_sided=True)).difference(gray)
+    return gray, brick
 
 
 def lawn_margins(remaining, public_open, surveyed_grass, protected, cover):

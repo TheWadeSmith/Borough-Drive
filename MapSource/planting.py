@@ -115,16 +115,31 @@ def low_bed_planting(patch, seed, group, face):
             b = z + math.sin(heading + offset) * distance * .64
             if not centers.covers(Point(a,b)):
                 continue
-            batch = group("Planted ground cover", (a,b), False)
+            batch = group("Planted ground cover cutout", (a,b), False)
             emit_bed_leaves(batch, a, b, heading, trailing, rng, face)
             count += 1
     return count
 
 
+def groundcover_card(batch, root, ridge, tip, width, broad, tone, face):
+    """Build a two-panel leaf card. The shared foliage shader draws both sides."""
+    dx, dz = tip[0]-root[0], tip[2]-root[2]
+    half_width = width*(1.16 if broad else 1.24)
+    radius = half_width/math.hypot(dx,dz)
+    sx, sz = -dz*radius, dx*radius
+    points = []
+    for x,y,z in (root,ridge,tip):
+        points.extend(((x-sx,y,z-sz),(x+sx,y,z+sz)))
+    # The 512 px atlas has separated 160 px leaves and half-texel UV insets.
+    left = (296.5 if broad else 40.5)/512
+    right = left+159/512
+    # The material doubles V, keeping raw V at 0.5 to reduce the tree shader's sway.
+    uv = [(u,v) for v in (0,.275,.5) for u in (left,right)]
+    face(batch,points,uv,tone,0,[0,1,2,1,3,2,2,3,4,3,5,4])
+
+
 def emit_bed_leaves(batch, x, z, heading, trailing, rng, face):
-    # Two low growth forms share the existing vertex-colored foliage batch.
     spread = rng.uniform(.80, 1.15)
-    base = (83, 103, 57)
     for _ in range(rng.randint(5, 8)):
         direction = heading + rng.uniform(-2.1, 1.85)
         dx, dz = math.cos(direction), math.sin(direction)
@@ -133,21 +148,13 @@ def emit_bed_leaves(batch, x, z, heading, trailing, rng, face):
         width = rng.uniform(.052, .071) if trailing else rng.uniform(.014, .027)
         x0 = x + rng.uniform(-.032, .032)
         z0 = z + rng.uniform(-.032, .032)
-        mid_x, mid_z = x0 + dx*span*.57, z0 + dz*span*.57
-        fold = .009 if trailing else .012
-        top = rng.choice(((103, 120, 66), (112, 129, 74), (118, 132, 78), (98, 115, 64)))
-        points = [
-            (x0, .112, z0),
-            (mid_x-dz*width, .115+height-fold, mid_z+dx*width),
-            (mid_x, .115+height, mid_z),
-            (mid_x+dz*width, .115+height-fold, mid_z-dx*width),
-            (x0+dx*span, .115+height*rng.uniform(.35, .85), z0+dz*span),
-        ]
-        uv = [(.5,0), (0,.57), (.5,.57), (1,.57), (.5,1)]
-        front = [0,1,2, 0,2,3, 1,4,2, 2,4,3]
-        colors = [base, top, top, top, top]
-        face(batch, points+points, uv+uv, top, 0,
-             front+[i+5 for i in reversed(front)], vertex_colors=colors+colors)
+        # Keep the same four-way draw as the solid leaves to preserve site and leaf positions.
+        tone = rng.choice(((252,253,249),(255,255,252),(254,255,254),(249,252,247)))
+        tip_height = height*rng.uniform(.35, .85)
+        groundcover_card(batch,(x0,.112,z0),
+                         (x0+dx*span*.55,.115+height,z0+dz*span*.55),
+                         (x0+dx*span,.115+tip_height,z0+dz*span),
+                         width,trailing,tone,face)
 
 
 def woodland_gap_sites(fringe, established):

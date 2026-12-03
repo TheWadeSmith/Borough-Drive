@@ -324,6 +324,8 @@ def run(c):
             if streets.get("fineFoliage"):
                 from foliage_tiles import atlas as fine_atlas
                 archive.writestr("Finishes/leaf-sprays.png",fine_atlas())
+            if streets.get("vegetation",{}).get("inferredLowBedClumps"):
+                archive.write(output/"Finishes/groundcover-color.png","Finishes/groundcover-color.png")
             from dutch_buildings import CREDIT
             from reviewed_rights import model_credits
             extra=CREDIT+"\n" if (source/"dutch-survey.json.gz").exists() else ""

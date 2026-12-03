@@ -33,7 +33,7 @@ public sealed class DistrictLandscape : MonoBehaviour
         blended=NaturalMaterials(map,soil,kit.gaiaGrass,kit.gaiaSand);
         foreach (var r in geometry.GetComponentsInChildren<MeshRenderer>())
         {
-            if (r.name.StartsWith("Gardens [") && kit.gaiaGrass) r.sharedMaterial = blended?[1]??kit.gaiaGrass;
+            if ((r.name.StartsWith("Gardens [") || r.name.StartsWith(DistrictGeometry.NaturalLawnEdgePrefix, StringComparison.Ordinal)) && kit.gaiaGrass) r.sharedMaterial = blended?[1]??kit.gaiaGrass;
             else if ((r.name.StartsWith("Woodland ground [") || r.name.StartsWith("Shrub beds [")) && undergrowth) r.sharedMaterial=undergrowth;
             else if (r.name.StartsWith("Coastal ground [") && kit.gaiaSand) r.sharedMaterial = blended?[2]??kit.gaiaSand;
             else if ((r.name.StartsWith("Unclassified ground [") || r.name.StartsWith("Aerial ground [") || (r.sharedMaterial && r.sharedMaterial.shader && r.sharedMaterial.shader.name=="Borough/Survey ground")) && kit.gaiaSoil) r.sharedMaterial = blended?[0]??soil;

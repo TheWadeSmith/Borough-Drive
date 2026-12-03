@@ -1,11 +1,12 @@
 using System.IO;
 using System.Text;
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEditor.AssetImporters;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-[ScriptedImporter(23,"borough")]
+[ScriptedImporter(24,"borough")]
 public class DistrictImporter : ScriptedImporter
 {
     public override void OnImportAsset(AssetImportContext ctx)
@@ -47,5 +48,18 @@ public class DistrictImporter : ScriptedImporter
             coniferTexture:ctx.GetReferenceToAssetMainObject(coniferTexture) as Texture2D);
         ctx.AddObjectToAsset("district",root);
         ctx.SetMainObject(root);
+    }
+}
+
+internal sealed class GroundcoverAtlasImportPolicy : AssetPostprocessor
+{
+    void OnPreprocessTexture()
+    {
+        if (!assetPath.EndsWith("/Finishes/groundcover-color.png", System.StringComparison.Ordinal))
+            return;
+        var importer = (TextureImporter)assetImporter;
+        importer.wrapMode = TextureWrapMode.Clamp;
+        importer.filterMode = FilterMode.Trilinear;
+        importer.anisoLevel = 4;
     }
 }

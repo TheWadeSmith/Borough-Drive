@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.31",
+      "title": "Frederick ground cover and doorway fitting",
+      "notes": [
+        "Gray pavers and brick continue around Galleria Fountain. The planting bed has darker mulch and curved leaf silhouettes, with the gravel approach to the benches kept clear.",
+        "Grass and soil follow the same traced boundary, reducing cracks where the road base showed through.",
+        "Create Area reuses a pavement index when fitting street entrances. Doorways close to a pavement edge still receive the full clearance check."
+      ]
+    },
+    {
       "version": "1.23.30",
       "title": "East Patrick walkups and Galleria planting",
       "notes": [

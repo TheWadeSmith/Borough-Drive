@@ -2,9 +2,13 @@
 import opening_clearance as clearance
 import math
 from dataclasses import dataclass
-from functools import partial
-from shapely.geometry import Point, LineString, Polygon
+from functools import cache, partial
+from shapely import (coverage_is_valid, geos_version, get_coordinate_dimension, get_parts, get_precision,
+                     get_srid, get_type_id)
+from shapely.errors import GEOSException
+from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
+from shapely.prepared import prep
 from shapely.strtree import STRtree
 from street_carpentry import Elevation
 from wall_surfaces import wall_local_uv
@@ -30,6 +34,75 @@ class ShopGrade:
                       for x,y,z in points]
             face(mesh,placed,uv,color,mode,indices,world_space=True)
         return emit
+
+
+def entry_surface_difference(surface):
+    """Defer mask setup until a doorway needs it, and preserve partial overlays."""
+    empty = Polygon()
+
+    def floating_xy(geometry):
+        return (not get_precision(geometry).any() and not get_srid(geometry).any()
+                and (get_coordinate_dimension(geometry) == 2).all())
+
+    @cache
+    def shortcut():
+        kind = surface.geom_type
+        if (kind not in ("Polygon", "MultiPolygon", "GeometryCollection")
+                or not floating_xy(surface) or not surface.is_valid):
+            return None
+
+        if kind == "Polygon":
+            prepared = prep(surface)
+            def probe(approach):
+                if not prepared.intersects(approach):
+                    return approach
+                if prepared.contains_properly(approach):
+                    return empty
+                return None
+            return probe
+
+        members = get_parts(surface)
+        kinds = get_type_id(members)
+        # A collection can have fixed-precision members despite a floating
+        # parent. Leave nested and unsupported types on the original overlay.
+        if (not ((kinds == 0) | (kinds == 1) | (kinds == 3)).all()
+                or not floating_xy(members)):
+            return None
+        if kind == "GeometryCollection" and (geos_version < (3, 12, 0)
+                                              or not coverage_is_valid(members[kinds == 3])):
+            return None
+        index = STRtree(members)
+
+        def probe(approach):
+            hits = index.query(approach)
+            if not len(hits):
+                return approach
+            for member in members[hits]:
+                if member.geom_type == "Polygon" and member.contains_properly(approach):
+                    return empty
+            # Keep GEOS's original noding for coverage boundaries, including
+            # contacts with more than one component and near-zero remainders.
+            return None
+
+        return probe
+
+    def subtract(approach):
+        try:
+            kind = approach.geom_type
+            if (kind in ("Polygon", "MultiPolygon") and floating_xy(approach)
+                    and (kind == "Polygon" or floating_xy(get_parts(approach)))
+                    and approach.is_valid):
+                probe = shortcut()
+                if probe is not None:
+                    result = probe(approach)
+                    if result is not None:
+                        return result
+        except GEOSException:
+            # A failed shortcut may still have a valid original overlay.
+            pass
+        return approach.difference(surface)
+
+    return subtract
 
 
 def fit_shop_grade(edge, doors, signs, ground, walk, datum, shell, upper_parts):

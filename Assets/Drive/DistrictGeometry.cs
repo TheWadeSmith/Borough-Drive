@@ -6,6 +6,8 @@ using UnityEngine.Rendering;
 
 public static class DistrictGeometry
 {
+    internal const string NaturalLawnEdgePrefix = "Natural lawn edge [";
+
     internal static string FinishKey(string title)
     {
         const string districtFinish="District finish ";
@@ -44,7 +46,7 @@ public static class DistrictGeometry
         int limit=side>3000?140000:40000;
         if(count<1||count>limit)throw new InvalidDataException("Invalid district tile count");
         var meshNames=new HashSet<string>();
-        Material glass=null,fineLeaves=null,regionalNeedles=null;
+        Material glass=null,fineLeaves=null,regionalNeedles=null,groundcover=null;
         var districtFinishes=new Dictionary<string,Material>();
         var landmarkMaterials=new Dictionary<string,Material>();
         var shopLights=new List<ShopWindowLights.Source>();
@@ -56,6 +58,9 @@ public static class DistrictGeometry
             var title=Encoding.UTF8.GetString(file.ReadBytes(nameLength));
             remaining-=nameLength+11;
             bool collides = file.ReadBoolean();
+            bool cutoutGroundcover=title.StartsWith("Planted ground cover cutout [",System.StringComparison.Ordinal);
+            bool lawnEdge=title.StartsWith(NaturalLawnEdgePrefix,System.StringComparison.Ordinal);
+            if(cutoutGroundcover||lawnEdge)collides=false;
             // Keep legacy as well as freshly baked water tops render-only.
             if (title.StartsWith("Mapped water [",System.StringComparison.Ordinal) ||
                 title.StartsWith("Harbor and river backdrop [",System.StringComparison.Ordinal) ||
@@ -99,7 +104,7 @@ public static class DistrictGeometry
                 continue;
             }
             mesh.RecalculateNormals();
-            if(title.StartsWith("Gardens [")||title.StartsWith("Woodland ground [")||title.StartsWith("Shrub beds [")||title.StartsWith("Unclassified ground [")||title.StartsWith("Coastal ground [")){
+            if(lawnEdge||title.StartsWith("Gardens [")||title.StartsWith("Woodland ground [")||title.StartsWith("Shrub beds [")||title.StartsWith("Unclassified ground [")||title.StartsWith("Coastal ground [")){
                 var smooth=new Vector3[pos.Length];
                 float d=Mathf.Max(1,map.ground.step*.5f);
                 for(int j=0;j<pos.Length;j++){
@@ -135,7 +140,8 @@ public static class DistrictGeometry
                 if(!System.Text.RegularExpressions.Regex.IsMatch(key,"^(paintedbrick[0-9a-f]{6}|stainedwood[0-9a-f]{6}|stationtile|stairaggregate|brownstoneashlar|limestoneband|canvaswine|canvasspruce|canvasflax|coursedstone|ivoryenamel|umberenamel|ironenamel|ivorybase|umberbase|ironbase|buffarch|limestucco|pressedbrick|buffbrick|archbrick|formedstone|sashenamel|displayglass|shopbase|delawaretrim|chesapeaketrim|lancastertrim|flemish|cutstone|seamroof|weathertrim|paintedporch|shopframe|bevelsiding|brick|commonbrick|paintedbrick|clapboard|stone|stucco|metal|earth|gravel|boardwalk|hedge|bark|mulch|worniron|castconcrete|broomconcrete)$"))
                     throw new InvalidDataException("Unknown district finish");
                 bool gravelParking=key=="gravel" && title.StartsWith("Surveyed parking / gravel [",System.StringComparison.Ordinal);
-                string materialKey=gravelParking?"gravel-parking":key;
+                bool plantingBed=key=="mulch" && title.StartsWith("District finish mulch planting bed [",System.StringComparison.Ordinal);
+                string materialKey=gravelParking?"gravel-parking":plantingBed?"mulch-planting-bed":key;
                 if(!districtFinishes.TryGetValue(materialKey,out var skin)){
                     var shader=Shader.Find("Standard");
                     if(!shader)throw new InvalidDataException("Missing district finish shader");
@@ -152,6 +158,11 @@ public static class DistrictGeometry
                     skin.SetFloat("_GlossMapScale", gravelParking ? 0.40f : 1f);
                     // A broad dry gravel slab needs a lower diffuse response in direct sun.
                     if(gravelParking)skin.color=new Color(.62f,.65f,.71f,1f);
+                    // Keep existing planting-bed art neutral in full sun.
+                    else if(plantingBed){
+                        skin.color=new Color(.67f,.72f,.76f,1f);
+                        skin.SetFloat("_GlossMapScale",.55f);
+                    }
                     // Daylit photo samples include illumination. Keep pale paint below clipping in the street lighting.
                     else if(key.Length=="paintedbrick".Length+6 && key.StartsWith("paintedbrick",System.StringComparison.Ordinal))
                         skin.color=new Color(.75f,.75f,.75f,1f);
@@ -201,6 +212,20 @@ public static class DistrictGeometry
             if(tree && title.Contains(" fine [")){
                 if(!fineLeaves){fineLeaves=new Material(foliage){name="Fine branches",mainTexture=atlas("Finishes/leaf-sprays")};save("fine leaf sprays",fineLeaves);}
                 renderer.sharedMaterial=fineLeaves;
+            }
+            if(cutoutGroundcover){
+                if(!groundcover){
+                    var texture=atlas("Finishes/groundcover-color");
+                    if(!texture)throw new InvalidDataException("Missing planting-bed groundcover atlas");
+                    texture.wrapMode=TextureWrapMode.Clamp;
+                    texture.filterMode=FilterMode.Trilinear;
+                    texture.anisoLevel=4;
+                    groundcover=new Material(foliage){name="Planting-bed leaf cutouts",mainTexture=texture};
+                    groundcover.mainTextureScale=new Vector2(1f,2f);
+                    groundcover.SetFloat("_Cutoff",.40f);
+                    save("planting-bed leaf cutouts",groundcover);
+                }
+                renderer.sharedMaterial=groundcover;
             }
             bool upperBays=title.StartsWith("Upper facade bays");
             if (!collides) renderer.shadowCastingMode = tree || upperBays || title.StartsWith("District finish ") || title.StartsWith("Street carpentry ") || title.StartsWith("Roof coping") || title.StartsWith("Roof parapet") || title.StartsWith("Tree branches") || title.StartsWith("Architectural relief") || title.StartsWith("Awning") || title.StartsWith("Street furniture") ? ShadowCastingMode.On : ShadowCastingMode.Off;
