@@ -156,6 +156,11 @@
     "basis": "FHD-612 pages 2 and 8 document the detached, three-bay front, west entrance and windowless forward side walls. Three second-storey sash axes and two windows east of the entrance fit the current shell. The surveyed third course is above the generated eave. Dimensions are approximate.",
     "clearFascia": true,
     "groundedPartWall": true,
+    "stoopEntry": {
+      "axis": 0.18,
+      "style": "federal",
+      "basis": "FHD-612 page 2 places a four-panel entrance with a rectangular transom and three-pane sidelights in the west bay, above a two-step granite stoop with iron rails. Width, trim paint and fittings are inferred."
+    },
     "windows": [
       [0.18, 0.89, 4.18, 5.78, "sash"],
       [0.5, 0.89, 4.18, 5.78, "sash"],
@@ -176,6 +181,11 @@
     "basis": "FHD-613 pages 2 and 8 show six bays across the 23–25 duplex. The west half owns the two sash flanking its center entrance. The two upper courses exceed the current eave, and the east half is a separate existing building. Dimensions are approximate.",
     "clearFascia": true,
     "groundedPartWall": true,
+    "stoopEntry": {
+      "axis": 0.5,
+      "style": "victorian",
+      "basis": "FHD-613 page 2 places an eight-panel door and overlight in the center bay of each duplex half, under a projecting pediment and above five timber steps with square banisters. Only the west half is scheduled. Width, trim paint and fittings are inferred."
+    },
     "windows": [
       [0.17, 0.75, 2.22, 3.86, "sash"],
       [0.83, 0.75, 2.22, 3.86, "sash"]
@@ -192,6 +202,7 @@
     "source": "https://www.aushermanfamilyfoundation.org/county-council",
     "basis": "The labeled 2015 photo records the central and east bays, and the 2025 Ausherman YMCA Arts Center exterior corroborates the three west bays nearest the entrance. Approximate axes follow the photographed spacing between the pediment and east end of the registered Church Street wall; no obscured farther west bays or doors are inferred.",
     "clearFascia": true,
+    "raisedEntry": {"axis": 0.505, "kind": "stone portal", "openingM": 2.2, "risers": [6, 0.154, 0.26], "landingM": 0.5, "springM": 1.57, "leafM": 1.51, "leafHeadM": 2.12, "fanlight": false, "source": "https://www.aushermanfamilyfoundation.org/ausherman-family-foundation-gifts-downtown-arts-education-building-to-ymca-of-frederick-county"},
     "windows": [
       [0.283, 1.54, 5.01, 7.25, "sash"],
       [0.357, 1.54, 5.01, 7.25, "sash"],
@@ -225,6 +236,7 @@
     "source": "https://www.aushermanfamilyfoundation.org/county-council",
     "basis": "The labeled 2015 photo shows the neighboring 117 shell east of 115. The four legible upper sash and two lower sash flanking its raised doorway register to the Church Street face. The obscured west bay, side return and entry are left outside the window schedule. Dimensions are approximate.",
     "clearFascia": true,
+    "raisedEntry": {"axis": 0.5, "kind": "brick stoop", "openingM": 1.7, "risers": [7, 0.155, 0.26], "landingM": 0.5, "springM": 1.75, "leafM": 1.38, "leafHeadM": 2.02, "fanlight": true, "source": "https://www.aushermanfamilyfoundation.org/county-council"},
     "windows": [
       [0.32, 1.18, 5.14, 7.32, "sash"],
       [0.5, 1.18, 5.14, 7.32, "sash"],

@@ -67,3 +67,7 @@ Historical entries are grouped by the version stored in preserved Windows player
 ## Working together
 
 Make feature branches and open pull requests against `main`. Keep Unity assets and their `.meta` files together. The project includes third-party content under its original licenses. For changes needing a gameplay check, use Downtown Frederick and keep the check focused, muted and in the background.
+
+For every visible change, the reviewer opens the before and after screenshots from the player and inspects the whole affected scene before signing off. Match the camera and lighting. For a building frontage, include the street entrance, any steps or landing, and the sidewalk in an unobstructed view. Check the neighboring frontage so its door cannot be mistaken for the building's own entrance. If a vehicle or crop hides the feature, take a clear matched pair. Record what is visible and follow up on missing features even when the targeted mesh checks pass.
+
+Apply that review across the generated area. Track the building ID and street face so attached houses and corner entrances can be distinguished. Report the buildings covered, exceptions such as shared entrances or blank party walls, and any views that still need inspection. Keep measured, photographed and inferred features identifiable in the handoff.

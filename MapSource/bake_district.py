@@ -2536,6 +2536,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                 record["captionedUpperWall"]=survey_finish
                 documented_upper.add(street_face)
     fascia_openings=None
+    entry_cutouts=None
     if record.get("conservedElevation"):documented_upper.add(tuple(map(tuple,row_evidence[key]["front"])))
     if (frontage_index and plan.get("construction")=="unclassified" and use=="yes" and not floors and not typology
             and not (landmark or schedule or reference_models.get(key) or key in arcade_plans)
@@ -2558,12 +2559,34 @@ for building_index,(key,t,p) in enumerate(buildings):
                 if finished:
                     record["documentedStreetOpenings"]=finished
                     documented_upper.add(edge)
+                    raised=evidence.get("raisedEntry")
+                    if (raised and not contained and not (retail or shop_grades or key in captioned_fronts)
+                            and all(t.get(k)!="no" for k in ("entrance","doors","building:doors"))):
+                        from raised_street_entry import build as raise_street_entry
+                        if street_walk is None:
+                            street_walk=pavement.union(surveys.paths.intersection(survey_surfaces))
+                        entry=raise_street_entry(edge,eave,structure_ground,raised,ground.height,street_walk,
+                                                 step_blocked,group,absolute_face,foundation_entry_footprints,nav_solids)
+                        if entry:
+                            finished["entrance"],cut,walkup_plaques[key]=entry
+                            entry_cutouts={edge:cut}
                     if evidence.get("clearFascia") and finished["windows"]:
                         # Cut inside each existing 55 mm sash surround.
                         fascia_openings={edge:[(w["axisM"]-w["widthM"]*.5+.025,
                                                 w["axisM"]+w["widthM"]*.5-.025,
                                                 w["sillM"]+.025,w["headM"]-.025)
                                                for w in finished["windows"]]}
+                if (eave is not None and evidence.get("stoopEntry")
+                        and all(t.get(tag)!="no" for tag in ("entrance","doors","building:doors"))):
+                    from documented_stoops import build as build_documented_stoop
+                    if street_walk is None:
+                        street_walk=pavement.union(surveys.paths.intersection(survey_surfaces))
+                    entrance=build_documented_stoop(edge,eave,structure_ground,evidence,ground.height,street_walk,
+                                                   step_blocked,group,absolute_face,foundation_entry_footprints,nav_solids)
+                    if entrance:
+                        record["documentedStreetEntrance"]=entrance
+                        if entrance["plaque"]:
+                            walkup_plaques[key]=entrance["plaque"]
     if cafe_roof:
         record["roofSource"]="Published historic inventory; split height inferred inside mapped envelope"
         record["roofReference"]=service_cafe["source"]
@@ -2793,7 +2816,8 @@ for building_index,(key,t,p) in enumerate(buildings):
                              plan.get('construction') not in (None,'unclassified')),
                          wall_finish=wall_field,shop_grades=shop_grades,ground=ground.height,
                          inferred_front=inferred_front,inferred_entry=addressed_entry_grade,absolute_face=absolute_face,
-                         edge_face=authored_stock_face,wall_datum=structure_ground,fascia_openings=fascia_openings)
+                         edge_face=authored_stock_face,wall_datum=structure_ground,fascia_openings=fascia_openings,
+                         entry_cutouts=entry_cutouts)
         # Full-height architectural elevations already drawn for these landmarks.
         if landmark not in ("pavilion","criterion","citizens","square","statehouse","hanover") and not custom_house:
             start=min(wall_top,7.6,wall_top*.34) if landmark in ("delmonico","tower","exchange") else 6.2 if landmark=="indigo" else 4.3 if landmark=="express" else 3.68
