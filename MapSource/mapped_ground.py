@@ -129,6 +129,27 @@ def merge_city_trails(survey,records,roads,water,buildings,view):
         survey.hard=union_all([survey.hard,*added],grid_size=.025)
         survey.sources["PhiladelphiaParkTrailM2"]=round(union_all(added).area)
 
+def lawn_margins(remaining, public_open, surveyed_grass, protected, cover):
+    """Classify credible low vegetation without enlarging a remotely sensed footprint."""
+    if remaining.is_empty or cover.rgb is None or (public_open.is_empty and surveyed_grass.is_empty):
+        return Polygon()
+    scope=union_all([public_open,surveyed_grass.buffer(.85)],grid_size=.025)
+    eligible=remaining.intersection(scope).difference(protected)
+    return cover.lawn_growth(eligible)
+
+
+def frontage_hardscape(remaining, measured_walk, impervious, cover):
+    """Finish corroborated hard margins without tagging them as sidewalk or a specific paving material."""
+    if remaining.is_empty or measured_walk.is_empty or impervious.is_empty or cover.rgb is None:
+        return Polygon()
+    margin=remaining.intersection(measured_walk.buffer(1.30)).intersection(impervious)
+    if margin.is_empty:
+        return Polygon()
+    # Widen only the sample window at coarse NAIP spacing. Geometry remains in the supported margin.
+    sampled=cover.path_surface(margin.buffer(.72),max_spacing=2.5)
+    return margin.intersection(sampled)
+
+
 def select_broom_basis(evidence,kind,slab):
     """Retain known alternative finishes. Unknown surface material never reaches this selection."""
     explicit=evidence.get((kind,"mapped"))

@@ -253,7 +253,10 @@ def shop_intervals(w,facts,doors,signs):
         intervals.append((a,b,u))
     return intervals
 
-def storefront(edge,facts,doors,signs,group,face,*,wall_finish=None,metric_wall=False):
+def storefront(edge,facts,doors,signs,group,face,*,wall_finish=None,metric_wall=False,
+               display=None):
+    from elevation_plan import display_profile, window_display
+    display=display or display_profile(facts,(),None,edge)
     kit=painted_elevation(edge,facts,group,face);w=kit.span
     wall=facts.get("material",wall_finish or "pressedbrick")
     if metric_wall and "material" not in facts:kit.metric_field=wall
@@ -307,7 +310,6 @@ def storefront(edge,facts,doors,signs,group,face,*,wall_finish=None,metric_wall=
             l+=.10;r-=.10
             kit.block(l,r,.12,.77,-.38,.10,wall if facts.get("bulkhead")=="brick" else "shopbase")
             kit.block(l,r,.77,.84,-.38,.16,"cutstone")
-            from elevation_plan import window_display
             if not clearance.window(edge,l,r,.84,2.92):
                 # A pier can touch the outside edge of a broad shop window.
                 # Keep the unobstructed display inside the adjoining posts.
@@ -318,7 +320,7 @@ def storefront(edge,facts,doors,signs,group,face,*,wall_finish=None,metric_wall=
                 kit.block(l,new_l,.84,2.92,-.3,.22,wall)
                 kit.block(new_r,r,.84,2.92,-.3,.22,wall)
                 l,r=new_l,new_r
-            window_display(kit,l,r,.84,2.92,-.60,facts.get("displayUse","shop"))
+            window_display(kit,l,r,.84,2.92,-.60,display,pane=-.20)
             n=max(1,round((r-l)/1.65))
             for j in range(1,n):
                 x=l+(r-l)*j/n;kit.block(x-.035,x+.035,.84,2.92,-.30,.015,"sashenamel")

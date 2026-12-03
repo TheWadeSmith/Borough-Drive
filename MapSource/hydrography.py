@@ -3,6 +3,7 @@ from shapely.geometry import LineString, Point, Polygon
 import math
 from collections import defaultdict
 from shapely.ops import polygonize, substring, unary_union
+from shapely.strtree import STRtree
 
 
 FLOW_WIDTHS = {"river": 8, "canal": 6, "stream": 2.2}
@@ -25,6 +26,37 @@ def surface_water(tags):
         and tags.get("location") != "underground" and tags.get("indoor") != "yes"
         and tags.get("covered", "no") == "no"
     )
+
+
+def unpaved_stream_bank(floor,water,ocean,polygons,ways,nodes,protected):
+    """Select dry ground where a modeled stream meets the unclassified base mesh."""
+    if water.is_empty or floor.is_empty:
+        return Polygon()
+    still=unary_union([polygon for _,tags,polygon in polygons if surface_water(tags)
+                       and (tags.get("water") in ("lake","pond","reservoir","basin","pool","lagoon")
+                            or tags.get("landuse") in ("reservoir","basin")
+                            or tags.get("leisure")=="swimming_pool")])
+    inland=water.difference(ocean.union(still))
+    if inland.is_empty:
+        return Polygon()
+    reaches=[]
+    for tags,refs in ways.values():
+        if tags.get("waterway") not in FLOW_WIDTHS or not open_waterway(tags):
+            continue
+        coords=[nodes[ref] for ref in refs if ref in nodes]
+        if len(coords)>1:
+            reaches.append(LineString(coords))
+    if not reaches:
+        return Polygon()
+    streams=STRtree(reaches)
+    # A waterbody touching the end of a centerline alone is not a stream bank.
+    channels=[p for p in getattr(inland,"geoms",(inland,)) if p.geom_type=="Polygon"
+              and any(p.intersection(reaches[i]).length>.25
+                      for i in streams.query(p,predicate="intersects"))]
+    if not channels:
+        return Polygon()
+    band=unary_union(channels).buffer(.65).intersection(floor)
+    return band.difference(protected.union(still))
 
 
 def water_areas(polygons, ways, nodes, view, roads, walks, *, separate_decks=False):

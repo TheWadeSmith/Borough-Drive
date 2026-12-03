@@ -1,11 +1,15 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// Sources come from the saved district's existing display backing faces.
+// Only backing quads in a saved district contribute storefront spill.
 [DisallowMultipleComponent]
 public sealed class ShopWindowLights : MonoBehaviour
 {
     const int Limit = 6;
+    // Display backing modes from elevation_plan.py. Other interior faces start at 140.
+    const int BackingMode = 128;
+    const int ProfileCount = 12;
+    const float LegacyStrength = .44f, LegacyWarmth = .5f;
     const float NearRange = 52f;
     const float FarRange = 70f;
     static readonly int Count = Shader.PropertyToID("_BDShopCount");
@@ -26,6 +30,8 @@ public sealed class ShopWindowLights : MonoBehaviour
         public Vector3 center;
         public Vector3 forward;
         public float halfWidth;
+        public float strength;
+        public float warmth;
     }
 
     [SerializeField] Source[] windows;
@@ -62,7 +68,9 @@ public sealed class ShopWindowLights : MonoBehaviour
         {
             int a = indices[i], b = indices[i + 1], c = indices[i + 2], d = indices[i + 5];
             if (indices[i + 3] != a || indices[i + 4] != c ||
-                !Backing(colors[a]) || !Backing(colors[b]) || !Backing(colors[c]) || !Backing(colors[d]))
+                !TryBacking(colors[a], out float strength, out float warmth) ||
+                !SameColor(colors[a], colors[b]) || !SameColor(colors[a], colors[c]) ||
+                !SameColor(colors[a], colors[d]))
                 continue;
             Vector3 rise = vertices[b] - vertices[a], run = vertices[c] - vertices[b];
             if (rise.y < .75f || rise.y > 3.1f || Mathf.Abs(run.y) > .08f) continue;
@@ -77,13 +85,28 @@ public sealed class ShopWindowLights : MonoBehaviour
             if (normal.sqrMagnitude < .01f) continue;
             normal.Normalize();
             sources.Add(new Source { center = center + normal * .82f, forward = normal,
-                                     halfWidth = Mathf.Min(span * .5f, 3.5f) });
+                                     halfWidth = Mathf.Min(span * .5f, 3.5f),
+                                     strength = strength, warmth = warmth });
             i += 3;
         }
     }
 
-    // The stock display emitter gives only its exposed backing this finish.
-    static bool Backing(Color32 c) => c.r == 87 && c.g == 83 && c.b == 73 && c.a == 0;
+    static bool SameColor(Color32 a, Color32 b) =>
+        a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+
+    static bool TryBacking(Color32 color, out float strength, out float warmth)
+    {
+        int profile = color.a - BackingMode;
+        if (profile >= 0 && profile < ProfileCount)
+        {
+            strength = .19f + .15f * (profile % 4);
+            warmth = (profile / 4) * .5f;
+            return true;
+        }
+        strength = LegacyStrength;
+        warmth = LegacyWarmth;
+        return color.a == 0 && color.r == 87 && color.g == 83 && color.b == 73;
+    }
 
     internal static void Refresh(Camera camera, int preset)
     {
@@ -132,7 +155,10 @@ public sealed class ShopWindowLights : MonoBehaviour
                 Vector3 center = frame.TransformPoint(window.center);
                 Vector3 forward = frame.TransformDirection(window.forward);
                 positions[at] = new Vector4(center.x, center.y, center.z, window.halfWidth);
-                shapes[at] = new Vector4(forward.x, forward.z, weight, 0);
+                // Legacy imported scene data may already contain a serialized source list.
+                float strength = window.strength > 0 ? window.strength : LegacyStrength;
+                float warmth = window.strength > 0 ? window.warmth : LegacyWarmth;
+                shapes[at] = new Vector4(forward.x, forward.z, weight * strength, warmth);
                 count = Mathf.Min(count + 1, cap);
             }
         }

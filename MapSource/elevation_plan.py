@@ -4,6 +4,7 @@ import re
 import json
 from functools import lru_cache
 from pathlib import Path
+from zlib import crc32
 
 
 def construction(use, retail, tags, historic, assessment):
@@ -232,33 +233,112 @@ def dressed_front(edge,top,family,plan,group,face):
         kit.section("ogee_cornice",0,kit.span,top-.23,.24)
 
 
+# The reviewed fuel donor uses this opaque rear pane behind its glazing frame.
 DISPLAY_BACK_FINISH = ((87,83,73),0)
 
 
-def window_display(kit,l,r,bottom,top,back,kind):
-    if r-l<.53 or top-bottom<.75:
-        return
-    # Backing and props are physically behind the front sash. Leave a clear
-    # view through the aperture instead of painting objects on an opaque pane.
-    old_layer=kit.detail_layer
-    kit.detail_layer="Display interiors"
-    wood=((96,76,57),0)
-    def panel(l,r,b,t,d,mat):
-        kit.surface([(l,b,d),(l,t,d),(r,t,d),(r,b,d)],mat)
-    mid=(l+r)/2
-    panel(l,r,bottom,top,back,DISPLAY_BACK_FINISH)
-    for pos in (l,r):
-        points=[(pos,bottom,back),(pos,top,back),(pos,top,back+.27),(pos,bottom,back+.27)]
-        kit.surface(points if pos==r else points[::-1],wood)
-    kit.surface([(l,bottom,back+.29),(r,bottom,back+.29),(r,bottom,back),(l,bottom,back)],wood)
-    hw=min(.35,(r-l)*.32)
-    if kind=="gallery":
-        panel(mid-hw,mid+hw,bottom+.36,bottom+1.13,back+.06,((204,193,166),0))
-        panel(mid-hw+.055,mid+hw-.055,bottom+.42,bottom+1.07,back+.069,((99,123,110),0))
-        kit.surface([(mid-hw+.07,bottom+.43,back+.075),(mid,bottom+.91,back+.075),(mid+hw-.07,bottom+.43,back+.075)],((56,78,88),0))
+# Display interior vertex modes. Keep in sync with ShopWindowLights and Streetscape.
+# 128–139: one backing quad per bay. 140–151: interior faces with the same light.
+DISPLAY_BACK_MODE = 128
+DISPLAY_LIGHT_COUNT = 12
+DISPLAY_STYLES = {
+    "general": ((64,64,58), (75,71,61), 1, (0,1,1,2)),
+    "retail": ((69,69,58), (83,77,64), 1, (1,2,2,3)),
+    "dining": ((67,59,52), (76,64,52), 2, (1,2,2,3)),
+    "gallery": ((90,89,80), (76,75,67), 0, (1,2,2,3)),
+}
+
+
+def display_profile(facts, signs, building, edge):
+    """Choose inferred display contents from this frontage's documented use."""
+    sign = signs[0] if len(signs) == 1 and signs[0].get("sourceOsm") else {}
+    category = sign.get("kind")
+    observed_use = facts.get("displayUse")
+    if observed_use:
+        style = observed_use if observed_use in DISPLAY_STYLES else "general"
+    elif category in ("restaurant", "cafe", "fast_food", "ice_cream", "pub", "bar"):
+        style = "dining"
+    elif category in ("gift", "books", "boutique", "clothes", "florist", "tobacco"):
+        style = "retail"
+    elif category in ("gallery", "art"):
+        style = "gallery"
     else:
-        kit.block(l+.06,r-.06,bottom+.26,bottom+.32,back+.03,back+.26,wood)
-        for i,tint in enumerate(((166,132,90),(158,166,151),(128,85,74))):
-            u=mid+(i-1)*hw*.71
-            kit.block(u-hw*.21,u+hw*.21,bottom+.32,bottom+.51+.10*(i%2),back+.09,back+.21,(tint,0))
-    kit.detail_layer=old_layer
+        style = "general"
+    identity = sign.get("sourceOsm") or f"{building}/{edge}"
+    seed = crc32(identity.encode("utf-8"))
+    _, _, warmth, levels = DISPLAY_STYLES[style]
+    return style, seed, warmth*4 + levels[(seed >> 5) % len(levels)]
+
+
+def window_display(kit, l, r, bottom, top, back, profile, *, pane=None):
+    width, height = r-l, top-bottom
+    if width < .53 or height < .75:
+        return
+    style, seed, light = profile
+    backing, joinery, _, _ = DISPLAY_STYLES[style]
+    mode = DISPLAY_BACK_MODE + light
+    room_mode = mode + DISPLAY_LIGHT_COUNT
+    layout = crc32(f"{seed}/{l:.2f}".encode("ascii")) % 4
+    mouth = pane if pane is not None else back + .29
+    # Pocket lining meets the existing sill and header without coplanar faces.
+    floor, ceiling = bottom-.005, top+.005
+    # Use actual sash bounds. Even the frontmost prop sits behind the glass.
+    def panel(left, right, floor, head, depth, finish, vertex_mode):
+        kit.surface([(left,floor,depth),(left,head,depth),(right,head,depth),(right,floor,depth)],
+                    (finish,vertex_mode))
+
+    def box(u, v, floor, head, inner, outer, finish):
+        kit.block(l+width*u,l+width*v,bottom+height*floor,bottom+height*head,
+                  back+inner,back+outer,(finish,room_mode))
+
+    previous = kit.detail_layer
+    try:
+        if pane is not None:
+            kit.detail_layer = "Display window glass"
+            panel(l,r,bottom,top,pane,(165,195,196),0)
+        kit.detail_layer = "Display interiors"
+        panel(l,r,bottom,top,back,backing,mode)
+        for u in (l,r):
+            points = [(u,floor,back),(u,ceiling,back),(u,ceiling,mouth),(u,floor,mouth)]
+            kit.surface(points if u == r else points[::-1], (joinery,room_mode))
+        kit.surface([(l,floor,back),(r,floor,back),(r,floor,mouth),(l,floor,mouth)],
+                    (joinery,room_mode))
+        kit.surface([(l,ceiling,mouth),(r,ceiling,mouth),(r,ceiling,back),(l,ceiling,back)],
+                    (joinery,room_mode))
+        if style == "gallery":
+            mid = l+width*(.40 if layout & 1 else .59)
+            half = min(.40,width*.28)
+            y = bottom+height*.23
+            head = bottom+height*.69
+            margin = min(.045,half*.18)
+            panel(mid-half,mid+half,y,head,back+.04,(147,135,111),room_mode)
+            panel(mid-half+margin,mid+half-margin,y+margin,head-margin,back+.05,
+                  ((74,98,92) if layout < 2 else (108,84,69)),room_mode)
+            kit.surface([(mid-half+2*margin,y+2*margin,back+.055),
+                         (mid,head-2*margin,back+.055),
+                         (mid+half-2*margin,y+2*margin,back+.055)], ((62,76,80),room_mode))
+        elif style == "dining":
+            # Low table/booth silhouettes sit clear of the actual street doorway.
+            center = .39 if layout & 1 else .61
+            half = min(.35/width,.23)
+            box(center-half,center+half,.17,.21,.13,.26,(113,88,65))
+            box(center-.04,center+.04,0,.17,.17,.21,(67,66,57))
+            seat = .73 if layout & 1 else .27
+            half = min(.34/width,.16)
+            box(seat-half,seat+half,.03,.33,.035,.11,
+                ((75,81,69) if layout < 2 else (98,69,61)))
+        elif style == "retail":
+            base = .16 if layout & 1 else .24
+            box(.11,.89,base-.025,base,.035,.24,joinery)
+            widths = (.09,.15,.11) if layout < 2 else (.17,.11)
+            palette = ((114,109,82),(117,89,76),(88,108,100))
+            for i, half in enumerate(widths):
+                center = .25+i*.24 + (.10 if layout == 3 else 0)
+                half = min(half,.19/width)
+                box(center-half,center+half,base,base+(.16,.10,.13)[(layout+i)%3],
+                    .07+(i%2)*.035,.18,palette[(layout+i)%3])
+        elif layout & 1:
+            box(.19,.81,0,.12,.055,.24,joinery)
+            box(.26,.56,.12,.22,.08,.21,(108,103,89))
+    finally:
+        kit.detail_layer = previous

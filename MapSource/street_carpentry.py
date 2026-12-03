@@ -338,7 +338,9 @@ def mount_shop_sign(kit, sign, ground, top, height, trim_depth):
 
 
 def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,reviewed_trim=None,
-         display_insert=None,*,inferred_sign=None,ground=None):
+         display_insert=None,*,inferred_sign=None,ground=None,display=None):
+    from elevation_plan import display_profile, window_display
+    display=display or display_profile({},(),None,edge)
     kit=Elevation(edge,group,face);box=kit.block;span=kit.span
     top=min(3.58,height-.32); frame="ivoryenamel" if joinery=="pale divided" else "shopframe";glazing=((50,73,77),23)
     if span<4.3 or top<2.95:return False
@@ -365,7 +367,6 @@ def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,re
             box(max(l,u-.062),min(r,u+.062),.65,top-.48,-.76,.01,frame)
         for j in range(n):
             start=l+(r-l)*j/n+.062;end=l+(r-l)*(j+1)/n-.062
-            from elevation_plan import window_display
             if not clearance.window(edge,start,end,.65,top-.48):
                 fit=clearance.free_span(edge,start,end,.65,top-.48)
                 if not fit:
@@ -373,12 +374,13 @@ def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,re
                 box(start,fit[0],.65,top-.48,-.30,.01,frame)
                 box(fit[1],end,.65,top-.48,-.30,.01,frame)
                 start,end=fit
-            window_display(kit,start,end,.65,top-.48,-.90,"shop")
             adjacent=(door is not None and ((r<door and j==n-1) or (l>door and j==0)))
-            if adjacent and not inserted and display_insert is not None:
-                inserted=bool(display_insert(kit,start,end,.65,top-.48,frame))
-                if inserted:
-                    continue
+            donated=adjacent and not inserted and display_insert is not None and bool(
+                display_insert(kit,start,end,.65,top-.48,frame))
+            window_display(kit,start,end,.65,top-.48,-.90,display,pane=None if donated else -.12)
+            if donated:
+                inserted=True
+                continue
             if joinery=="pale divided":
                 for u in (start,end):
                     box(u-.055,u+.055,.65,top-.48,-.1,.10,frame)

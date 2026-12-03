@@ -14,6 +14,7 @@ from PIL import Image
 from shapely import get_parts
 from shapely.geometry import Point, LineString, Polygon, box
 from shapely.geometry.base import BaseGeometry
+from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, unary_union
 from shapely.prepared import prep
 from shapely.strtree import STRtree
@@ -31,6 +32,7 @@ class LandCover:
     woodland: BaseGeometry = field(default_factory=Polygon)
     scrub: BaseGeometry = field(default_factory=Polygon)
     overhanging: BaseGeometry = field(default_factory=Polygon)
+    other_impervious: BaseGeometry = field(default_factory=Polygon)
 
 
 def local_random(key, x, z):
@@ -105,13 +107,33 @@ def survey(source, city, origin, scale, view, *, include_woody=True):
             return LandCover(grass=grass)
         # Canopy over roads and other pavement is evidence of foliage, not ground cover.
         return LandCover(grass=grass,woodland=trace(labels==3),scrub=trace(labels==4),
-                         overhanging=trace((labels==11)|(labels==12)))
+                         overhanging=trace((labels==11)|(labels==12)),other_impervious=trace(labels==8))
     except (OSError,ValueError) as exc:
         print("Regional canopy data unavailable, using OSM planting:",exc,flush=True)
         return LandCover()
 
 
-def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=(),reviewed_catalog=None,cape_canopy=(),motorway=None):
+def bark_stem(footprint,lo,hi,group,face,collision):
+    """Carry metre UVs around the stem and taper the trunk above its ground flare."""
+    center=footprint.centroid.coords[0]
+    outline=list(orient(footprint,sign=1.).exterior.coords)[:-1]
+    x,z=center
+    bands=[(lo,.98),(.125,1.),(min(.60,hi*.37),.87),(hi,.76)]
+    rings=[[(x+(a-x)*scale,y,z+(b-z)*scale) for a,b in outline] for y,scale in bands]
+    batch=group("District finish bark",center,collision)
+    u=0.
+    for i,edge in enumerate(outline):
+        j=(i+1)%len(outline)
+        end=u+math.dist(edge,outline[j])
+        for lower,upper in zip(rings,rings[1:]):
+            v0,v1=lower[i][1],upper[i][1]
+            face(batch,[lower[i],upper[i],upper[j],lower[j]],
+                 [(u,v0),(u,v1),(end,v1),(end,v0)],(94,79,63),22,[0,1,2,0,2,3])
+        u=end
+    return Polygon([(a,b) for a,_,b in rings[-1]])
+
+
+def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=(),reviewed_catalog=None,cape_canopy=(),motorway=None,tree_road_surface=None):
     rng=random.Random(12963)
     records=Counter()
     from reviewed_art import tree_detail, emit_branches
@@ -131,6 +153,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     mapped_safe=prep(view.difference(unary_union(mapped_blockers)))
     clear_activity=unary_union(activity_surfaces)
     activity=prep(clear_activity)
+    tree_road=prep(roads if tree_road_surface is None else tree_road_surface)
     paths=[]
     for t,refs in ways.values():
         if t.get("highway") not in ("footway","pedestrian","cycleway","path","steps"):continue
@@ -234,7 +257,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         stem=max(.045 if juvenile or circumference is not None else .11,
                  min(.66,(circumference or number(t.get("circumference"),h*.14))/math.tau))
         footprint=q.buffer(stem,quad_segs=2)
-        if activity.intersects(footprint):return
+        if activity.intersects(footprint) or tree_road.intersects(footprint):return
         if regional and not (mapped_safe if identified else safe).covers(q.buffer(stem+.08)):return
         bins[key].append((x,z));records[reason]+=1
         base=h*(profile.crown_start if profile else .26 if needle else r.uniform(.34,.46))

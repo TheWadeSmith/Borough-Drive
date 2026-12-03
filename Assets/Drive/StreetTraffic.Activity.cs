@@ -14,6 +14,8 @@ public sealed partial class StreetTraffic
     readonly List<LaneSite> nearLocal = new(), nearPeer = new();
     float nextActivity, nextPeerBalance;
     bool alternateFocus;
+    int regionalTarget;
+    readonly HashSet<Vector2Int> trafficDistricts = new(), trafficStations = new();
     readonly float[] nextRouteAdmission = new float[255];
     readonly float[] closestCorridor = new float[255], observerStation = new float[255];
 
@@ -163,7 +165,7 @@ public sealed partial class StreetTraffic
                 peer && (remote - at).sqrMagnitude < TrafficRetention * TrafficRetention) continue;
             Retire(i);
         }
-        PopulateNearby(4);
+        PopulateNearby(regionalTarget>=64?6:4);
     }
 
     bool NoAmbientSlotsFree()
@@ -188,7 +190,7 @@ public sealed partial class StreetTraffic
         if(candidate>=0)Retire(candidate);
     }
 
-    void PopulateNearby(int batch)
+    void PopulateNearby(int batch,bool reducingDensity=false)
     {
         if (requestedSlots == 0 || activitySites.Count == 0) return;
         var local = GroundPoint(session.PlayerPosition);
@@ -197,6 +199,11 @@ public sealed partial class StreetTraffic
         nearPeer.Clear();
         if (peer && (remote - local).sqrMagnitude > 130 * 130)
             TrafficSitesNear(session.Link.Friend.position, nearPeer);
+        if (PopulationScale.Regional(session))
+        {
+            PopulateRegionalTraffic(batch,local,peer,remote,reducingDensity);
+            return;
+        }
         if (nearLocal.Count == 0 && nearPeer.Count == 0) return;
         int localCars = 0, peerCars = 0;
         for (int i = 0; i < Count; i++)
@@ -233,6 +240,107 @@ public sealed partial class StreetTraffic
             else localCars++;
             batch--;
         }
+    }
+
+    static bool NearerPeer(Vector2 at,Vector2 local,Vector2 remote) =>
+        (at-remote).sqrMagnitude<(at-local).sqrMagnitude;
+
+    int RegionalTrafficDemand(List<LaneSite> sites)
+    {
+        trafficStations.Clear();
+        trafficDistricts.Clear();
+        foreach(var site in sites)
+        {
+            var point=site.Position;
+            // Several circuits can share a lane. Count spaced positions, not route entries.
+            var station=new Vector2Int(Mathf.FloorToInt(point.x/20),Mathf.FloorToInt(point.y/20));
+            if(trafficStations.Contains(station))continue;
+            if(session.Town&&!session.Town.ActivityGroundLoaded(new Vector3(point.x,0,point.y)))continue;
+            trafficStations.Add(station);
+            trafficDistricts.Add(ActivityCell(point));
+        }
+        int extra=Mathf.Clamp((trafficDistricts.Count-4)*2,0,24);
+        return Mathf.Min(trafficStations.Count,PopulationScale.Target(28+extra,Density));
+    }
+
+    void PopulateRegionalTraffic(int batch,Vector2 local,bool peer,Vector2 remote,bool reducingDensity)
+    {
+        bool split=nearPeer.Count>0;
+        if(split)
+        {
+            // The two searches can overlap even when the drivers have separated.
+            nearLocal.RemoveAll(site=>NearerPeer(site.Position,local,remote));
+            nearPeer.RemoveAll(site=>!NearerPeer(site.Position,local,remote));
+        }
+        int localTarget=RegionalTrafficDemand(nearLocal),peerTarget=RegionalTrafficDemand(nearPeer);
+        PopulationScale.ShareCapacity(ref localTarget,ref peerTarget,Capacity);
+        regionalTarget=localTarget+peerTarget;
+
+        int localCars=0,peerCars=0;
+        int occupiedEnd=RoadCount;
+        for(int i=0;i<occupiedEnd;i++)
+        {
+            var car=cars[i];
+            if(!car.body.gameObject.activeSelf||car.parked.valid||car.responding)continue;
+            if(split&&NearerPeer(GroundPoint(car.body.position),local,remote))peerCars++;
+            else localCars++;
+        }
+        // Lowered settings take effect immediately. While moving between regions,
+        // release only distant cars outside both views and give each side time to fill.
+        bool rebalance=Time.unscaledTime>=nextPeerBalance&&localCars+peerCars>=regionalTarget&&
+            (localTarget>localCars||peerTarget>peerCars||localCars+peerCars>regionalTarget);
+        if((reducingDensity&&localCars+peerCars>regionalTarget)||rebalance)
+        {
+            do
+            {
+                bool trimPeer=peerCars-peerTarget>localCars-localTarget;
+                int slot=RegionalTrafficToRelease(local,peer,remote,split,trimPeer,reducingDensity);
+                if(slot<0)break;
+                Retire(slot);
+                if(trimPeer)peerCars--;else localCars--;
+            }while(reducingDensity&&localCars+peerCars>regionalTarget);
+            nextPeerBalance=Time.unscaledTime+2;
+        }
+
+        for(int id=0;id<requestedSlots&&batch>0&&localCars+peerCars<regionalTarget;id++)
+        {
+            bool fillLocal=localCars<localTarget,fillPeer=peerCars<peerTarget;
+            if(!fillLocal&&!fillPeer)break;
+            if(id>=allocated)EnsureSlots(id+1);
+            var car=cars[id];
+            if(car.body.gameObject.activeSelf)continue;
+            int localFill=localCars*peerTarget,peerFill=peerCars*localTarget;
+            bool remoteFirst=fillPeer&&(!fillLocal||peerFill<localFill||peerFill==localFill&&alternateFocus);
+            bool placed=remoteFirst ?
+                PlaceFromSites(id,car,nearPeer,local,peer,remote)||fillLocal&&PlaceFromSites(id,car,nearLocal,local,peer,remote) :
+                PlaceFromSites(id,car,nearLocal,local,peer,remote)||fillPeer&&PlaceFromSites(id,car,nearPeer,local,peer,remote);
+            if(!placed)break;
+            if(split&&NearerPeer(GroundPoint(car.body.position),local,remote))peerCars++;
+            else localCars++;
+            alternateFocus=!alternateFocus;
+            batch--;
+        }
+    }
+
+    int RegionalTrafficToRelease(Vector2 local,bool peer,Vector2 remote,bool split,bool trimPeer,bool force)
+    {
+        int slot=-1;
+        float furthest=force?-1:145*145;
+        int end=RoadCount;
+        for(int i=0;i<end;i++)
+        {
+            var car=cars[i];
+            if(!car.body.gameObject.activeSelf||car.parked.valid||car.responding||IsRidden(i))continue;
+            var position=car.body.position;
+            var at=GroundPoint(position);
+            if((split&&NearerPeer(at,local,remote))!=trimPeer)continue;
+            float distance=(at-local).sqrMagnitude;
+            if(peer)distance=Mathf.Min(distance,(at-remote).sqrMagnitude);
+            if(distance<=furthest||!force&&!OutsidePlayerViews(position,peer))continue;
+            slot=i;
+            furthest=distance;
+        }
+        return slot;
     }
 
     bool PlaceFromSites(int slot, Vehicle car, List<LaneSite> sites, Vector2 local, bool peer, Vector2 remote)

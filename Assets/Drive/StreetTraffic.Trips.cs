@@ -27,7 +27,7 @@ public sealed partial class StreetTraffic
             if(string.Equals(trip.arrivalId,route.trip.arrivalId,StringComparison.Ordinal))return false;
             active++;
         }
-        if(active>=Mathf.Max(1,requestedSlots/4))return false;
+        if(active>=Mathf.Max(1,Target/4))return false;
         var start=RoutePoint(route,0);
         if(!OutsidePlayerViews(start,peer)||!CorridorClear(car,start,Rotation(car),checkRoadCells:false))
             return false;

@@ -90,17 +90,40 @@ Shader "Borough/Streetscape"
                 if(finish==121)n=normalize(n+across*seams.x*sign(.5-phase.x)*.22);
                 c*=1.+relief+(grain-.42)*(finish==126?.06:finish==121?.18:.55);
             }
+            // Short crossed wavelets stay local to the water. Filter their
+            // normals as a pixel starts to span more than one wave.
+            float2 inlandWaterWavelets(float2 p,float t) {
+                float2 warped=p+.27*float2(sin(dot(p,float2(.72,.89))-t*.44),
+                                          cos(dot(p,float2(-.61,.83))+t*.31));
+                float3 phase=float3(dot(warped,float2(3.7,2.4))+t*1.10,
+                                    dot(warped,float2(-2.9,4.6))-t*.84,
+                                    dot(warped,float2(5.2,-2.2))+t*1.46);
+                float3 wave=sin(phase)*(1-smoothstep(.26,1.55,fwidth(phase)));
+                return float2(dot(wave,float3(.016,-.012,.010)),
+                              dot(wave,float3(.012,.017,-.008)));
+            }
+
             fixed4 frag(Output i):SV_Target {
                 float3 n=normalize(i.n);
                 float3 c=i.color.rgb;
                 int kind=(int)round(i.color.a*255);
+                // The saved display layer uses backing and prop modes with a shared light profile.
+                int shopProfile=-1;
+                bool shopBacking=false;
+                if(_BDShopInterior>.5 && kind>=128 && kind<152){
+                    shopBacking=kind<140;
+                    shopProfile=(kind-128)%12;
+                    kind=0;
+                }
                 bool ocean=kind==127;
                 if(ocean)kind=9;
                 int roof=kind==27 || (kind>=120 && kind<=126)?kind:0;
                 if(kind==0 && _BDLegacyRoof>.5 && n.y>.18)roof=n.y<.95?27:120;
                 if(roof!=0)kind=roof==126?23:0;
                 bool surveyedPavers=kind==119;
+                bool mineralGround=kind==118;
                 if(surveyedPavers)kind=0;
+                if(mineralGround)kind=5;
                 float gutter=0;
                 if(kind==30){
                     gutter=(1-smoothstep(.12,1,i.uv.x))*(.53+.47*hash(floor(i.p.xz*13)));
@@ -191,7 +214,7 @@ Shader "Borough/Streetscape"
                     float grain=hash(floor(i.uv*14.0))-.5;
                     c+=grain*.044*saturate(1-dist/26);
                 }
-                if(kind==5) {
+                if(kind==5&&!mineralGround) {
                     float2 tile=i.uv/float2(1.55,1.05);
                     float2 footprint=fwidth(tile);
                     tile.x+=.5*fmod(abs(floor(tile.y)),2);
@@ -213,9 +236,12 @@ Shader "Borough/Streetscape"
                 if(roof!=0)roofSurface(roof,i.p,n,c,roughness);
                 if(kind==6&&_BDNatural>.5){
                     float3 turf=tex2D(_BDTurf,i.p.xz*.47).rgb;
-                    // Keep the photographic blade detail while preserving a green lawn under blue skylight.
+                    // Preserve photographic blade contrast. The source has a warm cast
+                    // that should not set the hue of ordinary living turf.
                     float blade=dot(turf,float3(.27,.60,.13));
-                    c=lerp(turf*float3(.86,.97,.80),float3(.32,.425,.24)*clamp(blade/.30,.34,1.55),.52);
+                    float relief=clamp(.68+1.05*blade,.76,1.28);
+                    float growth=.96+.045*sin(dot(i.p.xz,float2(.87,.61)))*sin(dot(i.p.xz,float2(-.49,.79)));
+                    c=lerp(turf*float3(.74,1,.86),float3(.249,.411,.204)*relief,.88)*growth;
                 }
                 if(kind==22){
                     float2 grain=float2((i.p.x+i.p.z)*21,i.p.y*1.6);
@@ -250,6 +276,7 @@ Shader "Borough/Streetscape"
                         }
                     }
                     if(kind==5)surface*=c/max(i.color.rgb,.01);
+                    if(mineralGround)surface=i.color.rgb*(.79+.38*dot(albedo,float3(.299,.587,.114)));
                     if(facade)surface*=clamp(c/max(i.color.rgb,.01),.68,1.12);
                     c=lerp(c,surface,mask);
                 }
@@ -293,13 +320,22 @@ Shader "Borough/Streetscape"
                     c=lerp(i.color.rgb,lerp(grout,i.color.rgb*block*grain,stone),detail);
                 }
                 float3 viewDir=normalize(_WorldSpaceCameraPos-i.p);
-                if(kind==9){
+                bool inlandWater=kind==9 && !ocean;
+                float inlandFresnel=0;
+                if(ocean){
                     float2 ripples=i.p.xz*float2(1.3,2.1);
                     float t=_Time.y;
                     n=normalize(float3(.052*sin(ripples.x+ripples.y*.35+t*1.2),1,.085*sin(ripples.y-ripples.x*.61-t*.9)));
-                    if(ocean)n=normalize(n+float3(.13*sin(i.p.x*.19+i.p.z*.09+t*.72),0,.13*cos(i.p.z*.24+t*.61)));
+                    n=normalize(n+float3(.13*sin(i.p.x*.19+i.p.z*.09+t*.72),0,.13*cos(i.p.z*.24+t*.61)));
                     float fresnel=pow(1-saturate(dot(n,viewDir)),3);
-                    c=lerp(ocean?float3(.055,.20,.27):float3(.10,.27,.28),float3(.48,.62,.67),.20+fresnel*.76);
+                    c=lerp(float3(.055,.20,.27),float3(.48,.62,.67),.20+fresnel*.76);
+                }else if(inlandWater){
+                    // Grazing colour follows the real surface, while the
+                    // small waves disturb only its lighting and reflection.
+                    inlandFresnel=pow(1-saturate(dot(n,viewDir)),3);
+                    float2 ripple=inlandWaterWavelets(i.p.xz,_Time.y);
+                    n=normalize(n+float3(ripple.x,0,ripple.y));
+                    c=lerp(float3(.095,.235,.23),float3(.46,.58,.60),.17+inlandFresnel*.67);
                 }
                 float sun=dot(n,normalize(_WorldSpaceLightPos0.xyz));
                 float3 tone=lerp(float3(.70,.78,.91),float3(1.13,1.025,.875),smoothstep(-.12,.49,sun));
@@ -310,8 +346,13 @@ Shader "Borough/Streetscape"
                     float hemisphere=saturate(n.y*.5+.5);
                     float3 ambient=lerp(float3(.53,.50,.465),float3(.74,.80,.86),hemisphere);
                     day=c*(ambient+_LightColor0.rgb*(.53*saturate(sun)*shadow));
-                    float spec=pow(saturate(dot(n,normalize(viewDir+normalize(_WorldSpaceLightPos0.xyz)))),kind==9?92:60);
-                    day+=_LightColor0.rgb*spec*shadow*(kind==9?.65:glassMask*.29+.12*(1-roughness));
+                    float spec=pow(saturate(dot(n,normalize(viewDir+normalize(_WorldSpaceLightPos0.xyz)))),
+                                   inlandWater?54:kind==9?92:60);
+                    day+=_LightColor0.rgb*spec*shadow*(inlandWater?.22:kind==9?.65:glassMask*.29+.12*(1-roughness));
+                    UNITY_BRANCH if(inlandWater && _BDProbeWeight>.001){
+                        float3 reflected=texCUBElod(_BDStreetProbe,float4(reflect(-viewDir,n),3.1)).rgb;
+                        day=lerp(day,reflected*float3(.76,.88,.89),_BDProbeWeight*(.05+.25*inlandFresnel));
+                    }
                     if(kind==17 || kind==18){
                         float3 metalSky=texCUBElod(_BDStreetProbe,float4(reflect(-viewDir,n),3.0)).rgb;
                         day+=_LightColor0.rgb*spec*shadow*.30 + metalSky*c*(_BDProbeWeight*.25);
@@ -335,7 +376,7 @@ Shader "Borough/Streetscape"
                 }
                 float3 moon=c*lerp(float3(.14,.19,.29),float3(.35,.41,.56),saturate(sun)*shadow);
                 c=lerp(day,moon,_BDNight)+baseColor*BoroughLocalLight(i.p,n);
-                UNITY_BRANCH if (dist < 76) c+=baseColor*BoroughShopSpill(i.p,n);
+                UNITY_BRANCH if (dist < 76 && _BDShopInterior<.5) c+=baseColor*BoroughShopSpill(i.p,n);
                 UNITY_BRANCH if (damp>.004) {
                     float roadRoughness=lerp(.67,.22,damp);
                     // Water fills microtexture without flattening the grade or camber.
@@ -365,7 +406,11 @@ Shader "Borough/Streetscape"
                 c+=_BDNight*litWindow*float3(.68,.45,.22);
                 if (_BDShopInterior>.5) {
                     float interior=smoothstep(.10,.76,_BDNight)*(1-smoothstep(49,68,dist));
-                    c+=interior*baseColor*float3(1.60,1.05,.59);
+                    float strength=shopProfile>=0?.19+.15*(shopProfile%4):.44;
+                    float warmth=shopProfile>=0?(shopProfile/4)*.5:.5;
+                    // Keep contrast between the softly lit wall and the furniture in front of it.
+                    float bounce=shopBacking?lerp(.83,1.20,smoothstep(.75,2.65,i.uv.y)):(.67+.25*saturate(n.y));
+                    c+=interior*baseColor*BoroughShopTint(warmth)*strength*bounce;
                 }
                 if(kind==25) c=i.color.rgb*lerp(1.08,1.35,_BDNight);
                 if(kind==8) c=lerp(c,float3(1,.86,.54),_BDNight*(1-_BDBrokenLamp));

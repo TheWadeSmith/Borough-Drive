@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.24",
+      "title": "Frederick streets and public spaces",
+      "notes": [
+        "Generated towns and cities support more pedestrians and traffic as road and sidewalk capacity increases.",
+        "Storefronts have more varied displays behind the glass, with varied interior light after dark.",
+        "Inland water has softer ripples. Parks and street edges use healthier grass where the source supports it, with distinct paths, mulch and exposed ground.",
+        "Tree placement keeps foliage clear of road lanes, and bark and curb finishes read more clearly at sidewalk level."
+      ]
+    },
+    {
       "version": "1.23.23",
       "title": "Town details at street level",
       "notes": [

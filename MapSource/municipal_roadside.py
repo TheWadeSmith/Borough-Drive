@@ -19,6 +19,7 @@ from motorway_roadside import MOTORWAYS, MotorwayRoadside, guardrail, jersey, re
 PAGE_LIMIT = 2048
 AREA_LIMIT = 120000
 CLEARANCE = .10
+TREE_TRUNK_RADIUS = .17
 
 
 def geometries(shape, kind):
@@ -227,7 +228,7 @@ def _sheltered_shapes(page, scope, hardscape, land, cover, scrub, plan):
 def _plant(batch, shape):
     kind,x,z,radius,seed = shape
     if kind=="tree":
-        trunk=.17
+        trunk=TREE_TRUNK_RADIUS
         for side in range(6):
             a,b=map(lambda i:i*math.tau/6,(side,side+1))
             l=(x+trunk*math.cos(a),z+trunk*math.sin(a))
@@ -254,7 +255,7 @@ class RoadsideArchive:
         self.total=0
         self.pages=set()
 
-    def page(self, index, mask, outer, road: PageRoads, walks, water, buildings, cover, scrub, mapped=(), *, deck_guards=()):
+    def page(self, index, mask, outer, road: PageRoads, walks, water, buildings, cover, scrub, mapped=(), *, deck_guards=(), tree_road_surface=None):
         # Inference is constrained to this section's paved coverage. Clip each
         # complete physical footprint at the disjoint outer/core and tile edges.
         plan=MotorwayRoadside(road.axes,road.links,road.nodes,road.entrances,mask.buffer(12),
@@ -329,7 +330,10 @@ class RoadsideArchive:
                 # 30 mm above this callback, so the base sits on that top.
                 batch[0].face(points,color,mode,indices,height=lambda x,z:deck_height(x,z)-.055)
             jersey(barrier,group,bridge_face,[])
+        tree_roads=road.pavement if tree_road_surface is None else tree_road_surface
         for shape in _sheltered_shapes(mask,verge,hard,outer,cover,scrub,plan):
+            if shape[0]=="tree" and tree_roads.intersects(Point(shape[1],shape[2]).buffer(TREE_TRUNK_RADIUS,quad_segs=3)):
+                continue
             _plant(plants,shape)
         if not any(value.indices for value in (solids,rails,plants)):
             return

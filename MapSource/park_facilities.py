@@ -190,7 +190,8 @@ def field_layout(sport, frame, point, footprint, available, play, draw, solid):
 
 
 def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid, pieces, group, face,
-          *, cover=None, lawn=None, hard=None, barriers=None, nav=None, activity_surfaces=None,catalog=None):
+          *, cover=None, lawn=None, hard=None, barriers=None, nav=None, activity_surfaces=None,catalog=None,
+          known_lawn=None):
     facilities=[]
     occupied=None
     nav = [] if nav is None else nav
@@ -244,8 +245,28 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
         activity_parts=list(pieces(available,"Polygon"))
         if activity_surfaces is not None:
             activity_surfaces.extend(activity_parts)
-        for part in activity_parts:
-            flat("Park activity surfaces",part,.145,tone,6 if grass_pitch else 4 if sport=="basketball" and surface!="clay" else 0,True)
+        if what=="playground" and not surface:
+            # The mapped outline marks use, not coverage. Retain the underlying grass,
+            # woodland and paths outside positively observed exposed surfacing.
+            exposed=cover.exposed_play_surface(available) if cover is not None else Polygon()
+            if hard is not None:
+                exposed=exposed.difference(hard)
+            if known_lawn is not None:
+                exposed=exposed.difference(known_lawn)
+            for part in pieces(exposed,"Polygon"):
+                if part.area>=8:
+                    flat("District finish earth",part,.145,tone,0,True)
+        else:
+            layer,mode="Park activity surfaces",6 if grass_pitch else 4 if sport=="basketball" and surface!="clay" else 0
+            if what=="playground":
+                layer,mode={
+                    "asphalt":(layer,4),"concrete":(layer,5),"concrete:plates":(layer,5),
+                    "woodchips":("District finish mulch playground",0),"mulch":("District finish mulch playground",0),
+                    "gravel":("District finish gravel",0),"fine_gravel":("District finish gravel",0),
+                    "dirt":("District finish earth",0),"ground":("District finish earth",0),
+                }.get(surface,(layer,mode))
+            for part in activity_parts:
+                flat(layer,part,.145,tone,mode,True)
         rect=list(p.minimum_rotated_rectangle.exterior.coords)
         a,b=max(zip(rect,rect[1:]),key=lambda e:math.dist(*e))
         if b < a:
@@ -263,7 +284,7 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
             for part in pieces(paint,"Polygon"):
                 flat("Park court lines",part,.157,(224,221,202),0,False)
         detail = {}
-        model="mapped surface"
+        model="mapped playground boundary" if what=="playground" and not surface else "mapped surface"
         if what=="track" and sport=="running":
             detail=running_lanes(p,t,available,field_stripe)
         elif what=="pitch" and sport in ("soccer","american_football"):

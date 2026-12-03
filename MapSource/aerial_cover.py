@@ -144,9 +144,9 @@ class Cover:
                 patches.append(polygon.simplify(spacing*.23,preserve_topology=True))
         return unary_union(patches) if patches else Polygon()
 
-    def path_surface(self, corridor):
+    def path_surface(self, corridor, *, max_spacing=2):
         """Follow visible neutral, non-vegetated pavement around a mapped pedestrian alignment."""
-        if self.rgb is None or corridor.is_empty or max(self.dx,self.dz)>2:return Polygon()
+        if self.rgb is None or corridor.is_empty or max(self.dx,self.dz)>max_spacing:return Polygon()
         x0,z0,x1,z1=corridor.bounds
         i=max(0,math.floor((x0-self.x)/self.dx));j=max(0,math.floor((self.z-z1)/self.dz))
         k=min(self.green.shape[1],math.ceil((x1-self.x)/self.dx));l=min(self.green.shape[0],math.ceil((self.z-z0)/self.dz))
@@ -162,6 +162,41 @@ class Cover:
                 boxes.append(box(self.x+(i+a)*self.dx,self.z-(row+1)*self.dz,
                                  self.x+(i+b)*self.dx,self.z-row*self.dz))
         return unary_union(boxes).intersection(corridor).simplify(.25) if boxes else Polygon()
+    def lawn_growth(self, footprint):
+        """Complement a grass survey within admitted margins using colour and infrared."""
+        if self.rgb is None or self.nir is None or footprint.is_empty or max(self.dx,self.dz)>2.5:
+            return Polygon()
+        x0,z0,x1,z1=footprint.bounds
+        i=max(0,math.floor((x0-self.x)/self.dx));j=max(0,math.floor((self.z-z1)/self.dz))
+        k=min(self.green.shape[1],math.ceil((x1-self.x)/self.dx))
+        l=min(self.green.shape[0],math.ceil((self.z-z0)/self.dz))
+        if k<=i or l<=j:
+            return Polygon()
+        r,g,b=self.rgb[j:l,i:k].transpose(2,0,1)
+        nir=self.nir[j:l,i:k]
+        plants=(g>r*1.065)&(g>=b*1.05)&(g>45)&(nir>110)&(nir-r>.30*(nir+r+1))
+        traced=self.contour(plants,self.x+i*self.dx,self.z-j*self.dz,self.dx,self.dz)
+        return traced.intersection(footprint)
+
+    def exposed_play_surface(self, footprint):
+        """Trace distinct exposed tan cover inside a mapped play area; its material is unspecified."""
+        if self.rgb is None or self.nir is None or footprint.is_empty or max(self.dx,self.dz)>2.5:
+            return Polygon()
+        x0,z0,x1,z1=footprint.bounds
+        i=max(0,math.floor((x0-self.x)/self.dx));j=max(0,math.floor((self.z-z1)/self.dz))
+        k=min(self.green.shape[1],math.ceil((x1-self.x)/self.dx))
+        l=min(self.green.shape[0],math.ceil((self.z-z0)/self.dz))
+        if k<=i or l<=j:
+            return Polygon()
+        r,g,b=self.rgb[j:l,i:k].transpose(2,0,1)
+        nir=self.nir[j:l,i:k]
+        warm=(r>=112)&(r>=g+2)&(g>=b+8)&(r-b<41)
+        bare=(nir>32)&(nir-r<.28*(nir+r+1))&~self.green[j:l,i:k]
+        if np.count_nonzero(warm&bare)<3:
+            return Polygon()
+        traced=self.contour(warm&bare,self.x+i*self.dx,self.z-j*self.dz,self.dx,self.dz)
+        return traced.intersection(footprint)
+
     def crown_peaks(self,surface,ground):
         """A green patch must also stand above ground in the independent surface survey."""
         if self.rgb is None or surface is None or surface.data is None:return

@@ -98,7 +98,9 @@ public sealed partial class StreetTraffic : MonoBehaviour
     float nextPopulate;
     bool populatePending;
     int laneCapacity=Capacity;
-    public int Target=>Mathf.Min(laneCapacity,PopulationScale.Target(session.MapId==0?24:28,Density));
+    int BaseTarget=>Mathf.Min(laneCapacity,PopulationScale.Target(session.MapId==0?24:28,Density));
+    public int Target=>!PopulationScale.Regional(session)?BaseTarget:
+        Watching?Mathf.Max(BaseTarget,ActiveCount):regionalTarget;
     public int ActiveCount {get{int n=0;for(int i=0;i<Count;i++)if(cars[i].body.gameObject.activeSelf&&!cars[i].parked.valid)n++;return n;}}
     float nextTrim;
     int requestedSlots;
@@ -220,11 +222,18 @@ public sealed partial class StreetTraffic : MonoBehaviour
     }
     public void SetDensity(int level,bool save){
         if(Watching)return;
+        int previous=Density;
         Density=Mathf.Clamp(level,0,PopulationScale.TrafficMax);
         if(save){PlayerPrefs.SetInt("Borough.TrafficScale",Density);PlayerPrefs.Save();}
-        requestedSlots=routes.Length==0?0:Target;
-        Populate(8);
-        Trim();
+        bool regional=PopulationScale.Regional(session);
+        requestedSlots=routes.Length==0||Density==0?0:regional?Capacity:BaseTarget;
+        if(regional)
+        {
+            regionalTarget=0;
+            if(requestedSlots>0)PopulateNearby(8,Density<previous);
+        }
+        else Populate(8);
+        if(!regional||requestedSlots==0)Trim();
     }
     void Populate(int batch){
         if(StreamsTraffic){PopulateNearby(batch);return;}

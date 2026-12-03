@@ -8,13 +8,13 @@ public partial class PedestrianCrowd
     const float WalkCell = 100;
     const float WalkAdmission = 182;
     int CoreCount => ZoneCount * PerZone;
-    bool StreamWalks => Session.Location.area != null &&
-        (Session.Town || Session.Map.halfX >= 400 || Session.Map.halfZ >= 400);
+    bool StreamWalks => PopulationScale.Regional(Session);
     ulong streamMask;
     readonly float[] nextReuse = new float[StreamSlots];
     readonly IList<Vector3>[] streamPaths = new IList<Vector3>[StreamSlots];
     readonly Dictionary<Vector2Int, List<Vector3>> coreWalkSites = new();
     readonly List<Vector3> localWalkSites = new(), peerWalkSites = new();
+    readonly HashSet<Vector2Int> walkDistricts = new(), walkStations = new();
     readonly System.Random walkRandom = new(14283);
     float nextWalkStream;
     bool walkTurn;
@@ -78,6 +78,26 @@ public partial class PedestrianCrowd
         streamMask = wanted;
     }
 
+    int RegionalWalkDemand(List<Vector3> sites,int core,bool separate)
+    {
+        if(sites.Count<2)return 0;
+        walkDistricts.Clear();
+        walkStations.Clear();
+        foreach(var site in sites)
+        {
+            walkDistricts.Add(WalkBucket(site));
+            walkStations.Add(new Vector2Int(Mathf.FloorToInt(site.x/17),Mathf.FloorToInt(site.z/17)));
+        }
+        int baseline=PopulationScale.Target(separate?16:24,Density);
+        int extra=PopulationScale.Target(Mathf.Clamp((walkDistricts.Count-2)*3,0,20),Density);
+        // Existing core residents fill the base demand. Walkable surrounding
+        // districts can support additional streamed residents.
+        return Mathf.Min(walkStations.Count,Mathf.Max(0,baseline-core)+extra);
+    }
+
+    static bool WalkNearerPeer(Vector3 at,Vector3 local,Vector3 remote) =>
+        WalkDistance(at,remote)<WalkDistance(at,local);
+
     void StreamWalkers()
     {
         if(Time.unscaledTime<nextWalkStream)return;
@@ -85,66 +105,102 @@ public partial class PedestrianCrowd
         var local=Session.PlayerPosition;
         bool peer=Session.Link.Together;
         Vector3 remote=peer?Session.Link.Friend.position:default;
-        float retain=255*255;
-        ulong keep=streamMask;
-        int activeStreams=0;
-        int limit=PopulationScale.Target(24,Density);
         bool separate=peer&&WalkDistance(local,remote)>145*145;
-        for(int i=0;i<StreamSlots;i++){
+        int limit=Mathf.Min(StreamSlots,PopulationScale.Target(separate?56:40,Density));
+        ulong keep=streamMask;
+        int localCount=0,peerCount=0,activeStreams=0;
+        for(int i=0;i<StreamSlots;i++)
+        {
             var person=people[CoreCount+i];
             if(!person)continue;
-            Vector3 p=person.SnapshotPosition;
-            bool near=WalkDistance(p,local)<retain||peer&&WalkDistance(p,remote)<retain;
-            if(!near||activeStreams>=limit||Session.Town&&!Session.Town.ActivityGroundLoaded(p)){
+            Vector3 at=person.SnapshotPosition;
+            bool near=WalkDistance(at,local)<255*255||peer&&WalkDistance(at,remote)<255*255;
+            if(!near||activeStreams>=limit||Session.Town&&!Session.Town.ActivityGroundLoaded(at))
+            {
                 keep&=~(1UL<<i);
                 continue;
             }
             activeStreams++;
+            if(separate&&WalkNearerPeer(at,local,remote))peerCount++;
+            else localCount++;
         }
         ApplyStreamMask(keep);
         if(limit==0)return;
-        int localCount=0,peerCount=0;
-        foreach(var person in people){
+
+        int localCore=0,peerCore=0;
+        for(int i=0;i<CoreCount;i++)
+        {
+            var person=people[i];
             if(!person||!person.isActiveAndEnabled||person.Down)continue;
-            if(WalkDistance(person.SnapshotPosition,local)<160*160)localCount++;
-            if(separate&&WalkDistance(person.SnapshotPosition,remote)<160*160)peerCount++;
+            var at=person.SnapshotPosition;
+            if(separate&&WalkNearerPeer(at,local,remote))
+            {
+                if(WalkDistance(at,remote)<WalkAdmission*WalkAdmission)peerCore++;
+            }
+            else if(WalkDistance(at,local)<WalkAdmission*WalkAdmission)localCore++;
         }
-        int target=PopulationScale.Target(separate?16:24,Density);
-        if(localCount<target)FillWalkSites(local,localWalkSites);else localWalkSites.Clear();
-        if(separate&&peerCount<target)FillWalkSites(remote,peerWalkSites);else peerWalkSites.Clear();
-        if(activeStreams>=limit){
-            if(peerWalkSites.Count==0||peerCount>=target/2||localCount<=target/2)return;
-            int release=-1;float distance=145*145;
-            for(int i=0;i<StreamSlots;i++){
+        FillWalkSites(local,localWalkSites);
+        peerWalkSites.Clear();
+        if(separate)
+        {
+            FillWalkSites(remote,peerWalkSites);
+            localWalkSites.RemoveAll(at=>WalkNearerPeer(at,local,remote));
+            peerWalkSites.RemoveAll(at=>!WalkNearerPeer(at,local,remote));
+        }
+        int localTarget=RegionalWalkDemand(localWalkSites,localCore,separate);
+        int peerTarget=RegionalWalkDemand(peerWalkSites,peerCore,separate);
+        PopulationScale.ShareCapacity(ref localTarget,ref peerTarget,limit);
+
+        // A second player can need room while the first still holds the pool.
+        // Recycle only the overrepresented side's farthest walker beyond both near views.
+        if((localCount<localTarget||peerCount<peerTarget)&&activeStreams>=localTarget+peerTarget)
+        {
+            bool releasePeer=peerCount-peerTarget>localCount-localTarget;
+            int release=-1;
+            float distance=145*145;
+            for(int i=0;i<StreamSlots;i++)
+            {
                 var person=people[CoreCount+i];
-                if(!person||person.Down||WalkDistance(person.SnapshotPosition,remote)<160*160)continue;
-                float gap=WalkDistance(person.SnapshotPosition,local);
-                if(gap>distance){distance=gap;release=i;}
+                if(!person||person.Down)continue;
+                var at=person.SnapshotPosition;
+                if((separate&&WalkNearerPeer(at,local,remote))!=releasePeer)continue;
+                float gap=WalkDistance(at,local);
+                if(peer)gap=Mathf.Min(gap,WalkDistance(at,remote));
+                if(gap<=distance)continue;
+                distance=gap;
+                release=i;
             }
             if(release<0)return;
             ApplyStreamMask(streamMask&~(1UL<<release));
+            if(releasePeer)peerCount--;else localCount--;
             activeStreams--;
         }
-        for(int i=0,budget=3;i<StreamSlots&&budget>0&&activeStreams<limit;i++){
+
+        Vector3[] localPaths=null,peerPaths=null;
+        int budget=Mathf.Min(6,3+(localTarget+peerTarget)/16);
+        for(int i=0;i<StreamSlots&&budget>0&&activeStreams<localTarget+peerTarget;i++)
+        {
             if(people[CoreCount+i]||Time.unscaledTime<nextReuse[i])continue;
-            bool other=peerWalkSites.Count>0&&(localWalkSites.Count==0||peerCount<localCount||
-                peerCount==localCount&&walkTurn);
-            var sites=other?peerWalkSites:localWalkSites;
-            if(!TryStreamWalker(i,sites,local,peer,remote)){
-                var backup=other?localWalkSites:peerWalkSites;
-                if(!TryStreamWalker(i,backup,local,peer,remote))break;
-            }
+            bool fillLocal=localCount<localTarget,fillPeer=peerCount<peerTarget;
+            if(!fillLocal&&!fillPeer)break;
+            int localFill=localCount*peerTarget,peerFill=peerCount*localTarget;
+            bool remoteFirst=fillPeer&&(!fillLocal||peerFill<localFill||peerFill==localFill&&walkTurn);
+            bool placed=remoteFirst ?
+                TryStreamWalker(i,peerWalkSites,ref peerPaths,local,peer,remote)||
+                    fillLocal&&TryStreamWalker(i,localWalkSites,ref localPaths,local,peer,remote) :
+                TryStreamWalker(i,localWalkSites,ref localPaths,local,peer,remote)||
+                    fillPeer&&TryStreamWalker(i,peerWalkSites,ref peerPaths,local,peer,remote);
+            if(!placed)break;
             var admitted=people[CoreCount+i].SnapshotPosition;
-            if(WalkDistance(admitted,local)<160*160)localCount++;
-            if(separate&&WalkDistance(admitted,remote)<160*160)peerCount++;
-            if(localCount>=target)localWalkSites.Clear();
-            if(peerCount>=target)peerWalkSites.Clear();
+            if(separate&&WalkNearerPeer(admitted,local,remote))peerCount++;
+            else localCount++;
             walkTurn=!walkTurn;
-            activeStreams++;budget--;
+            activeStreams++;
+            budget--;
         }
     }
 
-    bool TryStreamWalker(int slot,List<Vector3> sites,Vector3 local,bool peer,Vector3 remote)
+    bool TryStreamWalker(int slot,List<Vector3> sites,ref Vector3[] paths,Vector3 local,bool peer,Vector3 remote)
     {
         if(sites.Count<2)return false;
         var boundary=Session.Map.Boundary;
@@ -153,15 +209,16 @@ public partial class PedestrianCrowd
             if(WalkDistance(candidate,local)<28*28||peer&&WalkDistance(candidate,remote)<28*28)continue;
             if(!NavMesh.SamplePosition(candidate,out var hit,.85f,WalkOnly))continue;
             Vector3 at=hit.position;
-            if(boundary&&!boundary.Contains(new Vector2(at.x,at.z),2))continue;
+            if((boundary&&!boundary.Contains(new Vector2(at.x,at.z),2))||
+                (Session.Town&&!Session.Town.ActivityGroundLoaded(at)))continue;
             bool crowded=false;
             foreach(var person in people){
                 if(!person||!person.isActiveAndEnabled||WalkDistance(person.SnapshotPosition,at)>=3*3)continue;
                 crowded=true;break;
             }
             if(crowded||Physics.CheckCapsule(at+Vector3.up*.35f,at+Vector3.up*1.43f,.26f,1|(1<<2)|(1<<11),QueryTriggerInteraction.Ignore))continue;
-            // Keep an immutable target set for this resident until it leaves the area.
-            streamPaths[slot]=sites.ToArray();
+            // The residents admitted together can share an immutable destination set.
+            streamPaths[slot]=paths??=sites.ToArray();
             streamMask|=1UL<<slot;
             Spawn(CoreCount+slot,at,(slot*137)%360);
             return true;

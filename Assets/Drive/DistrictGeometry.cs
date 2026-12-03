@@ -177,7 +177,8 @@ public static class DistrictGeometry
                     landmarkMaterials.Add(surface,exterior);
                 }
                 renderer.sharedMaterial=exterior;
-            }else if(title.StartsWith("Storefront glazing")){
+            }else if(title.StartsWith("Storefront glazing") ||
+                     title.StartsWith("Display window glass [",System.StringComparison.Ordinal)){
                 if(!glass){
                     glass=new Material(glassShader){name="Display and canopy glass"};
                     save("Storefront glass material",glass);

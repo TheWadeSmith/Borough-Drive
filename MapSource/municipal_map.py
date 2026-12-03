@@ -875,8 +875,10 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 page_roads,grade_height,grade_clearance=grade_clearance,entrance_nodes=access)
             scrub=shapely.union_all([g for props,g in features("landcover")
                                     if props.get("class")=="scrub" or props.get("subclass")=="scrub"])
+            plant_roads=area_union([road_ground,*[surface for surface,_ in fallback_pavement]])
             roadside_archive.page(idx,raw_mask,grade.outer_identity,page_context,paths,wet,shapely.union_all([p for _,_,p in shells]),
-                          shapely.union_all(woody_cover),scrub,mapped=reviewed_barriers,deck_guards=deck_guards)
+                          shapely.union_all(woody_cover),scrub,mapped=reviewed_barriers,deck_guards=deck_guards,
+                          tree_road_surface=plant_roads)
         with (directory/f"{idx}.bin").open("wb") as f:
             f.write(b"TWN4")
             for group in groups:group.write(f)

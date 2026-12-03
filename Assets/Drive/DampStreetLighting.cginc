@@ -21,12 +21,17 @@ float BoroughStreetExposure(float3 p)
     return exposure;
 }
 
+float3 BoroughShopTint(float warmth)
+{
+    return lerp(float3(.86, .92, 1), float3(1, .75, .49), warmth);
+}
+
 // The panes are small area emitters. Yaw gates spill to the street side of
 // the aperture, and their width reduces falloff directly beneath the display.
 float3 BoroughShopSpill(float3 p, float3 normal)
 {
     float night = smoothstep(.10, .75, _BDNight);
-    float warmth = 0;
+    float3 spill = 0;
     UNITY_BRANCH if (_BDShopCount > 0 && night > 0)
     {
         [loop] for (int k = 0; k < min(_BDShopCount, 6); k++)
@@ -39,11 +44,11 @@ float3 BoroughShopSpill(float3 p, float3 normal)
             float fall = saturate(1 - length(float2(max(0, across - source.w * .7), front)) / 9);
             float aim = smoothstep(-.42, .70, front);
             float incidence = saturate(dot(normal, -gap * rsqrt(max(dot(gap,gap), .06))));
-            warmth += shape.z * aim * fall * fall * saturate(1 - abs(gap.y) / 5)
+            spill += BoroughShopTint(shape.w) * shape.z * aim * fall * fall * saturate(1 - abs(gap.y) / 5)
                 * (.32 + .68 * incidence);
         }
     }
-    return float3(1, .62, .30) * min(warmth, 1.4) * night * .92;
+    return min(spill, 1.0) * night * .92;
 }
 
 float3 BoroughDampHighlights(float3 p, float3 normal, float3 view, float wet, float roughness)
@@ -52,7 +57,7 @@ float3 BoroughDampHighlights(float3 p, float3 normal, float3 view, float wet, fl
     float3 reflected = reflect(-view, normal);
     float grazing = 1 - saturate(dot(normal, view));
     float shine = 0;
-    float shop = 0;
+    float3 shop = 0;
     [unroll] for (int j = 0; j < 4; j++)
     {
         UNITY_BRANCH if (_BDHeadPos[j].w > .001)
@@ -81,11 +86,11 @@ float3 BoroughDampHighlights(float3 p, float3 normal, float3 view, float wet, fl
         float distanceSq = max(dot(toward, toward), .06);
         float fall = saturate(1 - sqrt(distanceSq) / 15);
         float angle = saturate(dot(reflected, toward * rsqrt(distanceSq)));
-        shop += shape.z * smoothstep(-.22, .90, front) * fall * fall
+        shop += BoroughShopTint(shape.w) * shape.z * smoothstep(-.22, .90, front) * fall * fall
             * pow(angle, lerp(21, 7, roughness));
     }
     return wet * night * (float3(1, .94, .81) * min(shine, 1.25)
-        + float3(1, .62, .30) * min(shop, 1.1));
+        + min(shop, .85));
 }
 
 #endif
