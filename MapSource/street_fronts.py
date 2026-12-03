@@ -393,7 +393,8 @@ class Frontages:
 
     def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=(),*,infer_ground_windows=True,wall_finish=None,
               shop_grades=None,ground=None,inferred_front=None,inferred_entry=None,absolute_face=None,edge_face=None,wall_datum=None,
-              fascia_openings=None,entry_cutouts=None,recovered_entry=None,recovery=None,recovered_window_edge=None):
+              fascia_openings=None,entry_cutouts=None,recovered_entry=None,recovery=None,recovered_window_edge=None,
+              stock_portal=None):
         ring=list(orient(poly,1).exterior.coords)
         if landmark in ("citizens","square","acnb","jeweler"):
             ring=list(orient(poly.simplify(.17,preserve_topology=True),1).exterior.coords)
@@ -686,6 +687,7 @@ class Frontages:
                             kit.collision=False
                             kit.detail_layer="Architectural relief"
                             datum=wall_datum
+                            head=None
                             if datum is not None and top-.19>=2.82:
                                 head=graded_doorway(kit,l,r,sill,datum+top-.32,retail or hotel or bool(fitted and fitted.glazed),
                                                    glass_leaf=bool(fitted and fitted.glazed))
@@ -695,10 +697,18 @@ class Frontages:
                                     # Match the piers' field and UV phase. The top
                                     # seats 5 cm inside the opaque fascia.
                                     wall_box(l,r,head-datum,top-.19,.08,wall_tint,cladding,datum=datum)
-                                    continue
-                            kit.block(l,r,sill,sill+2.18,-.35,-.25,(metal,0))
-                            kit.block(l+.035,r-.035,sill+.025,sill+2.10,-.25,-.19,((85,69,53),0))
-                            kit.block(l+.09,r-.09,sill+1.05,sill+1.85,-.19,-.15,((52,70,70),23))
+                            if head is None:
+                                kit.block(l,r,sill,sill+2.18,-.35,-.25,(metal,0))
+                                kit.block(l+.035,r-.035,sill+.025,sill+2.10,-.25,-.19,((85,69,53),0))
+                                kit.block(l+.09,r-.09,sill+1.05,sill+1.85,-.19,-.15,((52,70,70),23))
+                            if (stock_portal is not None and not tenants and (fitted or (a,b)==inferred_front)
+                                    and not (shop_grades and (a,b) in shop_grades)):
+                                stock_portal.update(edge=(a,b),openingM=(l,r),openingY=(sill,head if head is not None else sill+2.18))
+                                if head is not None and cut is None:
+                                    stock_portal["backing"]=(head,datum+top-.19,.08)
+                                if fitted is None:
+                                    stock_portal["legacyEntry"]=dict(status="emitted",axisM=round(portal,3),
+                                        sillY=round(sill,3),widthM=round(r-l,3),source="legacy addressed frontage joinery")
                         elif door:
                             # Walkable-grade sill and a shaded door behind the facade plane.
                             threshold=group("Shop entrance thresholds",((a[0]+b[0])*.5,(a[1]+b[1])*.5),True) if fit else None

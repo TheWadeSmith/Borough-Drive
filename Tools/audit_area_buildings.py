@@ -198,7 +198,21 @@ def assess(row, raw_tags, cited, witness=None):
                     if name in ENTRY_RESERVATIONS and type(count) is int and count > 0}
     observed = (len(docs.get("windows", ())) + sum(len(f.get("windowBoxesM", ())) for f in authored)
                 + ((a.get("observedWalkup") or {}).get("windowCount") or 0))
-    lower = a.get("inferredAddressedFrontage") or {}
+    lower = a.get("inferredAddressedFrontage")
+    if not isinstance(lower, dict):
+        lower = {}
+    legacy_entry = lower.get("entry")
+    legacy_edge = lower.get("edge")
+    if (isinstance(legacy_edge,(tuple,list)) and len(legacy_edge)==2
+            and all(isinstance(pt,(tuple,list)) and len(pt)==2 and all(map(metric,pt)) for pt in legacy_edge)):
+        legacy_span = math.dist(*legacy_edge)
+    else:
+        legacy_span = 0.
+    if (not isinstance(legacy_entry,dict) or legacy_entry.get("status")!="emitted" or not positive(legacy_span)
+            or not metric(legacy_entry.get("axisM")) or not -.001<=legacy_entry["axisM"]<=legacy_span+.001
+            or not metric(legacy_entry.get("sillY")) or not positive(legacy_entry.get("widthM"))
+            or legacy_entry["widthM"]>legacy_span+.001):
+        legacy_entry = None
     fallback = a.get("inferredFrontDoors") or 0
     stock_entry = (a.get("streetCarpentry") or {}).get("doorM") is not None
     elevations = a.get("streetElevations", ())
@@ -211,12 +225,15 @@ def assess(row, raw_tags, cited, witness=None):
     flags = []
     witness = witness or {}
     documented_entry = bool(existing or counted_authored)
-    emitted_receipt = documented_entry or bool(fitted or stock_entry or tenant_doors or a.get("entranceRendered"))
+    emitted_receipt = documented_entry or bool(fitted or legacy_entry or stock_entry or tenant_doors or a.get("entranceRendered"))
     planned_entry = bool(fallback or a.get("assembledEntranceWalls"))
     mapped_entry = bool(a.get("mappedEntrances") or raw_tags.get("entrance") not in (None,"","no"))
     if observed_entry := witness.get("emission"):
         emission = evidence("observed_emitted","door geometry verified against this archive",
                             kind=observed_entry["kind"], reference=observed_entry["reference"])
+    elif legacy_entry and not (documented_entry or fitted or stock_entry or tenant_doors or a.get("entranceRendered")):
+        emission = evidence("saved_emission_receipt","legacy addressed frontage emitted a doorway",
+                            edge=lower["edge"],entry=legacy_entry)
     elif emitted_receipt:
         emission = evidence("saved_emission_receipt","an owner recorded an emitted entry")
     elif explicitly_no_door:
@@ -243,6 +260,8 @@ def assess(row, raw_tags, cited, witness=None):
         entrance = evidence("not_applicable","explicit no-door tag")
     elif fitted:
         entrance = evidence("inferred","face-specific emitted entry receipt from frontage recovery",count=len(fitted))
+    elif legacy_entry:
+        entrance = evidence("inferred","legacy addressed frontage doorway",edge=lower["edge"],entry=legacy_entry)
     elif emitted_receipt:
         entrance = evidence("inferred","emitted joinery or tenant unit ledger",
                             tenantUnitCount=tenant_doors, rowDoorAxisM=(a.get("streetCarpentry") or {}).get("doorM"))

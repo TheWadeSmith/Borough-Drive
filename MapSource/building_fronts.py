@@ -8,7 +8,33 @@ from shapely.geometry import Point,LineString
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 
-def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,source_dir=None,*,frontage_plaques=None):
+def stock_plaque_mount(portal, point, normal, y, width, height):
+    """Move an overlapping number plate to the same door's opaque brick header."""
+    if "backing" not in portal:
+        return None
+    a,b=portal["edge"]
+    span=math.dist(a,b)
+    dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span
+    nx,nz=dz,-dx
+    if nx*normal[0]+nz*normal[1]<.998:
+        return None
+    offset=(point.x-a[0])*nx+(point.y-a[1])*nz
+    axis=(point.x-a[0])*dx+(point.y-a[1])*dz
+    left,right=portal["openingM"]
+    bottom,head=portal["openingY"]
+    if (abs(offset-.095)>.015 or not 0<=axis<=span
+            or axis+width*.5+.06<=left or axis-width*.5-.06>=right
+            or y+height*.5+.06<=bottom or y-height*.5-.06>=head):
+        return None
+    low,high,depth=portal["backing"]
+    if right-left<width+.16 or high-low<height+.16:
+        return None
+    u=(left+right)*.5
+    return dict(alongM=u,depthM=depth+.012,worldY=low+.08+height*.5)
+
+
+def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,source_dir=None,*,
+         frontage_plaques=None,stock_portals=None):
     polys=[p for _,_,p in buildings]; tree=STRtree(polys)
     entries=[{} for _ in polys]
     address_file=(source_dir or root/"MapSource")/(city+"-addresses.json.gz")
@@ -58,9 +84,9 @@ def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,
             dest=road.interpolate(road.project(p))
             if (dest.x-p.x)*nx+(dest.y-p.y)*nz<=0:continue
             if len(tree.query(LineString([p,dest]),predicate="intersects")):continue
-            options.append((at.distance(p)*.33+p.distance(dest),p,nx,nz,length))
+            options.append((at.distance(p)*.33+p.distance(dest),p,nx,nz,length,(a,b)))
         if options:
-            _,p,nx,nz,length=min(options,key=lambda o:o[0])
+            _,p,nx,nz,length,selected_edge=min(options,key=lambda o:o[0])
             plaque_name=name
             plate_height=2.12 if name else 1.7
             mount=None
@@ -98,6 +124,16 @@ def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,
             if mount:
                 width,y=mount["widthM"],mount["worldY"]
                 h=mount.get("heightM",h)
+            elif addr and not (name or commercial) and stock_portals and osm in stock_portals:
+                portal=stock_portals[osm]
+                if (portal["edge"]==selected_edge
+                        and (moved:=stock_plaque_mount(portal,p,(nx,nz),y,width,h)) is not None):
+                    a,b=portal["edge"]
+                    span=math.dist(a,b)
+                    nx,nz=(b[1]-a[1])/span,(a[0]-b[0])/span
+                    u,depth=moved["alongM"],moved["depthM"]
+                    p=Point(a[0]-nz*u+nx*depth,a[1]+nx*u+nz*depth)
+                    y=moved["worldY"]
             sign=dict(x=p.x,y=y,z=p.y,nx=nx,nz=nz,w=width,h=h)
             if not with_bad_backing and (plaque_name or addr):
                 signs.append(sign);labels.append((plaque_name,addr,width,h))

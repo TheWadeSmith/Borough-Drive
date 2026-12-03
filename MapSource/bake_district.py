@@ -1062,6 +1062,7 @@ foundation_fronts=[]
 foundation_entry_footprints=[]
 public_frontage_approaches=[]
 walkup_plaques={}
+stock_portals={}
 architecture={}
 window_tiles=collections.defaultdict(collections.Counter)
 recovered_window_tiles=collections.defaultdict(list)
@@ -2939,6 +2940,7 @@ for building_index,(key,t,p) in enumerate(buildings):
         frontage_windows=inferred_front or recovered_window_edge
         allow_entry_fallback=not reference_models.get(key) and (not custom or
             public_entry_access(t) and all(t.get(k)!="no" for k in ("door","doors","building:doors","entrance")))
+        stock_portal={}
         frontages.build(shop_outline,soffit if key in arcade_plans else wall_top,kind,color,retail,landmark,edges,bay_width,face,group,tenants[key],entrances,allow_entry_fallback,reserved_fronts,display_fronts,
                          infer_ground_windows=not custom or bool(landmark or floors or confirmed_doors or
                              plan.get('construction') not in (None,'unclassified')),
@@ -2946,7 +2948,12 @@ for building_index,(key,t,p) in enumerate(buildings):
                          inferred_front=inferred_front,inferred_entry=addressed_entry_grade,absolute_face=absolute_face,
                          edge_face=authored_stock_face,wall_datum=structure_ground,fascia_openings=fascia_openings,
                          entry_cutouts=entry_cutouts,recovered_entry=recovered_entry,recovery=frontage_recovery,
-                         recovered_window_edge=recovered_window_edge)
+                         recovered_window_edge=recovered_window_edge,stock_portal=stock_portal)
+        if stock_portal:
+            if "backing" in stock_portal:
+                stock_portals[key]=stock_portal
+            if "legacyEntry" in stock_portal:
+                record["inferredAddressedFrontage"]["entry"]=stock_portal["legacyEntry"]
         if recovered_entry:
             if frontage_recovery["entry"]["status"]=="inferred":
                 foundation_entry_footprints.append(recovered_entry.approach)
@@ -3622,7 +3629,7 @@ if frontage_index:data["historicFacadeCoverage"]=frontage_index.coverage+(preser
 if custom or photo_bounds:photos.save(source if custom else RES,data["referenceFacades"])
 from building_fronts import bake as bake_fronts
 data["buildings"],data["plaques"]=bake_fronts(ROOT,RES,city,ORIGIN,SCALE,buildings,road_query,data["places"],PLAY,ground,
-    data["shopSigns"],source,frontage_plaques=walkup_plaques)
+    data["shopSigns"],source,frontage_plaques=walkup_plaques,stock_portals=stock_portals)
 for building in data["buildings"]:
     if building["osm"] in architecture:building["architecture"]=architecture[building["osm"]]
     facts=survey.matched.get(building["osm"])

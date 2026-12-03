@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "version": "1.23.37",
+      "title": "Street address plaques",
+      "notes": [
+        "Create Area mounts house numbers on the solid panel above a street door when the original position overlaps the glass and the panel has enough room."
+      ]
+    },
+    {
       "version": "1.23.36",
       "title": "Create Area ground coverage repair",
       "notes": [
