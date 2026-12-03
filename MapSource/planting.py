@@ -4,6 +4,7 @@ import json
 import math
 import random
 from collections import defaultdict, Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from zlib import crc32
 from urllib.parse import urlencode
@@ -85,6 +86,24 @@ def _woodland_clearance(blocked):
         return inset.difference(blocked if get_precision(inset) or prepared.intersects(inset) else empty)
 
     return clear
+
+
+def _planting_edge_masks(view, blocked, woodland, mown_walks):
+    """Overlap exact, independent GEOS buffers for regional vegetation."""
+    def clearance():
+        interior = view.difference(blocked.buffer(1.55))
+        core = woodland.difference(blocked.buffer(2)) if woodland is not None else None
+        return interior, core
+
+    if mown_walks is None:
+        return (*clearance(), None)
+
+    # One helper for the broad walk offset, scoped to these masks. No placement
+    # queries or mesh writes run concurrently.
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        lawn = worker.submit(mown_walks.buffer, 6)
+        interior, core = clearance()
+        return interior, core, lawn.result()
 
 
 def low_bed_planting(patch, seed, group, face):
@@ -274,7 +293,11 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     crown_setback=motorway.crown_clearance if motorway is not None else Polygon()
     crown_nearby=prep(crown_setback.buffer(7.35)) if not crown_setback.is_empty else prep(crown_setback)
     safe=prep(clear_ground)
-    interior=prep(view.difference(blocked.buffer(1.55)))
+    wooded=woodland if woodland is not None and not woodland.is_empty else None
+    if report_detail:report_detail("Preparing vegetation edge clearances")
+    interior_surface,woodland_core,lawn_surface=_planting_edge_masks(view,blocked,wooded,walks if regional else None)
+    interior=prep(interior_surface)
+    lawn_edge=prep(lawn_surface) if lawn_surface is not None else None
     beds=prep(unary_union([p for _,t,p in polygons if t.get("landuse")=="flowerbed" or t.get("garden:type")=="flower_garden"]))
     lawn=prep(green);bins=defaultdict(list)
     forest_cover=prep(woodland if woodland is not None else Polygon())
@@ -618,7 +641,6 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                 identifier=f"canopy/{site.x:.2f}/{site.y:.2f}"
                 if tree(site.x,site.y,{},"smallCanopyEstimates",identifier) and locations is not None:
                     locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identifier,source="Mapped or surveyed canopy; trunk inferred"))
-        woodland_core=woodland.difference(blocked.buffer(2))
         forest=prep(woodland_core)
         left,bottom,right,top=woodland.bounds
         spacing=7.5 if regional else 9.5
@@ -658,7 +680,6 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         x0,z0,x1,z1=view.bounds
     tuft_spacing=max(3.4,math.sqrt(green.area/10000))
     rough_edge=prep(unary_union([g for g in (woodland,scrub) if g is not None]).buffer(2.35)) if regional else None
-    lawn_edge=prep(walks.buffer(6)) if regional and walks is not None else None
     for x in np.arange(x0+1,x1,tuft_spacing):
         for z in np.arange(z0+1,z1,tuft_spacing):
             a,b=x+rng.uniform(-1.2,1.2),z+rng.uniform(-1.2,1.2);q=Point(a,b)

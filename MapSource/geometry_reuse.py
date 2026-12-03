@@ -1,10 +1,12 @@
 """Reuse a completed, expensive union only for the exact ordered geometry operands."""
 import hashlib
 import math
+from pathlib import Path
 import platform
 import sys
 import zlib
 
+import numpy as np
 import shapely
 from shapely.errors import ShapelyError
 from shapely.ops import unary_union
@@ -80,3 +82,84 @@ def cached_surface_union(geometries):
             save_cache(path, raw, {"inputs": key, "result": hashlib.sha256(raw).hexdigest()},
                        budget=_MAX_BYTES, compress=True)
     return result
+
+
+def hash_frame(digest, raw):
+    digest.update(len(raw).to_bytes(4, "little"))
+    digest.update(raw)
+
+
+def worker_identity(source):
+    """Return the installed package identity or a separate developer identity."""
+    root = source.resolve().parent
+    marker = root / "GeneratorFingerprint.txt"
+    installed = root.name.casefold() == "areabuilder" or (root / "Runtime").exists()
+    try:
+        if installed or marker.exists():
+            with marker.open("rb") as file:
+                value = file.read(129)
+            if len(value) > 128:
+                return None
+            value = value.strip()
+            if len(value) != 64 or any(c not in b"0123456789abcdefABCDEF" for c in value):
+                return None
+            return b"installed:" + bytes.fromhex(value.decode("ascii"))
+
+        project = root / "ProjectSettings" / "ProjectVersion.txt"
+        if not (root / ".git").exists() or not project.is_file():
+            return None
+        # The checkout has no installed fingerprint. Bind the source-only
+        # identity to the version and the same runtime archives the packer uses.
+        digest = hashlib.sha256(b"source-worker-v1")
+        for path in (project, *(root / "AreaTools" / name for name in
+                                 ("runtime.zip", "zstandard.zip", "pmtiles-reader.zip"))):
+            with path.open("rb") as file:
+                digest.update(hashlib.file_digest(file, "sha256").digest())
+        return b"source:" + digest.digest()
+    except OSError:
+        return None
+
+
+_MAX_KEY_MEMBERS = 100000
+_MAX_KEY_COORDINATES = 1200000
+_WKB_BATCH = 256
+
+
+def add_ordered_geometries(digest, geometries):
+    if len(geometries) > _MAX_KEY_MEMBERS:
+        return False
+    shapes = np.asarray(geometries, dtype=object)
+    members = shapes
+    total_members = len(shapes)
+    coordinates = 0
+    # Preflight the entire tree before serializing. Empty collection members
+    # still count toward the bound, even though they contribute no coordinates.
+    for _ in range(32):
+        if not len(members):
+            break
+        kinds = shapely.get_type_id(members)
+        if ((kinds < 0).any() or shapely.get_precision(members).any()
+                or shapely.get_srid(members).any()):
+            return False
+        leaves = members[kinds < 4]
+        coordinates += int(shapely.get_num_coordinates(leaves).sum())
+        if coordinates > _MAX_KEY_COORDINATES:
+            return False
+        collections = members[kinds >= 4]
+        children = int(shapely.get_num_geometries(collections).sum())
+        if not children:
+            break
+        total_members += children
+        if total_members > _MAX_KEY_MEMBERS:
+            return False
+        members = shapely.get_parts(collections)
+    else:
+        return False
+
+    if (shapely.get_coordinate_dimension(shapes) != 2).any():
+        return False
+    digest.update(len(shapes).to_bytes(4, "little"))
+    for start in range(0, len(shapes), _WKB_BATCH):
+        for raw in shapely.to_wkb(shapes[start:start+_WKB_BATCH]):
+            hash_frame(digest, raw)
+    return True

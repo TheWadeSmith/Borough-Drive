@@ -11,7 +11,7 @@ SASH = ((184, 178, 156), 0)
 TIMBER = ((89, 65, 50), 0)
 
 
-def grounded_part_eave(edge, shell_eave, parts, heights):
+def grounded_part(edge, parts, heights):
     if len(parts)!=len(heights):
         return None
     a,b=edge
@@ -29,8 +29,18 @@ def grounded_part_eave(edge, shell_eave, parts, heights):
         return None
     tags,part,bottom,top=owners[0]
     if tags.get("building:part")=="yes" and bottom<=.10 and part.covers(strip):
-        return min(shell_eave,top)
+        return tags,part,top
     return None
+
+
+def grounded_part_eave(edge, shell_eave, parts, heights):
+    owner = grounded_part(edge,parts,heights)
+    return min(shell_eave,owner[2]) if owner else None
+
+
+def same_wall(first, second):
+    """Recognize a complete forward-facing edge, including after polygon clipping."""
+    return all(math.dist(a,b) <= .02 for a,b in zip(first,second))
 
 
 def build(edge, eave, evidence, wall_datum, group, face, absolute_face, entry_grade, allow_door):

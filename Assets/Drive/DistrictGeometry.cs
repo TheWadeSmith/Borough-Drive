@@ -1,8 +1,11 @@
+using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Object=UnityEngine.Object;
 
 public static class DistrictGeometry
 {
@@ -33,6 +36,51 @@ public static class DistrictGeometry
         "buffarch" => "archbrick",
         _ => key
     };
+    // Multiples of both the 24-byte vertex record and the four-byte index.
+    const int TileReadBytes=192*1024;
+    static void ReadBlock(BinaryReader file,byte[] payload,int length){
+        int read=0;
+        while(read<length){
+            int count=file.Read(payload,read,length-read);
+            if(count==0)throw new EndOfStreamException("Incomplete district geometry tile");
+            read+=count;
+        }
+    }
+
+    static void ReadTile(BinaryReader file, Vector3[] positions, Vector2[] uv, Color32[] colors,
+        int[] triangles, byte[] payload)
+    {
+        if(payload!=null){
+            for(int i=0;i<positions.Length;){
+                int count=Math.Min(TileReadBytes/24,positions.Length-i);
+                ReadBlock(file,payload,count*24);
+                var vertices=MemoryMarshal.Cast<byte,float>(payload.AsSpan(0,count*24));
+                for(int j=0,word=0;j<count;j++,word+=6){
+                    positions[i+j]=new Vector3(vertices[word],vertices[word+1],vertices[word+2]);
+                    uv[i+j]=new Vector2(vertices[word+3],vertices[word+4]);
+                    int c=word*4+20;
+                    colors[i+j]=new Color32(payload[c],payload[c+1],payload[c+2],payload[c+3]);
+                }
+                i+=count;
+            }
+            for(int i=0;i<triangles.Length;){
+                int count=Math.Min(TileReadBytes/4,triangles.Length-i);
+                ReadBlock(file,payload,count*4);
+                MemoryMarshal.Cast<byte,int>(payload.AsSpan(0,count*4)).CopyTo(triangles.AsSpan(i,count));
+                i+=count;
+            }
+        }else{
+            for(int i=0;i<positions.Length;i++){
+                positions[i]=new Vector3(file.ReadSingle(),file.ReadSingle(),file.ReadSingle());
+                uv[i]=new Vector2(file.ReadSingle(),file.ReadSingle());
+                colors[i]=new Color32(file.ReadByte(),file.ReadByte(),file.ReadByte(),file.ReadByte());
+            }
+            for(int i=0;i<triangles.Length;i++)triangles[i]=file.ReadInt32();
+        }
+        for(int i=0;i<triangles.Length;i++)
+            if((uint)triangles[i]>=(uint)positions.Length)throw new InvalidDataException("Invalid district vertex index");
+    }
+
     public static void Build(BinaryReader file, GameObject root, DistrictData map, Material material, Material foliage,
         System.Action<string,Object> save, System.Action<Mesh> prepareCollision, System.Func<string,Texture2D> atlas, Shader signShader, Shader glassShader, Shader landmarkShader, System.Func<string,Texture2D> landmarkTexture, long? meshLength=null, Texture2D coniferTexture=null)
     {
@@ -52,6 +100,7 @@ public static class DistrictGeometry
         var shopLights=new List<ShopWindowLights.Source>();
         var roofCover=new List<Vector3>();
         Material shopInterior=null;
+        byte[] payload=BitConverter.IsLittleEndian?new byte[TileReadBytes]:null;
         for (int i=0; i<count; i++)
         {
             int nameLength=file.ReadUInt16();
@@ -75,14 +124,8 @@ public static class DistrictGeometry
             var pos = new Vector3[vc];
             var uv = new Vector2[vc];
             var colors = new Color32[vc];
-            for (int j=0;j<vc;j++)
-            {
-                pos[j] = new Vector3(file.ReadSingle(),file.ReadSingle(),file.ReadSingle());
-                uv[j] = new Vector2(file.ReadSingle(),file.ReadSingle());
-                colors[j] = new Color32(file.ReadByte(),file.ReadByte(),file.ReadByte(),file.ReadByte());
-            }
             var triangles = new int[ic];
-            for(int j=0;j<ic;j++) {int k=file.ReadInt32();if((uint)k>=(uint)vc)throw new InvalidDataException("Invalid district vertex index");triangles[j]=k;}
+            ReadTile(file,pos,uv,colors,triangles,payload);
             // Older saved areas encoded photo-space UVs on these otherwise valid ground meshes.
             if(title.StartsWith("Aerial ground")){
                 title="Unclassified ground"+title.Substring("Aerial ground".Length);

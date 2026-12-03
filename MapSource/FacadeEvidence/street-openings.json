@@ -178,7 +178,7 @@
       -1.0
     ],
     "source": "https://apps.mht.maryland.gov/Medusa/PDF/Frederick/FHD-613.pdf",
-    "basis": "FHD-613 pages 2 and 8 show six bays across the 23–25 duplex. The west half owns the two sash flanking its center entrance. The two upper courses exceed the current eave, and the east half is a separate existing building. Dimensions are approximate.",
+    "basis": "FHD-613 pages 2 and 8 show six bays across the 23–25 duplex. The west half has two first-storey sash flanking its center entrance and three one-over-one sash on each upper storey. The upper schedule requires the existing higher mapped front wall. No. 25 is a separate building. Window widths and vertical positions are estimated from photograph proportions.",
     "clearFascia": true,
     "groundedPartWall": true,
     "stoopEntry": {
@@ -186,6 +186,14 @@
       "style": "victorian",
       "basis": "FHD-613 page 2 places an eight-panel door and overlight in the center bay of each duplex half, under a projecting pediment and above five timber steps with square banisters. Only the west half is scheduled. Width, trim paint and fittings are inferred."
     },
+    "upperPartWindows": [
+      [0.17, 0.75, 5.05, 6.61, "sash"],
+      [0.5, 0.75, 5.05, 6.61, "sash"],
+      [0.83, 0.75, 5.05, 6.61, "sash"],
+      [0.17, 0.75, 8.64, 10.27, "sash"],
+      [0.5, 0.75, 8.64, 10.27, "sash"],
+      [0.83, 0.75, 8.64, 10.27, "sash"]
+    ],
     "windows": [
       [0.17, 0.75, 2.22, 3.86, "sash"],
       [0.83, 0.75, 2.22, 3.86, "sash"]

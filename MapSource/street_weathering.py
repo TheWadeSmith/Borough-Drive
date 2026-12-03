@@ -4,7 +4,7 @@ import math
 import random
 
 import shapely
-from shapely.geometry import Point
+from shapely.geometry import MultiPolygon, Point
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 
@@ -56,6 +56,33 @@ def draw_item(x,y,z,kind,rng,group,face):
             surface([(.06,.03,0),end(a,.06,.039),end(b,.06,.039)],(145,151,148))
 
 
+def _litter_masks(walk, allowed):
+    """Keep the two area masks separate when only point clearance is needed."""
+    if allowed is not None:
+        if all(shapely.get_coordinate_dimension(s)==2 and not shapely.get_precision(s)
+               for s in (walk,allowed)):
+            area=allowed
+            if area.geom_type=="GeometryCollection" and area.is_valid:
+                def parts(shape):
+                    if shape.geom_type=="Polygon":
+                        yield shape
+                    elif shape.geom_type in ("MultiPolygon","GeometryCollection"):
+                        for child in shape.geoms:
+                            yield from parts(child)
+                # The previous final buffer(0) removes line and point contacts.
+                area=MultiPolygon(parts(area))
+            if (walk.geom_type in ("Polygon","MultiPolygon") and walk.is_valid and
+                    area.geom_type in ("Polygon","MultiPolygon") and area.is_valid):
+                return walk,area
+    return (_clip_litter(walk,allowed),)
+
+
+def _clip_litter(walk, allowed):
+    if allowed is not None:
+        walk=walk.intersection(allowed)
+    return walk if walk.geom_type in ("Polygon","MultiPolygon") else walk.buffer(0)
+
+
 def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_tags,group,face,sidewalk=None,*,litter_space=None,draw_gutter=True):
     rng=random.Random(671042)
     counts=collections.Counter()
@@ -66,18 +93,33 @@ def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_
     trees=STRtree([Point(nodes[n]) for n,t in node_tags.items() if t.get("natural")=="tree" and t.get("leaf_type")!="needleleaved"])
     safe=play.difference(obstacles.union(water).buffer(.65))
     walk=safe.difference(roads).buffer(-.40)
-    if litter_space is not None:
-        walk = walk.intersection(litter_space)
-    # A clipped walk can contain line and point contacts as well as walkable area.
-    # Shapely only provides a boundary after the surface is polygonal.
-    if walk.geom_type not in ("Polygon", "MultiPolygon"):
-        walk = walk.buffer(0)
-    walk_edge = walk.boundary
-    for geom in (walk,roads,green,paths,paved):shapely.prepare(geom)
+    masks=_litter_masks(walk,litter_space)
+    edges=tuple(mask.boundary for mask in masks)
+    for geom in (*masks,roads,green,paths,paved):shapely.prepare(geom)
+
+    def near_green(q):
+        # Prepared distance tests stop at the first nearby edge. Keep the
+        # original strict comparison for sites on the four-metre boundary.
+        tolerance=1e-8
+        if green.dwithin(q,4-tolerance):
+            return True
+        return green.dwithin(q,4+tolerance) and green.distance(q)<4
+
+    clipped_edge=None
 
     def item(x,z,kind):
-        if not shapely.contains_xy(walk,x,z):return
-        if kind in ("leaf piles","cups") and walk_edge.distance(Point(x,z)) < .18:return
+        nonlocal clipped_edge
+        if not all(shapely.contains_xy(mask,x,z) for mask in masks):return
+        if kind in ("leaf piles","cups"):
+            # Inside both masks, the nearest point outside either mask also
+            # determines clearance to the boundary of their intersection.
+            at=Point(x,z)
+            clearance=min(edge.distance(at) for edge in edges)
+            if len(edges)>1 and abs(clearance-.18)<=1e-8:
+                if clipped_edge is None:
+                    clipped_edge=_clip_litter(walk,litter_space).boundary
+                clearance=clipped_edge.distance(at)
+            if clearance<.18:return
         y=(.12 if litter_space is not None else .152 if shapely.contains_xy(paved,x,z) else .14 if shapely.contains_xy(paths,x,z) else .12)+.007
         draw_item(x,y,z,kind,rng,group,face)
         counts[kind]+=1
@@ -103,7 +145,7 @@ def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_
                          (86,93,97),30,[0,1,2,0,2,3,0,3,4])
                     counts["gutterPatches"]+=1
                 sx,sz=q.x-nx*rng.uniform(.55,1.45),q.y-nz*rng.uniform(.55,1.45)
-                near_tree=len(trees.query(q,predicate="dwithin",distance=11)) or green.distance(q)<4
+                near_tree=len(trees.query(q,predicate="dwithin",distance=11)) or near_green(q)
                 if near_tree and rng.random()<(.48 if litter_space is not None else .72):
                     for _ in range(rng.randint(2,5) if litter_space is not None else rng.randint(3,9)):
                         item(sx+rng.uniform(-.8,.8),sz+rng.uniform(-.8,.8),"leaves")

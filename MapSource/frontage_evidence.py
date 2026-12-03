@@ -11,8 +11,25 @@ from shapely.strtree import STRtree
 
 DATA=Path(__file__).with_name("FacadeEvidence")
 STREET={"street":"st","avenue":"ave","road":"rd","north":"n","south":"s","east":"e","west":"w","lane":"ln"}
+# County address points and mapped road names can use different ordinal spellings.
+ORDINAL_NUMBERS = {
+    "first": "1st", "second": "2nd", "third": "3rd", "fourth": "4th", "fifth": "5th",
+    "sixth": "6th", "seventh": "7th", "eighth": "8th", "ninth": "9th", "tenth": "10th",
+    "eleventh": "11th", "twelfth": "12th", "thirteenth": "13th", "fourteenth": "14th",
+    "fifteenth": "15th", "sixteenth": "16th", "seventeenth": "17th", "eighteenth": "18th",
+    "nineteenth": "19th", "twentieth": "20th",
+}
+DIRECTIONS = frozenset(("n", "s", "e", "w", "ne", "nw", "se", "sw"))
+
+
 def street_key(name):
-    return " ".join(STREET.get(s,s) for s in re.findall(r"[a-z0-9]+",name.lower()))
+    words = [STREET.get(s, s) for s in re.findall(r"[a-z0-9]+", name.lower())]
+    start = 1 if words and words[0] in DIRECTIONS else 0
+    end = len(words) - 1 if words and words[-1] in DIRECTIONS else len(words)
+    if end - start == 2 and words[start + 1] in ("st", "ave", "rd", "ln"):
+        words[start] = ORDINAL_NUMBERS.get(words[start], words[start])
+    return " ".join(words)
+
 
 @lru_cache(maxsize=8)
 def catalog(path):
@@ -52,6 +69,7 @@ class FrontageIndex:
                 for n in range(min(nums),max(nums)+1,2 if min(nums)%2==max(nums)%2 else 1):
                     numbers[n,street_key(row["street"])].append(row)
         self.address_streets=defaultdict(set)
+        self.address_identities=defaultdict(set)
         matches=defaultdict(dict)
         self.by_key={row[0]:row for row in buildings}
         def remember(key,number,street):
@@ -82,7 +100,10 @@ class FrontageIndex:
                 if n and st:
                     close=[i for i in ids if self.solids.geometries[i].distance(pt)<=.40]
                     if len(close)==1:
-                        self.address_streets[buildings[close[0]][0]].add(street_key(st))
+                        key=buildings[close[0]][0]
+                        street=street_key(st)
+                        self.address_streets[key].add(street)
+                        self.address_identities[key].add((str(n).strip().casefold(),street))
         if not numbers:return
         # A historical range covering several modern polygons cannot safely assign a
         # whole-building bay count to each. Keep the material as neighbourhood evidence.

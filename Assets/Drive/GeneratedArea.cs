@@ -15,6 +15,7 @@ public sealed class GeneratedArea
     readonly Dictionary<string,Object> assets=new();
     readonly List<Object> native=new();
     GameObject geometry;
+    DistrictNavigation.SavedNavigation navigation;
     public GeneratedArea(string file){path=file;}
     [Serializable] sealed class Origin { public double latitude,longitude; public int width,depth; }
     public bool TryGeoOrigin(out double latitude,out double longitude){
@@ -51,8 +52,14 @@ public sealed class GeneratedArea
         if(texture.LoadImage(bytes,true))return texture;
         Object.Destroy(texture);throw new InvalidDataException("Could not read "+label);
     }
+    // The session may destroy the parent before entering the same saved area again.
+    // Unity keeps the destroyed wrapper, but this area still owns its assets.
+    void ReleaseDestroyedGeometry(){
+        if(!geometry&&!ReferenceEquals(geometry,null))Release();
+    }
     public T Load<T>(string name) where T:Object
     {
+        ReleaseDestroyedGeometry();
         if(assets.TryGetValue(name,out var value)&&value)return (T)value;
         using var archive=ZipFile.OpenRead(path);
         if(typeof(T)==typeof(Texture2D))value=Texture(Read(archive,name+".png",24000000),name);
@@ -81,6 +88,7 @@ public sealed class GeneratedArea
     public void Prepare()
     {
         if(geometry)return;
+        ReleaseDestroyedGeometry();
         try{
             using var archive=ZipFile.OpenRead(path);
             var map=JsonUtility.FromJson<DistrictData>(Load<TextAsset>("Streets").text);
@@ -122,9 +130,10 @@ public sealed class GeneratedArea
                 DistrictGeometry.Build(mesh,geometry,map,street,foliage,(key,obj)=>native.Add(obj),null,Load<Texture2D>,signs,Resources.Load<Shader>("StoreGlass"),
                     Resources.Load<Shader>("LandmarkExterior"),name=>Resources.Load<Texture2D>("LandmarkSurfaces/"+name),meshEntry.Length,
                     Resources.Load<Texture2D>("RegionalConiferSprays"));
-            using var walk=new BinaryReader(new MemoryStream(Read(archive,"Walks.bytes",96*1024*1024),false));
+            var walk=Read(archive,"Walks.bytes",96*1024*1024);
+            navigation=DistrictNavigation.OpenSaved(walk);
             var district=ScriptableObject.CreateInstance<PedestrianDistrict>();assets["WalkingDistrict"]=district;
-            district.nav=DistrictNavigation.Build(walk,out district.destinations);native.Add(district.nav);
+            district.nav=navigation.Mesh;district.destinations=navigation.Destinations;
             district.outfits=Resources.Load<PedestrianDistrict>("WalkingDistrict").outfits;
             Load<TextAsset>("StreetBladeLayout");Load<Texture2D>("StreetBlades");
             Load<Texture2D>("DistrictMap");
@@ -143,6 +152,7 @@ public sealed class GeneratedArea
         foreach(var value in assets.Values)if(value)Object.Destroy(value);
         foreach(var value in native)if(value)Object.Destroy(value);
         assets.Clear();native.Clear();
+        DistrictNavigation.RetireSaved(navigation);navigation=null;
     }
 }
 

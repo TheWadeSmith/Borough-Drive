@@ -1,11 +1,59 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using UnityEngine;
 using UnityEngine.AI;
 
 public static class DistrictNavigation
 {
+    // Keep one recently released generated district. Exact walk bytes are the only
+    // map input to Build, and this data is never written back to the saved area.
+    const int ReusableWalkLimit=16*1024*1024;
+    static SavedNavigation idle;
+    internal sealed class SavedNavigation
+    {
+        internal readonly NavMeshData Mesh;
+        internal readonly Vector3[] Destinations;
+        internal readonly byte[] Digest;
+
+        internal SavedNavigation(NavMeshData mesh,Vector3[] destinations,byte[] digest){
+            Mesh=mesh;Destinations=destinations;Digest=digest;
+        }
+    }
+
+    internal static SavedNavigation OpenSaved(byte[] bytes){
+        byte[] digest=null;
+        if(bytes.Length<=ReusableWalkLimit){
+            using var sha=SHA256.Create();
+            digest=sha.ComputeHash(bytes);
+            if(idle!=null&&idle.Mesh&&digest.AsSpan().SequenceEqual(idle.Digest)){
+                var previous=idle;
+                idle=null;
+                return previous;
+            }
+        }
+        using var walk=new BinaryReader(new MemoryStream(bytes,false));
+        var mesh=Build(walk,out var destinations);
+        return new SavedNavigation(mesh,destinations,digest);
+    }
+
+    internal static void RetireSaved(SavedNavigation navigation){
+        if(navigation==null)return;
+        if(navigation.Digest==null){
+            if(navigation.Mesh)UnityEngine.Object.Destroy(navigation.Mesh);
+            return;
+        }
+        ClearIdle();
+        idle=navigation;
+    }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ClearIdle(){
+        if(idle!=null&&idle.Mesh)UnityEngine.Object.Destroy(idle.Mesh);
+        idle=null;
+    }
+
     public static NavMeshData Build(BinaryReader r,out Vector3[] destinations)
     {
         if(r.ReadUInt32()!=0x32574442)throw new InvalidDataException("Unexpected pedestrian deck format");

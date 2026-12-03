@@ -87,6 +87,17 @@ def bake(root,play,sidewalk,roads,green,solid,crossings,ways,nodes,ground,freder
                 width=measured_width(tags.get("width")) or 1.9
                 corridor=line.buffer(width*.5).intersection(center.buffer(7.5))
                 if not corridor.is_empty:crossings.append(corridor)
+    walk_cache_path=None
+    if documented and output is not None:
+        import walk_cache
+        walk_cache_path=walk_cache.path_for(play,sidewalk,roads,green,solid,crossings,ground,bridge_walks)
+        if walk_cache_path is not None:
+            summary=walk_cache.restore(walk_cache_path,output)
+            if summary is not None:
+                from area_progress import activity
+                activity("Reused pedestrian navigation geometry")
+                print(f"Walk surface {summary[0]} m2, crosswalks {summary[1]} m2, {summary[2]} route anchors")
+                return
     bounds=play.buffer(-1.35,join_style=2)
     obstacles=unary_union(solid).buffer(.10,quad_segs=2)
     walks=sidewalk.intersection(bounds).difference(obstacles)
@@ -133,6 +144,8 @@ def bake(root,play,sidewalk,roads,green,solid,crossings,ways,nodes,ground,freder
     with open(path,"wb") as f:
         f.write(b"BDW2"+struct.pack("<iiii",len(verts),len(tri),len(anchors),split))
         f.write(np.asarray(verts,dtype="<f4").tobytes()+np.asarray(tri,dtype="<i4").tobytes()+np.asarray(anchors,dtype="<f4").tobytes())
+    if walk_cache_path is not None and math.isfinite(walks.area) and math.isfinite(cross.area):
+        walk_cache.store(walk_cache_path,path,[round(walks.area),round(cross.area),len(anchors)])
     print(f"Walk surface {walks.area:.0f} m2, crosswalks {cross.area:.0f} m2, {len(anchors)} route anchors")
 
 

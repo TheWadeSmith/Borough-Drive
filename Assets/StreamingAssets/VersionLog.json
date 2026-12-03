@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.35",
+      "title": "Create Area generation, loading and building fronts",
+      "notes": [
+        "Create Area overlaps independent pavement and planting work. Repeat renders can reuse unchanged ground-material and pedestrian-navigation results.",
+        "Saved Areas reads district meshes in larger blocks and can reuse walking navigation when you return to the same district.",
+        "Frederick street fronts gain documented upper windows at 23 East Church, a corrected Arts Center sign mount, and better matching for numbered streets.",
+        "Eligible occupied buildings can gain a street-facing entrance where the wall, sidewalk and approach have enough space. The generator also checks eligible exposed walls for missing windows."
+      ]
+    },
+    {
       "version": "1.23.34",
       "title": "East Church street entrances",
       "notes": [

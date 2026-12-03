@@ -149,8 +149,16 @@ def build(edge, eave, datum, spec, ground, walk, blocked, group, face, entry_foo
 
     plaque=dict(edge=edge,alongM=axis,depthM=-.209,widthM=.31,heightM=.14,worldY=leaf_top+.095)
     if is_stone:
-        plaque["extra"] = dict(alongM=right+1.23,depthM=.079,widthM=2.03,heightM=.19,
-                               worldY=sill+.92,text="YMCA AUSHERMAN ARTS CENTER")
+        board_axis,board_y=right+1.23,sill+.92
+        board_width,board_height=2.03,.19
+        # The adjacent stock pier is 80 mm out from the wall reference.
+        # Embed the mount into both brick planes and keep the print ahead of it.
+        kit.detail_layer="Sourced entrance sign mount"
+        kit.closed_blocks=True
+        kit.block(board_axis-board_width*.5,board_axis+board_width*.5,
+                  board_y-board_height*.5,board_y+board_height*.5,.050,.092,((155,151,138),0))
+        plaque["extra"] = dict(alongM=board_axis,depthM=.096,widthM=board_width,heightM=board_height,
+                               worldY=board_y,text="YMCA AUSHERMAN ARTS CENTER")
     else:
         # The old photograph shows the trim and leaf but no legible number mount.
         plaque.update(alongM=left-.36,depthM=.101,worldY=sill+1.42)

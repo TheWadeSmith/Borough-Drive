@@ -4,6 +4,7 @@ import re
 from struct import Struct
 from survey_clip_cache import SurveyClipCache
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 import numpy as np
 from shapely import contains_xy, get_coordinates, union_all
@@ -270,6 +271,17 @@ def galleria_apron_join(ways, origin, scale, remaining, protected):
     return gray, brick
 
 
+def clip_walk_pavement(pavement, walks, buildings, surveyed):
+    return pavement.intersection(walks).difference(buildings).difference(surveyed) if walks.area>0 else Polygon()
+
+
+def protected_surfaces(ground_masks, lawn_masks, water, pieces):
+    """Build the shared ground exclusion and the additional lawn exclusion."""
+    ground=union_all(pieces(union_all(ground_masks),"Polygon"),grid_size=.025)
+    lawn=union_all([ground,*lawn_masks,water.buffer(.22)],grid_size=.025)
+    return ground,lawn
+
+
 def lawn_margins(remaining, public_open, surveyed_grass, protected, cover):
     """Classify credible low vegetation without enlarging a remotely sensed footprint."""
     if remaining.is_empty or cover.rgb is None or (public_open.is_empty and surveyed_grass.is_empty):
@@ -376,6 +388,34 @@ def select_broom_basis(evidence,kind,slab):
     return None
 
 
+def _survey_clips(surfaces, ordered, usable, pieces, plan, threaded):
+    drawn=Polygon()
+
+    def clip(key, claimed):
+        surface=surfaces[key].intersection(usable).difference(claimed)
+        parts=list(pieces(surface,"Polygon"))
+        return surface,parts,union_all([claimed,*parts],grid_size=.025) if parts else claimed
+
+    if plan.hit is not None:
+        for key in ordered:
+            surface=plan.hit[key]
+            yield key,surface,list(pieces(surface,"Polygon")),drawn
+    elif threaded and len(ordered)>1:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            pending=worker.submit(clip,ordered[0],drawn)
+            for i,key in enumerate(ordered):
+                surface,parts,drawn=pending.result()
+                if i+1<len(ordered):
+                    pending=worker.submit(clip,ordered[i+1],drawn)
+                plan.record(key,surface)
+                yield key,surface,parts,drawn
+    else:
+        for key in ordered:
+            surface,parts,drawn=clip(key,drawn)
+            plan.record(key,surface)
+            yield key,surface,parts,drawn
+
+
 def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None,*,concrete_aprons=None,connected_aprons=None,concrete_walks=None,broom=False,progress=None):
     drawn=Polygon();areas=defaultdict(float)
     broom_areas=defaultdict(float)
@@ -387,14 +427,8 @@ def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewe
     usable=land.difference(roads).difference(buildings) if plan.hit is None else None
     parking_asphalt=union_all([g for g in (reviewed_parking_asphalt,connected_aprons)
                                if g is not None and not g.is_empty])
-    for kind,material in ordered:
-        key=(kind,material)
-        if plan.hit is None:
-            surface=survey.surfaces[key].intersection(usable).difference(drawn)
-            plan.record(key,surface)
-        else:
-            surface=plan.hit[key]
-        parts=list(pieces(surface,"Polygon"))
+    for (kind,material),surface,parts,drawn in _survey_clips(
+            survey.surfaces,ordered,usable,pieces,plan,threaded=concrete_aprons is not None):
         if not parts:continue
         if concrete_aprons is not None and material=="Concrete" and kind in ("Driveway","Parking Lot"):
             concrete_aprons.append((surface,.12))
@@ -424,8 +458,6 @@ def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewe
             observed=photo.surface_color(p) if photo is not None and material in ("Brickpaver","Gravel","Shell","Dirt") else None
             flat(("District finish "+{"Gravel":"gravel","Dirt":"earth","Decking":"boardwalk"}[material]) if material in ("Gravel","Dirt","Decking") and kind=="Walking Path" else LAYERS_3D[kind],p,.12,observed or rgb(tone),mode,True)
         areas[kind]+=sum(p.area for p in parts)
-        if plan.hit is None:
-            drawn=union_all([drawn,*parts],grid_size=.025)
         if progress:
             now=monotonic()
             if now-last_progress>=10.:

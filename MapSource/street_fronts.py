@@ -6,7 +6,7 @@ from functools import cache, partial
 from shapely import (coverage_is_valid, geos_version, get_coordinate_dimension, get_parts, get_precision,
                      get_srid, get_type_id)
 from shapely.errors import GEOSException
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.prepared import prep
 from shapely.strtree import STRtree
@@ -36,22 +36,40 @@ class ShopGrade:
         return emit
 
 
+def _floating_entry_geometry(geometry):
+    return (not get_precision(geometry).any() and not get_srid(geometry).any()
+            and (get_coordinate_dimension(geometry) == 2).all())
+
+
+def _entry_mask_parts(surface):
+    kind = surface.geom_type
+    if (kind not in ("Polygon", "MultiPolygon", "GeometryCollection")
+            or not _floating_entry_geometry(surface) or not surface.is_valid):
+        return None
+    if kind == "Polygon":
+        return ()
+    members = get_parts(surface)
+    kinds = get_type_id(members)
+    # A collection may have fixed-precision members despite a floating parent.
+    if not ((kinds == 0) | (kinds == 1) | (kinds == 3)).all() or not _floating_entry_geometry(members):
+        return None
+    if kind == "GeometryCollection" and (geos_version < (3, 12, 0)
+                                          or not coverage_is_valid(members[kinds == 3])):
+        return None
+    return members
+
+
 def entry_surface_difference(surface):
     """Defer mask setup until a doorway needs it, and preserve partial overlays."""
     empty = Polygon()
 
-    def floating_xy(geometry):
-        return (not get_precision(geometry).any() and not get_srid(geometry).any()
-                and (get_coordinate_dimension(geometry) == 2).all())
-
     @cache
     def shortcut():
-        kind = surface.geom_type
-        if (kind not in ("Polygon", "MultiPolygon", "GeometryCollection")
-                or not floating_xy(surface) or not surface.is_valid):
+        members = _entry_mask_parts(surface)
+        if members is None:
             return None
 
-        if kind == "Polygon":
+        if surface.geom_type == "Polygon":
             prepared = prep(surface)
             def probe(approach):
                 if not prepared.intersects(approach):
@@ -61,16 +79,6 @@ def entry_surface_difference(surface):
                 return None
             return probe
 
-        members = get_parts(surface)
-        kinds = get_type_id(members)
-        # A collection can have fixed-precision members despite a floating
-        # parent. Leave nested and unsupported types on the original overlay.
-        if (not ((kinds == 0) | (kinds == 1) | (kinds == 3)).all()
-                or not floating_xy(members)):
-            return None
-        if kind == "GeometryCollection" and (geos_version < (3, 12, 0)
-                                              or not coverage_is_valid(members[kinds == 3])):
-            return None
         index = STRtree(members)
 
         def probe(approach):
@@ -89,8 +97,8 @@ def entry_surface_difference(surface):
     def subtract(approach):
         try:
             kind = approach.geom_type
-            if (kind in ("Polygon", "MultiPolygon") and floating_xy(approach)
-                    and (kind == "Polygon" or floating_xy(get_parts(approach)))
+            if (kind in ("Polygon", "MultiPolygon") and _floating_entry_geometry(approach)
+                    and (kind == "Polygon" or _floating_entry_geometry(get_parts(approach)))
                     and approach.is_valid):
                 probe = shortcut()
                 if probe is not None:
@@ -103,6 +111,74 @@ def entry_surface_difference(surface):
         return approach.difference(surface)
 
     return subtract
+
+
+def entry_surface_coverage(pavement, margin, survey_paths, rendered):
+    """Check pedestrian support with an exact fallback for partial boundaries."""
+    cut_pavement = entry_surface_difference(pavement)
+    cut_margin = entry_surface_difference(margin) if margin is not None else None
+    # The millimetre of separation is only a shortcut guard. Boundary cases
+    # keep the ordered overlay and its exact coverage checks.
+    separation = .001
+
+    def prepare_mask(surface):
+        return prep(surface) if _entry_mask_parts(surface) is not None else None
+
+    @cache
+    def prepared_walks():
+        return tuple(prepare_mask(surface) for surface in (pavement, survey_paths, rendered))
+
+    @cache
+    def prepared_margin():
+        return prepare_mask(margin)
+
+    def decision(approach, surveyed_frontage):
+        if (approach.geom_type != "Polygon" or not _floating_entry_geometry(approach)
+                or approach.interiors or not approach.is_valid):
+            return None
+        corners = list(approach.exterior.coords)
+        if len(corners) != 5:
+            return None
+        x0,z0,x1,z1 = approach.bounds
+        if max(map(abs,(x0,z0,x1,z1))) > 1_000_000:
+            return None
+
+        main, surveyed, laid = prepared_walks()
+        extension = prepared_margin() if surveyed_frontage and margin is not None else None
+        if (main is None or surveyed is None or laid is None
+                or surveyed_frontage and margin is not None and extension is None):
+            return None
+        expanded = box(x0-separation,z0-separation,x1+separation,z1+separation)
+        if (main.covers(expanded) or extension is not None and extension.covers(expanded)
+                or surveyed.covers(expanded) and laid.covers(expanded)):
+            return True
+
+        # A small unsupported area strictly inside the approach proves that
+        # cutting both pavements still leaves at least that area unsupported.
+        center = approach.centroid
+        samples = [(center.x,center.y)]
+        samples.extend((x*.96+center.x*.04,z*.96+center.y*.04) for x,z in corners[:-1])
+        for x,z in samples:
+            witness = box(x-separation,z-separation,x+separation,z+separation)
+            if (approach.contains_properly(witness) and main.disjoint(witness)
+                    and (extension is None or extension.disjoint(witness))
+                    and (surveyed.disjoint(witness) or laid.disjoint(witness))):
+                return False
+        return None
+
+    def supports(approach, surveyed_frontage=False):
+        try:
+            answer = decision(approach, surveyed_frontage)
+            if answer is not None:
+                return answer
+        except GEOSException:
+            pass
+        remainder = cut_pavement(approach)
+        if surveyed_frontage and cut_margin is not None and not remainder.is_empty:
+            remainder = cut_margin(remainder)
+        return remainder.is_empty or (survey_paths.covers(remainder) and rendered.covers(remainder))
+
+    return supports
 
 
 def fit_shop_grade(edge, doors, signs, ground, walk, datum, shell, upper_parts):
@@ -173,10 +249,18 @@ def fit_shop_grade(edge, doors, signs, ground, walk, datum, shell, upper_parts):
     return ShopGrade(level,height,recess_head,owner,upper_edge,cut)
 
 
-def graded_doorway(kit, left, right, sill, ceiling, commercial):
+def grade_doorway_has_room(sill, ceiling):
+    return ceiling >= sill + 2.10 + .09
+
+
+def stock_frontage_top(height):
+    return min(height-.18, 3.68)
+
+
+def graded_doorway(kit, left, right, sill, ceiling, commercial, *, glass_leaf=False):
     """Dress the clear area below the existing fascia. Return the masonry start."""
     leaf_head = sill + 2.10
-    if ceiling < leaf_head + .09:
+    if not grade_doorway_has_room(sill, ceiling):
         return None
 
     # The threshold owns collision. The entrance is a painted frame and
@@ -211,7 +295,7 @@ def graded_doorway(kit, left, right, sill, ceiling, commercial):
     block(inner_r,r,sill+.025,leaf_head,-.225,-.177,leaf)
     for lo,hi in ((.025,.20),(.87,1.10),(1.87,2.10)):
         block(inner_l,inner_r,sill+lo,sill+hi,-.225,-.177,leaf)
-    block(inner_l,inner_r,sill+.20,sill+.87,-.225,-.214,panel)
+    block(inner_l,inner_r,sill+.20,sill+.87,-.225,-.214,glass if glass_leaf else panel)
     block(inner_l,inner_r,sill+1.10,sill+1.87,-.225,-.206,glass)
     handle = r-stile*.52
     plate = ((135,120,91),0)
@@ -251,7 +335,7 @@ class Frontages:
 
     def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=(),*,infer_ground_windows=True,wall_finish=None,
               shop_grades=None,ground=None,inferred_front=None,inferred_entry=None,absolute_face=None,edge_face=None,wall_datum=None,
-              fascia_openings=None,entry_cutouts=None):
+              fascia_openings=None,entry_cutouts=None,recovered_entry=None,recovery=None,recovered_window_edge=None):
         ring=list(orient(poly,1).exterior.coords)
         if landmark in ("citizens","square","acnb","jeweler"):
             ring=list(orient(poly.simplify(.17,preserve_topology=True),1).exterior.coords)
@@ -422,7 +506,7 @@ class Frontages:
                 indigo=landmark=="indigo"
                 hanover=landmark=="hanover"
                 top=min((fit.height if fit else height)-.18,
-                        6.2 if indigo else 5.35 if hanover else 4.3 if hotel else 3.68)
+                        6.2 if indigo else 5.35 if hanover else 4.3) if hotel or hanover else stock_frontage_top(fit.height if fit else height)
                 signs=[s for s in tenants if tuple(s["edge"][0])==a and tuple(s["edge"][1])==b]
                 def glass(points):
                     tile=group("Storefront glazing",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
@@ -451,15 +535,20 @@ class Frontages:
                     glass([(l,lo,-.12),(l,hi,-.12),(r,hi,-.12),(r,lo,-.12)])
                     box(l,r,hi-.065,hi,-.10,metal,back=-.18)
                 def along(sign):return (sign["x"]-a[0])*dx+(sign["z"]-a[1])*dz
-                openings_supported=infer_ground_windows or (a,b)==inferred_front
+                openings_supported=infer_ground_windows or (a,b)==inferred_front or (a,b)==recovered_window_edge
                 portals=sorted(entrances.get((a,b),[]))
-                if not entrances and allow_fallback and openings_supported:
+                fitted=(recovered_entry if recovered_entry and recovered_entry.edge==(a,b)
+                        and not (signs or portals) else None)
+                if (not entrances and allow_fallback and (signs or recovered_entry is None)
+                        and (infer_ground_windows or (a,b)==inferred_front)):
                     portals=sorted(along(s) for s in signs)
                     if hotel and signs:portals=[length*(.70 if indigo else .73)]
-                    if not tenants and (a,b)==(inferred_front or primary):
+                    withheld_center=(recovery is not None and (a,b)==recovered_window_edge
+                                     and recovery["entry"]["status"]=="withheld")
+                    if not tenants and not withheld_center and (a,b)==(inferred_front or primary):
                         portals=[length*.5]
-                    fitted=[clearance.fit_entry((a,b),u,min(.94 if retail else .65,length*.18)+.08) for u in portals]
-                    portals=sorted({u for u in fitted if u is not None})
+                    fitted_axes=[clearance.fit_entry((a,b),u,min(.94 if retail else .65,length*.18)+.08) for u in portals]
+                    portals=sorted({u for u in fitted_axes if u is not None})
                 local_sills={}
                 if (a,b)==inferred_front and not entrances and inferred_entry is not None:
                     half=min(.94 if retail else .65,length*.18)
@@ -476,12 +565,15 @@ class Frontages:
                                 local_sills[axis]=grade
                                 break
                     portals=sorted(local_sills)
+                if fitted:
+                    portals=[fitted.axis]
+                    local_sills={fitted.axis:fitted.sill}
                 # Place one lobby or shop door at each tenant's own position. Lay out
                 # the window bays in the remaining spans so a mullion cannot bisect a door.
                 bays=[]
                 start=.08
                 for i,u in enumerate(portals):
-                    half=min(.94 if retail else .65,length*.18)
+                    half=fitted.width*.5+.08 if fitted else min(.94 if retail else .65,length*.18)
                     stop=(u+portals[i+1])*.5 if i+1<len(portals) else length-.08
                     left,right=max(start,u-half),min(stop,u+half)
                     if right<=left:continue
@@ -522,7 +614,7 @@ class Frontages:
                     for j in range(n):
                         l=left+(right-left)*j/n;r=left+(right-left)*(j+1)/n
                         if r-l<.24:continue
-                        pier=min(.17 if retail else .27,(r-l)*.17)
+                        pier=.08 if fitted and door else min(.17 if retail else .27,(r-l)*.17)
                         wall_box(l,l+pier,.10,top-.16,.08,wall_tint,cladding)
                         wall_box(r-pier,r,.10,top-.16,.08,wall_tint,cladding)
                         l+=pier;r-=pier
@@ -537,8 +629,11 @@ class Frontages:
                             kit.detail_layer="Architectural relief"
                             datum=wall_datum
                             if datum is not None and top-.19>=2.82:
-                                head=graded_doorway(kit,l,r,sill,datum+top-.32,retail or hotel)
+                                head=graded_doorway(kit,l,r,sill,datum+top-.32,retail or hotel or bool(fitted and fitted.glazed),
+                                                   glass_leaf=bool(fitted and fitted.glazed))
                                 if head is not None:
+                                    if fitted and recovery is not None:
+                                        fitted.emit_record(recovery,.60)
                                     # Match the piers' field and UV phase. The top
                                     # seats 5 cm inside the opaque fascia.
                                     wall_box(l,r,head-datum,top-.19,.08,wall_tint,cladding,datum=datum)
@@ -579,6 +674,11 @@ class Frontages:
                                 box((l+r)/2-.027,(l+r)/2+.027,sill,top-.31,-.08,metal,back=-.16)
                             else:sash(l,r,sill,top-.31,-.17)
                             box(l-.02,r+.02,sill-.085,sill,.11,trimcol,back=-.20)
+                            if (a,b)==recovered_window_edge and recovery is not None:
+                                windows=recovery["windows"]
+                                windows.update(status="inferred",count=windows.get("count",0)+1,
+                                               source="ordinary ground frontage joinery")
+                                windows.pop("reason",None)
                 if hanover and signs:
                     box(.025,length-.025,2.80,4.06,.20,(64,68,66),back=-.10)
                     box(.025,length-.025,4.06,4.15,.26,(148,140,123))

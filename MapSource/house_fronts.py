@@ -152,7 +152,7 @@ def portico_landing(edge,u,height,reach,ground,datum,blocked):
                     approach=stair_path,rise=riser)
 
 
-def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None,home_plan=None,porch=None,wall_datum=None,confirmed_doors=(),step_blocked=None,absolute_face=None,*,residential_assets=None,portico=None):
+def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None,home_plan=None,porch=None,wall_datum=None,confirmed_doors=(),step_blocked=None,absolute_face=None,*,residential_assets=None,portico=None,frontage_recovery=None,recovered_entry=None):
     fronts=[edge for edge,(front,party) in edges.items() if front and not party and edge!=painted and math.dist(*edge)>2.]
     exposed=[edge for edge,(_,party) in edges.items() if not party and edge!=painted and math.dist(*edge)>.10]
     if not exposed:return
@@ -234,11 +234,24 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
         line=LineString(edge)
         vehicle_bays=[(line.project(pt),half) for wall,pt,half in garage_entries if wall.intersection(line).length>.05 and line.distance(pt)<half+.8]
         doors=sorted(set(entrances.get(edge,())))
+        fitted=recovered_entry if recovered_entry and recovered_entry.edge==edge else None
+        if fitted and (center is not None or vehicle_bays or covered or edge_top<2.65):
+            if frontage_recovery is not None:
+                frontage_recovery["entry"]["reason"]="vehicle bay, fitted porch or low roof retains ownership"
+            fitted=None
+        if fitted and fitted.axis not in doors:
+            doors.append(fitted.axis)
         if center is not None:clearance.reserve(edge,"garage door",center-garage_half-.12,center+garage_half+.12,.1,2.58)
         for v,half in vehicle_bays:clearance.reserve(edge,"vehicle opening",v-half-.12,v+half+.12,.1,3.0)
         confirmed={}
         for d in doors:
             pt=line.interpolate(d)
+            if fitted and d==fitted.axis:
+                half=fitted.width*.5
+                confirmed[d]=(fitted.sill,half)
+                clearance.reserve(edge,"inferred low threshold",d-half,d+half,
+                                  fitted.sill-wall_datum,fitted.sill-wall_datum+1.88)
+                continue
             porch_door=portico is not None and pt.distance(LineString(portico["edge"]).interpolate(portico["axis"]))<.03
             if porch_door:
                 half=door_half_width(edge,d)
@@ -284,6 +297,10 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
                 panel(u-hw,u+hw,(bottom+top)/2-.024,(bottom+top)/2+.024,.083,frames)
                 panel(u-.017,u+.017,bottom,top,.082,frames)
                 panel(u-hw-.095,u+hw+.095,bottom-.095,bottom-.036,.097,trim)
+                if frontage_recovery is not None and edge==frontage_recovery["edge"]:
+                    windows=frontage_recovery["windows"]
+                    windows.update(status="inferred",count=windows.get("count",0)+1,source="house joinery")
+                    windows.pop("reason",None)
                 if (residential_assets and "window AC" not in recorded and not covered and not tags.get("heritage")
                         and (ac_hint or edge==service and not level and plan["token"]%19==3)):
                     if fittings.air_conditioner(edge,u-hw,u+hw,bottom,top,group,face):
@@ -309,7 +326,21 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
                 if residential_assets:
                     recorded.update(fittings.entry_fittings(edge,door,y,half,tags,plan,group,face,
                                                              absolute=absolute_face,datum=wall_datum))
-                if step_blocked is not None and not covered:
+                if fitted and door==fitted.axis:
+                    from street_carpentry import Elevation
+                    kit=Elevation(edge,group,absolute_face)
+                    kit.detail_layer="Inferred entrance threshold"
+                    kit.collision=True
+                    kit.closed_blocks=True
+                    if fitted.setback and fitted.setback.landing is not None:
+                        fitted.setback.emit_step(kit,door)
+                    else:
+                        kit.block(door-half,door+half,y-.12,y,.01,.32,((165,157,141),0))
+                    if entry_footprints is not None:
+                        entry_footprints.append(fitted.approach)
+                    if frontage_recovery is not None:
+                        fitted.emit_record(frontage_recovery,.31)
+                elif step_blocked is not None and not covered:
                     ramp_requested=(residential_assets and any(line.interpolate(door).distance(p)<.05
                                                                 for p in residential_assets["ramp_points"]))
                     ramp_fit=(ramp_requested and fittings.ramp(edge,door,y,ground.height,
