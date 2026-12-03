@@ -2698,13 +2698,18 @@ if custom:
     kerbs = curb_edges(at_grade_roads, curb_walks, curb_openings, vehicle_access, PLAY)
     kerb_finishes=[]
     for edge in kerbs:
-        coords = list(edge.segmentize(2).coords)
-        for a,b in zip(coords,coords[1:]):
-            length = math.dist(a,b)
-            face(group("Granite curbs",a,False),
-                 [point(a,-.025),point(b,-.025),point(b,.12),point(a,.12)],
-                 [(0,0),(length,0),(length,.145),(0,.145)],rgb("a5abb1"),0,
-                 [0,1,2,0,2,3,2,1,0,3,2,0])
+        # Follow the same terrain triangles as the adjoining pavement tops.
+        for patch in pieces(union_all(ground.patches(edge)),"LineString"):
+            coords = list(patch.segmentize(2).coords)
+            for a,b in zip(coords,coords[1:]):
+                length = math.dist(a,b)
+                if length<=1e-7:continue
+                verts=[point(a,-.025),point(b,-.025),point(b,.12),point(a,.12)]
+                uv=[(0,0),(length,0),(length,.145),(0,.145)]
+                # Each side needs its own normals. Opposite triangles sharing
+                # indices cancel when the player recalculates mesh normals.
+                face(group("Granite curbs",a,False),verts+verts,uv+uv,rgb("a5abb1"),0,
+                     [0,1,2,0,2,3,6,5,4,7,6,4])
     data["inferredKerbMetres"] = round(sum(edge.length for edge in kerbs))
     if custom.get("countryCode")=="US" and not left_hand:
         from street_infrastructure import edges as road_edges

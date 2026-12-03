@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "version": "1.23.21",
+      "title": "Curb edges on generated streets",
+      "notes": [
+        "Fixed alternating dark and bright triangles on the sides of curbs in newly generated areas. Curb edges now follow the slope of the adjoining road and sidewalk."
+      ]
+    },
+    {
       "version": "1.23.20",
       "title": "Street lighting, road details and patrol uniforms",
       "notes": [
