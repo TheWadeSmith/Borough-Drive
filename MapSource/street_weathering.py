@@ -9,9 +9,58 @@ from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 
 
+def draw_item(x,y,z,kind,rng,group,face):
+    angle=rng.uniform(0,math.tau);co,si=math.cos(angle),math.sin(angle)
+    phase=rng.uniform(0,6.28)
+    g=group("Street litter and leaves",(x,z),False)
+    def surface(points,tint,material=0):
+        vertices=[(x+a*co-b*si,y+h,z+a*si+b*co) for a,h,b in points]
+        idx=[k for i in range(1,len(points)-1) for k in (0,i,i+1)]
+        uvs=[(phase,h) for a,h,b in points]
+        face(g,vertices,uvs,tint,material,idx)
+        face(g,vertices[::-1],uvs[::-1],tint,material,idx)
+    if kind=="leaves":
+        w=rng.uniform(.035,.073);l=w*rng.uniform(1.45,2.2)
+        tone=rng.choice(((145,119,67),(151,108,57),(113,111,58),(139,101,70),(103,112,66)))
+        for side in (-1,1):
+            points=[(-l,0,0),(-w*.6,.013,side*w*.75),(w*.25,.006,side*w),(l,0,0),(0,.027,0)]
+            surface(points,tone,26)
+    elif kind=="leaf piles":
+        for i in range(7):
+            angle=rng.uniform(0,math.tau)
+            radius=rng.uniform(.025,.145)
+            a,b=math.cos(angle)*radius,math.sin(angle)*radius
+            h=rng.uniform(.009,.026)
+            tone=rng.choice(((130,99,54),(151,125,68),(159,104,57)))
+            surface([(a-.042,h,b),(a-.02,h+.014,b-.026),(a+.042,h,b-.013),
+                     (a+.055,h,b+.018),(a-.012,h,b+.029)],tone,26)
+    elif kind=="paper":
+        tint=rng.choice(((195,186,162),(159,178,177),(182,155,128)))
+        surface([(-.12,0,-.075),(-.11,.018,.072),(.018,.04,.065),(.018,.03,-.078)],tint,26)
+        surface([(.018,.03,-.078),(.018,.04,.065),(.11,.004,.057),(.098,0,-.068)],tint,26)
+    elif kind=="cups":
+        tint=rng.choice(((186,183,164),(169,142,104),(141,154,147)))
+        for j in range(7):
+            a,b=j*math.tau/7,(j+1)*math.tau/7
+            def end(t,u,r):return (u,.043+r*.73*math.sin(t),r*math.cos(t))
+            surface([end(a,-.052,.031),end(b,-.052,.031),end(b,.053,.046),end(a,.053,.046)],tint)
+            surface([end(a,.052,.039),end(b,.052,.039),end(b,.055,.046),end(a,.055,.046)],(184,176,157))
+            surface([(.046,.043,0),end(a,.052,.039),end(b,.052,.039)],(72,66,56))
+    else:
+        # A crushed drinks can lying on its side, with a rolled silver rim.
+        body=rng.choice(((128,135,128),(131,94,73)))
+        for j in range(8):
+            a,b=j*math.tau/8,(j+1)*math.tau/8
+            def end(t,u,r):return (u,.030+r*.74*math.sin(t),r*math.cos(t))
+            surface([end(a,-.058,.042),end(b,-.058,.042),end(b,.058,.037),end(a,.058,.037)],body)
+            surface([(.06,.03,0),end(a,.06,.039),end(b,.06,.039)],(145,151,148))
+
+
 def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_tags,group,face,sidewalk=None,*,litter_space=None,draw_gutter=True):
     rng=random.Random(671042)
     counts=collections.Counter()
+    extra=random.Random(441071)
+    pile_tiles=set()
     hotspots=STRtree([Point(o["x"],o["z"]) for o in street_objects if o["kind"] in
                       ("litter bin","recycling bin","bus stop","bench","newsstand")])
     trees=STRtree([Point(nodes[n]) for n,t in node_tags.items() if t.get("natural")=="tree" and t.get("leaf_type")!="needleleaved"])
@@ -23,34 +72,9 @@ def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_
 
     def item(x,z,kind):
         if not shapely.contains_xy(walk,x,z):return
+        if kind in ("leaf piles","cups") and walk.boundary.distance(Point(x,z)) < .18:return
         y=(.12 if litter_space is not None else .152 if shapely.contains_xy(paved,x,z) else .14 if shapely.contains_xy(paths,x,z) else .12)+.007
-        angle=rng.uniform(0,math.tau);co,si=math.cos(angle),math.sin(angle)
-        phase=rng.uniform(0,6.28)
-        g=group("Street litter and leaves",(x,z),False)
-        def surface(points,tint,material=0):
-            vertices=[(x+a*co-b*si,y+h,z+a*si+b*co) for a,h,b in points]
-            idx=[k for i in range(1,len(points)-1) for k in (0,i,i+1)]
-            uvs=[(phase,h) for a,h,b in points]
-            face(g,vertices,uvs,tint,material,idx)
-            face(g,vertices[::-1],uvs[::-1],tint,material,idx)
-        if kind=="leaves":
-            w=rng.uniform(.035,.073);l=w*rng.uniform(1.45,2.2)
-            tone=rng.choice(((145,119,67),(151,108,57),(113,111,58),(139,101,70),(103,112,66)))
-            for side in (-1,1):
-                points=[(-l,0,0),(-w*.6,.013,side*w*.75),(w*.25,.006,side*w),(l,0,0),(0,.027,0)]
-                surface(points,tone,26)
-        elif kind=="paper":
-            tint=rng.choice(((195,186,162),(159,178,177),(182,155,128)))
-            surface([(-.12,0,-.075),(-.11,.018,.072),(.018,.04,.065),(.018,.03,-.078)],tint,26)
-            surface([(.018,.03,-.078),(.018,.04,.065),(.11,.004,.057),(.098,0,-.068)],tint,26)
-        else:
-            # A crushed drinks can lying on its side, with a rolled silver rim.
-            body=rng.choice(((128,135,128),(131,94,73)))
-            for j in range(8):
-                a,b=j*math.tau/8,(j+1)*math.tau/8
-                def end(t,u,r):return (u,.030+r*.74*math.sin(t),r*math.cos(t))
-                surface([end(a,-.058,.042),end(b,-.058,.042),end(b,.058,.037),end(a,.058,.037)],body)
-                surface([(.06,.03,0),end(a,.06,.039),end(b,.06,.039)],(145,151,148))
+        draw_item(x,y,z,kind,rng,group,face)
         counts[kind]+=1
 
     for poly in shapely.get_parts(roads.intersection(play)):
@@ -78,9 +102,15 @@ def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_
                 if near_tree and rng.random()<(.48 if litter_space is not None else .72):
                     for _ in range(rng.randint(2,5) if litter_space is not None else rng.randint(3,9)):
                         item(sx+rng.uniform(-.8,.8),sz+rng.uniform(-.8,.8),"leaves")
+                tile=(math.floor(q.x/96),math.floor(q.y/96))
+                if litter_space is not None and near_tree and tile not in pile_tiles and extra.random()<.13:
+                    item(sx,sz,"leaf piles")
+                    pile_tiles.add(tile)
                 busy=len(hotspots.query(q,predicate="dwithin",distance=10))
                 chance=(.18 if busy else .012) if litter_space is not None else (.29 if busy else .035)
-                if rng.random()<chance:item(sx,sz,"paper" if rng.random()<.81 else "cans")
+                if rng.random()<chance:
+                    paper=rng.random()<.81
+                    item(sx,sz,"cups" if busy and litter_space is not None and extra.random()<.19 else "paper" if paper else "cans")
     # A few scraps near mapped stops and bins, including plazas away from a kerb.
     for center in hotspots.geometries:
         if rng.random()<.56:

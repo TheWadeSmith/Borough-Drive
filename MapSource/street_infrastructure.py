@@ -247,3 +247,116 @@ def speed_signs(query, ways, road, blocked, walks, bounds, junctions, positions)
             seen.append((centre, along))
             break
     return signs
+
+
+def _crossing_axis(at, approaches, query):
+    matches=[row for row in approaches if math.hypot(at.x-row["x"],at.y-row["z"])<1.25]
+    if matches:
+        best=min(matches,key=lambda row:math.hypot(at.x-row["x"],at.y-row["z"]))
+        length=math.hypot(best["dx"],best["dz"])
+        if length>.5:
+            return best["dx"]/length,best["dz"]/length
+    candidates=[]
+    for _,tags,line,_,_ in query:
+        if not public_road(tags) or line.distance(at)>.15:
+            continue
+        dist=line.project(at)
+        a,b=(line.interpolate(min(line.length,max(0.,dist+d))) for d in (-1.,1.))
+        length=a.distance(b)
+        if length>.50:
+            candidates.append(((a.y-b.y)/length,(b.x-a.x)/length))
+    if candidates and all(abs(x*candidates[0][0]+z*candidates[0][1])>.96 for x,z in candidates):
+        return candidates[0]
+    return None
+
+
+def pedestrian_models(at, toward, button, ground, group, face):
+    """Passive crossing hardware. Display state remains with the existing signal runtime."""
+    from mapped_utilities import tube
+
+    x,z=at.coords[0]
+    base=ground.height(x,z)+.11
+    nx,nz=toward
+    label="Civic traffic hardware"
+    galvanized,iron,visor,faceplate=(132,141,137),(55,61,59),(39,42,41),(160,150,83)
+
+    def box(cx,cy,d,w,h,length,color):
+        low=(-w*.5,-h*.5,-length*.5)
+        high=(w*.5,h*.5,length*.5)
+        mesh=group(label,(x,z),False)
+        for axis in range(3):
+            i,j=(axis+1)%3,(axis+2)%3
+            for side in (0,1):
+                ring=((0,0),(1,0),(1,1),(0,1))
+                if side==0:ring=ring[::-1]
+                points=[]
+                for a,b in ring:
+                    v=list(low)
+                    v[axis]=(low,high)[side][axis]
+                    v[i]=(low,high)[a][i]
+                    v[j]=(low,high)[b][j]
+                    u,y,n=v
+                    points.append((x+nz*(u+cx)+nx*(n+d),base+cy+y,z-nx*(u+cx)+nz*(n+d)))
+                uv=((0,0),(w,0),(w,h),(0,h))
+                face(mesh,points,uv,color,0,(0,1,2,0,2,3),world_space=True)
+
+    tube(label,(x,base-.12,z),(x,base+2.63,z),.076,galvanized,group,face,solid=True,sides=10,caps=True)
+    tube(label,(x,base-.08,z),(x,base+.08,z),.105,galvanized,group,face,solid=True,sides=10,caps=True)
+    box(0,2.35,.155,.36,.39,.225,iron)
+    box(0,2.35,.275,.288,.313,.027,(58,65,64))
+    box(0,2.53,.31,.396,.045,.17,visor)
+    for side in (-1,1):
+        box(side*.169,2.41,.303,.033,.233,.133,visor)
+    if button:
+        box(0,1.04,.082,.104,.146,.082,iron)
+        box(0,1.04,.135,.076,.098,.029,faceplate)
+        tube(label,(x+nx*.152,base+1.034,z+nz*.152),(x+nx*.171,base+1.034,z+nz*.171),
+             .028,(98,105,101),group,face,sides=8,caps=True)
+
+
+def pedestrian_controls(node_tags,nodes,crossings,query,road,blocked,walks,bounds,ground,occupied,group,face,nav):
+    """Fit each side from an explicit mapped pedestrian signal and its verge."""
+    if walks.is_empty:
+        return []
+    signal_nodes=[]
+    for key,tag in node_tags.items():
+        if tag.get("highway") not in ("crossing","traffic_signals") or not (
+                tag.get("crossing:signals")=="yes" or tag.get("crossing")=="traffic_signals"):
+            continue
+        if tag.get("location") in ("underground","indoor") or tag.get("level","0") not in ("","0"):
+            continue
+        signal_nodes.append((key,tag))
+    rows=[]
+    stations=[]
+    for key,tag in sorted(signal_nodes,key=lambda row:(row[1].get("button_operated")!="yes",row[0])):
+        if key not in nodes:
+            continue
+        centre=Point(nodes[key])
+        if not bounds.covers(centre) or not road.covers(centre) or any(centre.distance(p)<4.5 for p in stations):
+            continue
+        across=_crossing_axis(centre,crossings,query)
+        if across is None:
+            continue
+        along=(across[1],-across[0])
+        for side in (-1,1):
+            outward=(side*across[0],side*across[1])
+            edge=curb(centre,along,outward,road)
+            if edge is None or walks.distance(edge)>2.1:
+                continue
+            for shoulder in (1.65,-1.65,2.15,-2.15):
+                probe=offset(edge,along,outward,advance=shoulder)
+                pole=roadside(probe,along,outward,0.,.29,bounds,blocked,walks,occupied)
+                if pole is None or walks.distance(pole)>.48:
+                    continue
+                facing=(-outward[0],-outward[1])
+                active_button=tag.get("button_operated")=="yes"
+                pedestrian_models(pole,facing,active_button,ground,group,face)
+                occupied.append(pole)
+                nav.append(pole.buffer(.108))
+                rows.append(dict(osm="node/"+key,kind="pedestrian signal hardware",button=active_button,
+                                 x=round(pole.x,2),z=round(pole.y,2),yaw=round(math.degrees(math.atan2(*facing)),2),
+                                 indication="unlit"))
+                break
+        if rows and rows[-1]["osm"]=="node/"+key:
+            stations.append(centre)
+    return rows

@@ -11,11 +11,15 @@ from urllib.request import Request, urlopen
 
 import numpy as np
 from PIL import Image
+from shapely import get_parts
 from shapely.geometry import Point, LineString, Polygon, box
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import nearest_points, unary_union
 from shapely.prepared import prep
 from shapely.strtree import STRtree
+
+from mapped_ground import measured_width
+from town_landscape import FLOWERING, SAPLING, STREET_CROWNS, YOUNG, tree_base, tree_blossoms, tree_form
 
 SERVICE = "https://cicgis.org/arcgis/rest/services/LULC/chesapeakebay_landcover_20172018_v2_tif/ImageServer"
 CREDIT = "2017/18 Chesapeake Bay land cover: University of Vermont Spatial Analysis Laboratory, Chesapeake Conservancy and USGS."
@@ -112,6 +116,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     records=Counter()
     from reviewed_art import tree_detail, emit_branches
     reviewed_trees={}
+    planting_details={}
     from surveyed_foliage import Heights
     heights=Heights(source/'vegetation-returns.npz',origin,scale)
     reserved=list(entrance_footprints)
@@ -192,61 +197,102 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                 r=local_random(identifier,0,0)
             else:
                 r=local_random("tree",round((origin[0]+x/scale[0])*400000),round((origin[1]+z/scale[1])*400000))
-        genus=(t.get("genus") or t.get("species","")).split(" ")[0].lower()
+        genus=next(iter((t.get("genus") or t.get("species") or t.get("taxon","")).split()),"").lower()
         leaf=t.get("leaf_type")
         form=regional_form(q,r,reason) if regional and not (leaf or genus) else "shade"
         if regional in ("new england","atlantic south") and genus in ("lagerstroemia","cornus","amelanchier","pyrus"):
             form="small"
         needle_genus=genus if regional else t.get("genus","").lower()
         needle=leaf=="needleleaved" or needle_genus in ("pinus","picea","abies","pseudotsuga","cedrus","cupressus","juniperus") or form=="conifer"
+        profile = tree_form(t,genus,woodland_edge=reason=="woodlandFringeEstimates") if regional and not needle else None
+        if (regional and profile is None and not (needle or genus) and
+                reason in ("mappedTrees","surveyTrees","rowEstimates","adjustedMappedTrees") and
+                walks is not None and walks.dwithin(q,6.5)):
+            # The walk identifies a street habit, not a species. Keep all recorded
+            # dimensions and assign the missing silhouette by stable local seed.
+            pick=local_random("street tree habit",x,z).choices(STREET_CROWNS,(5,3,2))[0]
+            profile=pick
         span=(6.5,11.4)
         if regional:
             span=(5,8) if form=="small" else (10,17) if forest_cover.covers(q) else (7.5,13)
-        h=max(3.5,min(23,number(t.get("height"),r.uniform(*span))))
+        if profile:
+            span=profile.height
+        tagged_height=measured_width(t.get("height")) if regional else None
+        juvenile=profile in (YOUNG,SAPLING)
+        minimum=1.0 if tagged_height is not None or juvenile else 3.5
+        h=max(minimum,min(23,tagged_height or number(t.get("height"),r.uniform(*span))))
         width_range=(.45,.80)
         if regional:
             width_range=(.36,.56) if needle else (.50,.78)
+        if profile:
+            width_range=profile.crown_ratio
         width_ratio=r.uniform(*width_range)
-        width=max(1.8,min(14,number(t.get("diameter_crown"),h*width_ratio)))
+        tagged_crown=measured_width(t.get("diameter_crown")) if regional else None
+        width=max(.65 if juvenile or h<3.5 else 1.8,min(14,tagged_crown or number(t.get("diameter_crown"),h*width_ratio)))
         if crown_nearby.intersects(q) and crown_setback.dwithin(q,width*.5+.26):return
-        stem=max(.11,min(.66,number(t.get("circumference"),h*.14)/math.tau))
+        circumference=measured_width(t.get("circumference")) if regional else None
+        stem=max(.045 if juvenile or circumference is not None else .11,
+                 min(.66,(circumference or number(t.get("circumference"),h*.14))/math.tau))
         footprint=q.buffer(stem,quad_segs=2)
         if activity.intersects(footprint):return
         if regional and not (mapped_safe if identified else safe).covers(q.buffer(stem+.08)):return
         bins[key].append((x,z));records[reason]+=1
-        base=h*(.26 if needle else r.uniform(.34,.46))
+        base=h*(profile.crown_start if profile else .26 if needle else r.uniform(.34,.46))
         near_walk=regional and walks is not None and walks.dwithin(q,width*.55)
         overhangs_activity=clear_activity.dwithin(q,width*.70)
         needs_headroom=near_walk or overhangs_activity
-        if needs_headroom:base=max(base,2.65)
-        solid("Tree trunks",footprint,-.10,base+h*.28,(94,79,63),22,wall_layer="District finish bark" if pedestrian_clearance is not None else None)
-        # The detailed branch mesh fades earlier than the canopy. Keep the tapered
-        # central stem through the upper leaf clusters at both crown detail levels.
-        branch((x,base+h*.20,z),(x,h*.91,z),stem*.72,"Tree crown supports")
+        if needs_headroom:
+            base=max(base,min(2.65,h*.74) if regional else 2.65)
+        solid("Tree trunks",footprint,-.10,min(base+h*.28,h*.86) if regional else base+h*.28,
+              (94,79,63),22,wall_layer="District finish bark" if pedestrian_clearance is not None else None)
+        # Keep the central stem inside its crown even where the sidewalk raises the branch start.
+        support=min(base+h*.20,h*.81) if regional else base+h*.20
+        branch((x,support,z),(x,h*.91,z),stem*.72,"Tree crown supports")
         angle=r.random()*math.tau
         art=tree_detail(reviewed_catalog,genus,regional and reason=="mappedTrees" and not needle
-                        and len(reviewed_trees)<24 and base>=2.65)
+                        and not juvenile and profile is not FLOWERING and len(reviewed_trees)<24 and base>=2.65)
         if art:
             asset_id,triangles=art
             emit_branches(group,face,x,z,base,h,width,triangles)
             reviewed_catalog.include_object(asset_id)
             reviewed_trees[identifier]=asset_id
         else:
-            for j in range(5):
+            for j in range(profile.branches if profile else 5):
                 a=angle+j*2.40
-                branch_start=base if needs_headroom else base*.75
-                branch((x,branch_start+j*h*.047,z),(x+width*.29*math.cos(a),base+h*(.18+j*.048),z+width*.29*math.sin(a)),stem*.58)
+                if profile or regional and h<5:
+                    # A short, measured crown has its own available branch span.
+                    rise=h-base
+                    start=base+rise*(.06+j*.057) if needs_headroom else base*.85+rise*j*.058
+                    end=min(h*.94,base+rise*(.30+j*.081))
+                else:
+                    start=(base if needs_headroom else base*.75)+j*h*.047
+                    end=base+h*(.18+j*.048)
+                branch((x,start,z),(x+width*.29*math.cos(a),end,z+width*.29*math.sin(a)),stem*.58)
         layer="Tree canopies conifer" if needle else "Tree canopies broadleaf"
         if regional and needle:layer+=" regional"
         fine=genus in ("fraxinus","gleditsia","sorbus","betula","larix","pinus") or (not genus and int(abs(x*3+z*7))%4==0)
         if pedestrian_clearance is not None and fine:layer+=" fine"
         crown(x,z,base,h,width*.5,layer)
+        if regional and (profile or identified or reason in ("rowEstimates","adjustedMappedTrees")):
+            details={"heightM":round(h,2),"crownM":round(width,2)}
+            if profile:
+                details["plantingForm"]=profile.name
+                records[profile.name]+=1
+            if profile is FLOWERING:
+                tree_blossoms(q,base,h,width,group,face,local_random("tree blossoms",x,z))
+            if not woody_setback.dwithin(q,.85):
+                base_detail=tree_base(q,stem,profile,t,safe,lawn,walks,group,face,solid)
+                if base_detail:
+                    details["treeBase"]=base_detail
+                    records[base_detail]+=1
+            if locations is not None:
+                planting_details[(round(x,3),round(z,3))]=details
         return True
 
     tagged_nodes=sorted(node_tags.items()) if regional else node_tags.items()
     displaced=[]
     for n,t in tagged_nodes:
-        if t.get("natural")!="tree":continue
+        if t.get("natural")!="tree" or n not in nodes:continue
         x,z=nodes[n]
         if tree(x,z,t,"mappedTrees","node/"+n):
             if locations is not None:
@@ -261,7 +307,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                 displaced.append((n,t,point))
     for q,row in street_trees:
         species=row.get("spc_latin") or ""
-        tags={"genus":species.split()[0].lower() if species.strip() else ""}
+        tags={"species":species,"genus":next(iter(species.split()),"").lower()}
         dbh=number(str(row.get("tree_dbh","")),0)*.0254
         if .04<dbh<1.8:tags["circumference"]=str(math.pi*dbh)
         if tree(q.x,q.y,tags,"censusTrees") and locations is not None:
@@ -384,6 +430,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
         a,b=edge;length=math.dist(a,b)
         if length<3:continue
         dx,dz=(b[0]-a[0])/length,(b[1]-a[1])/length
+        planted=[]
         for u in np.arange(1.15,length-.8,1.9):
             if any(abs(u-door)<1.65 for door in doors):continue
             x=a[0]+dx*u+dz*1.45;z=a[1]+dz*u-dx*1.45
@@ -393,6 +440,16 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
             if safe.covers(foot) and lawn.covers(foot):
                 if crown(x,z,.16,.70+.23*r.random(),radius,"Shrub crowns foundation"):
                     records["inferredFoundationShrubs"]+=1
+                    if regional:
+                        pad=Point(x,z).buffer(radius+.085,quad_segs=5)
+                        if safe.covers(pad) and lawn.covers(pad):
+                            planted.append(pad)
+        if planted:
+            # Round soil edges follow the supported shrubs and never bridge a doorway gap.
+            for bed in get_parts(unary_union(planted)):
+                if bed.geom_type=="Polygon":
+                    solid("District finish mulch",bed,.118,.146,(104,82,57),collision=False)
+                    records["foundationMulchBeds"]+=1
     if pedestrian_clearance is not None:
         for _,t,p in polygons:
             if t.get("landuse")!="flowerbed" and t.get("garden:type")!="flower_garden":continue
@@ -447,8 +504,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
             fringe=woodland.intersection(clear_ground).buffer(-1.1).difference(woodland_core)
             fringe=fringe.intersection(surveyed_canopy)
             for site,identifier in woodland_gap_sites(fringe,[p for group in bins.values() for p in group]):
-                tags={"diameter_crown":"4.6"}
-                if tree(site.x,site.y,tags,"woodlandFringeEstimates",identifier) and locations is not None:
+                if tree(site.x,site.y,{},"woodlandFringeEstimates",identifier) and locations is not None:
                     evidence="Mapped or local survey canopy" if regional in ("new england","atlantic south") else "Chesapeake canopy"
                     locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identifier,
                                           source=f"{evidence} on a narrow woodland fringe; trunk inferred"))
@@ -456,17 +512,31 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     if regional:
         x0,z0,x1,z1=view.bounds
     tuft_spacing=max(3.4,math.sqrt(green.area/10000))
+    rough_edge=prep(unary_union([g for g in (woodland,scrub) if g is not None]).buffer(2.35)) if regional else None
+    lawn_edge=prep(walks.buffer(6)) if regional and walks is not None else None
     for x in np.arange(x0+1,x1,tuft_spacing):
         for z in np.arange(z0+1,z1,tuft_spacing):
             a,b=x+rng.uniform(-1.2,1.2),z+rng.uniform(-1.2,1.2);q=Point(a,b)
             if not lawn.covers(q) or not interior.covers(q):continue
             flowers=beds.covers(q);batch=group("Planted ground cover",(a,b),False)
+            mown=lawn_edge is not None and lawn_edge.covers(q)
+            rough=not mown and rough_edge is not None and rough_edge.covers(q)
+            height_range=(.054,.109) if mown else (.17,.30) if rough else (.10,.23)
+            if mown:
+                records["mownEdgeTufts"]+=1
+            elif rough:
+                records["unmownEdgeTufts"]+=1
             for j in range(10):
                 dx,dz=a+rng.uniform(-.45,.45),b+rng.uniform(-.45,.45)
                 if not lawn.covers(Point(dx,dz)):continue
-                angle=rng.random()*math.tau;w=rng.uniform(.015,.035);h=rng.uniform(.10,.23)
+                angle=rng.random()*math.tau;w=rng.uniform(.015,.035);h=rng.uniform(*height_range)
                 sx,sz=w*math.cos(angle),w*math.sin(angle)
                 face(batch,[(dx-sx,.135,dz-sz),(dx+sx,.135,dz+sz),(dx+sz*2,.14+h,dz-sx*2)],
                      [(0,0),(1,0),(.5,1)],(103,126,63) if not flowers or j%3 else (203,178,120),0,[0,1,2,2,1,0])
             records["grassTufts"]+=1
+    if locations is not None and planting_details:
+        for location in locations:
+            details=planting_details.get((location["x"],location["z"]))
+            if details:
+                location.update(details)
     return dict(records)

@@ -1,5 +1,30 @@
 {
   "assets": {
+    "detail.arched-headstone": {
+      "engineId": "arched_headstone",
+      "files": [
+        "RegionalKits/TownObjects/meshes.json",
+        "town_object_donors.py"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "fruitsue",
+        "license": "CC-BY-4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "modifications": "Extracted the unlettered rounded tablet without the other grave markers. Fitted metric scale and replaced original maps with local cut stone and metre UVs.",
+        "source": "https://sketchfab.com/models/08baef4509bd491cbbcf38a91f188ac3",
+        "sourceType": "third-party-reviewed",
+        "title": "Gravestones",
+        "upstreamSHA256": {
+          "08baef4509bd491cbbcf38a91f188ac3.glb": "864f89efd7319bd87a33c5800c48ac1501b3ca3660ec6c9bade73280596ca929"
+        }
+      },
+      "role": "arched-headstone",
+      "surfaceIds": [
+        "cutstone"
+      ],
+      "triangles": 228
+    },
     "detail.broadleaf-crown-fork": {
       "engineId": "broadleaf_crown_fork",
       "files": [
@@ -135,6 +160,32 @@
       ],
       "triangles": 32
     },
+    "detail.pillar-hydrant": {
+      "engineId": "pillar_hydrant",
+      "files": [
+        "RegionalKits/TownObjects/meshes.json",
+        "town_object_donors.py"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "Islide",
+        "license": "CC-BY-4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "modifications": "Rotated and uniformly fitted the three-outlet pillar and bolts. Replaced original maps with locally tinted metal and metre UVs.",
+        "source": "https://sketchfab.com/models/f78ea86c0ecc46dbb8177bbefce03650",
+        "sourceType": "third-party-reviewed",
+        "title": "Fire Hydrant [Low Poly]",
+        "upstreamSHA256": {
+          "f78ea86c0ecc46dbb8177bbefce03650.glb": "c1915f126bb66fe3284448309bf2039a2aa261a64cf0450bcbb56ea88c237907"
+        }
+      },
+      "role": "pillar-hydrant",
+      "surfaceIds": [
+        "shopframe",
+        "weathertrim"
+      ],
+      "triangles": 438
+    },
     "detail.plain-mid-atlantic-shop-fascia": {
       "engineId": "plain_mid_atlantic_shop_fascia",
       "files": [
@@ -152,6 +203,32 @@
         "chesapeaketrim"
       ],
       "triangles": 12
+    },
+    "detail.two-seat-rocker": {
+      "engineId": "two_seat_rocker",
+      "files": [
+        "RegionalKits/TownObjects/meshes.json",
+        "town_object_donors.py"
+      ],
+      "kind": "reviewed-decoration",
+      "provenance": {
+        "attribution": "targettius",
+        "license": "CC-BY-4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "modifications": "Reduced the steel tubing mesh and retained the opposing slatted seats and curved rockers. Replaced all texture maps with local finishes and metre UVs.",
+        "source": "https://sketchfab.com/models/9855438bf7d14f9b8a83e779c03e937f",
+        "sourceType": "third-party-reviewed",
+        "title": "Seesaw \"Type-1\"",
+        "upstreamSHA256": {
+          "9855438bf7d14f9b8a83e779c03e937f.glb": "cc27f03dcf8c0d365e179166e607192603c0c16c7be2f3498335be27f1fbaa57"
+        }
+      },
+      "role": "two-seat-rocker",
+      "surfaceIds": [
+        "shopframe",
+        "weathertrim"
+      ],
+      "triangles": 600
     },
     "material.bevelsiding": {
       "engineId": "bevelsiding",
@@ -178,6 +255,29 @@
       "role": "painted wood wall",
       "texelsPerMetre": 266.67
     },
+    "material.boardwalk": {
+      "engineId": "boardwalk",
+      "files": [
+        "finish_tiles.py"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "weathered exterior planks",
+      "texelsPerMetre": 266.67
+    },
     "material.brick": {
       "engineId": "brick",
       "files": [
@@ -185,8 +285,8 @@
       ],
       "kind": "material",
       "pixels": [
-        256,
-        256
+        512,
+        512
       ],
       "provenance": {
         "attribution": "Borough Drive",
@@ -199,7 +299,53 @@
         1.92
       ],
       "role": "generic running-bond field, optional for uninventoried red masonry",
-      "texelsPerMetre": 133.33
+      "texelsPerMetre": 266.67
+    },
+    "material.broomconcrete": {
+      "engineId": "broomconcrete",
+      "files": [
+        "finish_tiles.py"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "directionally finished pedestrian concrete",
+      "texelsPerMetre": 266.67
+    },
+    "material.castconcrete": {
+      "engineId": "castconcrete",
+      "files": [
+        "finish_tiles.py"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "matte cast cement for site furnishings and pavement details",
+      "texelsPerMetre": 266.67
     },
     "material.commonbrick": {
       "engineId": "commonbrick",
@@ -323,6 +469,29 @@
         1.92
       ],
       "role": "painted joinery",
+      "texelsPerMetre": 266.67
+    },
+    "material.worniron": {
+      "engineId": "worniron",
+      "files": [
+        "finish_tiles.py"
+      ],
+      "kind": "material",
+      "pixels": [
+        512,
+        512
+      ],
+      "provenance": {
+        "attribution": "Borough Drive",
+        "license": "LicenseRef-Borough-Drive-Project",
+        "redistribution": "Borough Drive game worker and baked area exports",
+        "sourceType": "project-authored"
+      },
+      "repeatMetres": [
+        1.92,
+        1.92
+      ],
+      "role": "worn cast iron for fittings and street hardware",
       "texelsPerMetre": 266.67
     },
     "object.backstop": {
@@ -738,6 +907,7 @@
     "RegionalKits/ReviewedDecorations/meshes.json": "6a51193a8c0257b5831083d05af17a9d16379ef0457e138d034e1701de0acddc",
     "RegionalKits/ReviewedProps/meshes.json": "d826d973f9826538b3c3639c00f932d730bba3be68006c4295286185af757212",
     "RegionalKits/SiteStructures/meshes.json": "99cc433be312282c9c3762fafef69c6329a1f5ea1f807e84c33d1589c1865684",
+    "RegionalKits/TownObjects/meshes.json": "6f9817d2958cd06772c51965167596ce9e7ee69bab1925f604b642e72b5f2558",
     "StreetFinishes/bevelsiding-color.png": "2826ee2fabc85c5f7105adb0256064e1f845d7b4b4f7559603e1a7629709d80b",
     "StreetFinishes/bevelsiding-normal.png": "da0d7c94d5fedbe242774eb1ddad3f5dbf36d786216131947b3d210bb7b768d1",
     "StreetFinishes/bevelsiding-surface.png": "682d640173366aaeac98a218aaae02881d9355a57ab418f1307447ad6cf9338d",
@@ -754,11 +924,12 @@
     "StreetFinishes/weathertrim-normal.png": "9f9c716d04b36c9670d8be318700037b2fa34fc3301cc1f319f8d8cc02ba456a",
     "StreetFinishes/weathertrim-surface.png": "4a2046c274922a0d136036837fd178df8383b641c03799d21cec65307883650a",
     "commercial_donors.py": "6610f1227ff3f89d4bc19ca02d22317cbfb2f9052069c41208c47ffcbb982fef",
-    "finish_tiles.py": "e9df1b25de48806da882bd7f28d7c8b253708ffe6abf1143f8bc8b11d4aafc2d",
-    "lot_structures.py": "fa38052cf30aa2b95ab052ec3b85e899a2dda0db1bf2079aff14e2eef9c73282",
+    "finish_tiles.py": "3a238e8e492f4671a5fd62be517cd452f23efe74e9cf5181e509698fac9b0a1c",
+    "lot_structures.py": "b26dae14d834e53b65e39f0a44b8cca0a0705b280699e573180eee9c6d168afc",
     "regional_commonbrick.py": "96d6c0ba7b772d79243ca870105fd41e71c8cafc0d3e9e1eb5c3182df4309e0b",
-    "street_objects.py": "ce9a8fb027a93bae4804c94860983543ab31c7e75ecfe8063dccd1e91e319c97"
+    "street_objects.py": "76556d8bf493104fab18940c96207a24e59b2d8542a9b48b299c21f2b2e21e78",
+    "town_object_donors.py": "800a8793292b6c780a5454eaeb1774ec2d68ad4bb96a1dab030b6f7e0b46ab94"
   },
-  "revision": 4,
+  "revision": 5,
   "schema": 1
 }

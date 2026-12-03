@@ -61,7 +61,17 @@ public sealed class CrossingApproaches : MonoBehaviour
             }
         }
         if(ramps.Count==0)return;
-        foreach(var tile in tiles)if(Paving(tile.name)||tile.name.StartsWith("Granite curbs"))Shape(tile);
+        foreach(var tile in tiles)
+            if(ShouldShapeTile(tile.name,out bool tactile))Shape(tile,tactile);
+    }
+    static bool ShouldShapeTile(string title,out bool tactile){
+        tactile=title.StartsWith("Kerb weathering tactile panels [",StringComparison.Ordinal);
+        return tactile||Paving(title)||title.StartsWith("Granite curbs",StringComparison.Ordinal);
+    }
+    static float RampDrop(float slabHeight,Vector2 local){
+        float depth=Mathf.Clamp01((1.65f-local.y)/1.65f);
+        float flare=Mathf.Clamp01((1.55f-Mathf.Abs(local.x))/.65f);
+        return Mathf.Clamp(slabHeight+.025f,0,.24f)*.93f*Mathf.Min(depth,flare);
     }
     void Probe(Vector2 start,Vector2 axis,float reach){
         if(axis.sqrMagnitude<.95f||OnWalk(ground,start,out _))return;
@@ -81,7 +91,7 @@ public sealed class CrossingApproaches : MonoBehaviour
             ramps.Add(new Ramp{entry=lip,into=axis,along=new Vector2(axis.y,-axis.x),bounds=bounds});return;
         }
     }
-    void Shape(MeshFilter tile){
+    void Shape(MeshFilter tile,bool tactile){
         var mesh=tile.sharedMesh;if(!mesh||!mesh.isReadable||mesh.subMeshCount!=1)return;
         var sites=ramps.FindAll(r=>r.bounds.Intersects(mesh.bounds));
         if(sites.Count==0)return;
@@ -96,10 +106,9 @@ public sealed class CrossingApproaches : MonoBehaviour
             foreach(var v in polygon){
                 var p=v.p;
                 if(lower){
-                    var q=site.Local(p);
-                    float weight=Mathf.Min(Mathf.Clamp01((1.65f-q.y)/1.65f),Mathf.Clamp01((1.55f-Mathf.Abs(q.x))/.65f));
-                    float step=p.y-ground.Height(p.x,p.z)+.025f;
-                    p.y-=Mathf.Clamp(step,0,.24f)*.93f*weight;
+                    // Both warning surfaces follow the .12 m slab, preserving their relief.
+                    float slabHeight=tactile ? .12f : p.y-ground.Height(p.x,p.z);
+                    p.y-=RampDrop(slabHeight,site.Local(p));
                 }
                 vertices.Add(p);tex.Add(v.uv);ns.Add(v.n);col.Add(v.color);
             }
@@ -141,6 +150,10 @@ public sealed class CrossingApproaches : MonoBehaviour
         if(!changed)return;
         var result=new Mesh{name=mesh.name+" · dropped kerbs",indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};
         result.SetVertices(vertices);result.SetNormals(ns);result.SetUVs(0,tex);result.SetColors(col);result.SetTriangles(faces,0);
+        if(mesh.HasVertexAttribute(VertexAttribute.Tangent)){
+            result.RecalculateNormals();
+            result.RecalculateTangents();
+        }
         tile.sharedMesh=result;var collider=tile.GetComponent<MeshCollider>();if(collider)collider.sharedMesh=result;
         owned.Add(result);
     }

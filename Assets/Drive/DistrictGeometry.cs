@@ -6,6 +6,21 @@ using UnityEngine.Rendering;
 
 public static class DistrictGeometry
 {
+    internal static string FinishKey(string title)
+    {
+        const string districtFinish="District finish ";
+        if(title.StartsWith(districtFinish,System.StringComparison.Ordinal))return title.Split(' ')[2];
+        // Marked tiles keep their physical layer names for crossing and collider consumers.
+        int end=title.IndexOf(" [",System.StringComparison.Ordinal);
+        if(end<0)return null;
+        return title.Substring(0,end) switch {
+            "Sidewalks (survey) / broomconcrete" or "Surveyed paths / broomconcrete" or
+            "Driveways / broomconcrete" or "Surveyed parking / broomconcrete" => "broomconcrete",
+            "Granite curbs / castconcrete" => "castconcrete",
+            _ => null
+        };
+    }
+
     static string ReliefSource(string key) => key switch {
         "canvasspruce" or "canvasflax" => "canvaswine",
         _ when key.StartsWith("paintedbrick",System.StringComparison.Ordinal) => "paintedbrick",
@@ -94,9 +109,9 @@ public static class DistrictGeometry
             tile.AddComponent<MeshFilter>().sharedMesh=mesh;
             var renderer=tile.AddComponent<MeshRenderer>();
             bool measuredFoliage=title.StartsWith("LiDAR foliage");
-            if(title.StartsWith("District finish ",System.StringComparison.Ordinal)){
-                string key=title.Split(' ')[2];
-                if(!System.Text.RegularExpressions.Regex.IsMatch(key,"^(paintedbrick[0-9a-f]{6}|stainedwood[0-9a-f]{6}|stationtile|stairaggregate|brownstoneashlar|limestoneband|canvaswine|canvasspruce|canvasflax|coursedstone|ivoryenamel|umberenamel|ironenamel|ivorybase|umberbase|ironbase|buffarch|limestucco|pressedbrick|buffbrick|archbrick|formedstone|sashenamel|displayglass|shopbase|delawaretrim|chesapeaketrim|lancastertrim|flemish|cutstone|seamroof|weathertrim|shopframe|bevelsiding|brick|commonbrick|paintedbrick|clapboard|stone|stucco|metal|earth|gravel|boardwalk|hedge|bark|mulch)$"))
+            string key=FinishKey(title);
+            if(key!=null){
+                if(!System.Text.RegularExpressions.Regex.IsMatch(key,"^(paintedbrick[0-9a-f]{6}|stainedwood[0-9a-f]{6}|stationtile|stairaggregate|brownstoneashlar|limestoneband|canvaswine|canvasspruce|canvasflax|coursedstone|ivoryenamel|umberenamel|ironenamel|ivorybase|umberbase|ironbase|buffarch|limestucco|pressedbrick|buffbrick|archbrick|formedstone|sashenamel|displayglass|shopbase|delawaretrim|chesapeaketrim|lancastertrim|flemish|cutstone|seamroof|weathertrim|shopframe|bevelsiding|brick|commonbrick|paintedbrick|clapboard|stone|stucco|metal|earth|gravel|boardwalk|hedge|bark|mulch|worniron|castconcrete|broomconcrete)$"))
                     throw new InvalidDataException("Unknown district finish");
                 if(!districtFinishes.TryGetValue(key,out var skin)){
                     var shader=Shader.Find("Standard");

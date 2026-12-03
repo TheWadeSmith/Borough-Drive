@@ -3,14 +3,13 @@ from collections import Counter, defaultdict
 import math
 import random
 
-import mapbox_earcut as earcut
-import numpy as np
 from shapely import prepare, union_all
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 
 from carriageways import measured_width
+from town_surface_details import IRON, MARKS, SurfaceDetails
 
 ROAD_KINDS = {"primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"}
 HARD = {"asphalt", "paved", "concrete", "concrete:plates", "concrete:lanes"}
@@ -25,9 +24,13 @@ def mapped_hardware(tags):
             or tags.get("indoor") == "yes"):
         return None
     if tags.get("man_made") == "storm_drain" or tags.get("manhole") in ("drain", "storm_drain"):
-        return "inlet"
+        inlet = tags.get("storm_drain", "")
+        return {"combination": "combination grate", "grate": "gutter grate"}.get(inlet, "inlet")
+    if tags.get("man_made") == "drainage_grate" and tags.get("grate") in ("linear", "trench"):
+        return "trench grate"
     if tags.get("man_made") == "manhole":
-        return {"sewer": "sewer cover", "stormwater": "storm cover"}.get(tags.get("manhole"), "utility cover")
+        return {"sewer": "sewer cover", "stormwater": "storm cover", "valve": "valve lid",
+                "water_valve": "valve lid", "utility_vault": "vault lid"}.get(tags.get("manhole"), "utility cover")
     return None
 
 
@@ -66,6 +69,63 @@ def finish(seed, concrete):
     return mix((64,70,73),(111,113,113),rng.random()), 4
 
 
+KERB_HARDWARE = {"inlet", "combination grate", "gutter grate"}
+
+
+def hardware_shape(kind, x, z, heading, size):
+    q = Point(x,z)
+    widths = {"inlet": .36, "gutter grate": .31, "combination grate": .43,
+              "vault lid": size*.76, "trench grate": .18}
+    if kind in widths:
+        return rectangle(x,z,heading,size,widths[kind])
+    return q.buffer(size/2,quad_segs=5)
+
+
+def draw_hardware(draw, kind, x, z, heading, size, *, level=ROAD_LEVEL):
+    """Closed assemblies with metric relief and separate seams for each hardware family."""
+    shape = hardware_shape(kind,x,z,heading,size)
+    if not draw(IRON,shape,level+.005,(85,80,73)):
+        return False
+    q = Point(x,z)
+    relief = LAYER+" iron relief"
+
+    def bar(u,v,length,width,height,tint):
+        a,b = point(x,z,heading,u,v)
+        draw(relief,rectangle(a,b,heading,length,width),level+height,tint)
+
+    if kind in KERB_HARDWARE or kind == "trench grate":
+        width = .107 if kind=="trench grate" else .222 if kind=="gutter grate" else .258
+        slots = 5 if kind=="trench grate" else 4 if kind=="gutter grate" else 3
+        for i in range(-slots,slots+1):
+            bar(i*size/(2*slots+2),0,.018 if slots>3 else .024,width,.008,(32,31,28))
+        if kind in ("inlet","combination grate"):
+            bar(0,0,size*.88,.025,.010,(128,118,105))
+        if kind=="combination grate":
+            # Curb-side companion throat is a dark recessed surface indication.
+            bar(0,-.161,size*.82,.059,.010,(44,39,34))
+    elif kind=="vault lid":
+        bar(0,0,size*.82,size*.62,.008,(116,109,95))
+        for i in range(-2,3):
+            bar(0,i*size*.092,size*.72,.022,.010,(59,54,48))
+    elif kind=="valve lid":
+        draw(relief,q.buffer(size*.37,quad_segs=4),level+.008,(105,100,90))
+        bar(0,0,size*.48,.030,.010,(48,46,40))
+    else:
+        draw(relief,q.buffer(size*.408,quad_segs=5),level+.008,
+             (113,101,81) if kind=="sewer cover" else (97,97,90))
+        if kind=="storm cover":
+            for d in (-.22,0,.22):
+                bar(0,size*d,size*.50,.022,.010,(51,49,45))
+        elif kind=="sewer cover":
+            for a in (-.14,.14):
+                for b in (-.18,0,.18):
+                    bar(a*size,b*size,size*.205,.031,.010,(61,52,41))
+        else:
+            bar(-size*.14,0,size*.27,.024,.010,(57,54,50))
+            bar(size*.14,0,size*.10,.024,.010,(57,54,50))
+    return True
+
+
 def cut_kerb_finishes(finishes, exposed):
     """Reveal approved decals under the decorative kerb strip, without changing pavement."""
     cuts = STRtree(exposed)
@@ -91,8 +151,10 @@ def bake(play, roads, concrete, kerbs, road_query, polygons, aprons, blocked, op
                          ("commercial","retail","industrial","construction")])
     iron_cells = defaultdict(list)
     stains_by_tile = defaultdict(list)
+    wear_by_tile = defaultdict(list)
     tiles = Counter()
-    remaining = MAX_TRIANGLES
+    detail = SurfaceDetails(ground,group,face,MAX_TRIANGLES)
+    extra_rng = random.Random(819317)
     rng = random.Random(106519)
 
     def street(q):
@@ -104,27 +166,7 @@ def bake(play, roads, concrete, kerbs, road_query, polygons, aprons, blocked, op
                 and not openings.intersects(geom.buffer(margin,quad_segs=1)))
 
     def draw(kind, geom, level, tint, mode=0, uv=None):
-        nonlocal remaining
-        if remaining <= 0:
-            return False
-        batch = []
-        for cell in ground.patches(geom):
-            for poly in faces(cell):
-                rings = [list(r.coords)[:-1] for r in (poly.exterior,*poly.interiors)]
-                xyz = [v for ring in rings for v in ring]
-                tris = earcut.triangulate_float64(np.asarray(xyz,dtype=np.float64),
-                    np.cumsum([len(r) for r in rings],dtype=np.uint32))
-                if len(tris):
-                    batch.append((xyz,tris.reshape(-1,3)[:,::-1].ravel().tolist()))
-        cost = sum(len(ids)//3 for _,ids in batch)
-        if not cost or cost > remaining:
-            return False
-        remaining -= cost
-        center = geom.centroid
-        layer = group(LAYER+" "+kind,(center.x,center.y),False)
-        for xyz,ids in batch:
-            face(layer,[(x,level,z) for x,z in xyz],[uv(x,z) if uv else (x,z) for x,z in xyz],tint,mode,ids)
-        return True
+        return detail.draw(LAYER+" "+kind,geom,level,tint,mode,uv)
 
     def curb_at(q):
         hits = kerb_index.query_nearest(q,max_distance=1.65)
@@ -157,32 +199,16 @@ def bake(play, roads, concrete, kerbs, road_query, polygons, aprons, blocked, op
         q = Point(x,z)
         if nearby_iron(q,1.05):
             return False
-        if kind == "inlet":
-            length,width = size,.36
-            shape = rectangle(x,z,heading,length,width)
-        else:
-            shape = q.buffer(size/2,quad_segs=4)
+        shape = hardware_shape(kind,x,z,heading,size)
         if not fits(shape,roads,.10):
             return False
         height = [ground.height(a,b) for a,b in shape.exterior.coords]
-        if max(height)-min(height) > (.12 if kind=="inlet" else .18):
+        if max(height)-min(height) > (.12 if kind in KERB_HARDWARE else .18):
             return False
-        if not draw("ironwork",shape,ROAD_LEVEL+.005,(61,58,54)):
+        if detail.remaining < 100 or not draw_hardware(detail.draw,kind,x,z,heading,size):
             return False
         if exposed is not None:
             exposed.append(shape)
-        if kind == "inlet":
-            # Closed grating: dark slots are flush shading, not holes.
-            for i in range(-3,4):
-                a,b = point(x,z,heading,i*length/9,0)
-                draw("ironwork",rectangle(a,b,heading,.024,.258),ROAD_LEVEL+.008,(29,29,28))
-            draw("ironwork",rectangle(x,z,heading,length*.88,.026),ROAD_LEVEL+.009,(85,81,74))
-        else:
-            draw("ironwork",q.buffer(size*.408,quad_segs=4),ROAD_LEVEL+.008,
-                 (89,82,71) if kind=="sewer cover" else (79,77,71))
-            for d in (-.13,0,.13):
-                a,b = point(x,z,heading,0,d*size/.65)
-                draw("ironwork",rectangle(a,b,heading,size*.52,.018),ROAD_LEVEL+.010,(54,52,48))
         iron_cells[math.floor(x/4),math.floor(z/4)].append(q)
         counts[("inferred " if inferred else "mapped ")+kind] += 1
         if receipt is not None:
@@ -206,22 +232,24 @@ def bake(play, roads, concrete, kerbs, road_query, polygons, aprons, blocked, op
         road_tags,line = street(q)
         if line is None:
             continue
-        if kind == "inlet":
+        if kind in KERB_HARDWARE:
             found = curb_at(q)
-            fitted = gutter(*found,.29) if found else None
+            fitted = gutter(*found,.34 if kind=="combination grate" else .29) if found else None
             if fitted:
                 _,heading,_,xy = fitted
                 if q.distance(Point(xy)) <= 1.65:
                     iron(key,kind,*xy,heading,.67,source,mapped_at=q)
         else:
             heading = axis(line,line.project(q)) or (1.,0.)
-            size = diameter if diameter and .43 <= diameter <= 1.00 else .67
+            lo,default,hi = {"valve lid":(.14,.29,.50), "vault lid":(.50,.84,1.10),
+                             "trench grate":(.48,.82,1.10)}.get(kind,(.43,.67,1.00))
+            size = diameter if diameter and lo <= diameter <= hi else default
             iron(key,kind,*xy,heading,size,source,mapped_at=q)
 
     # Wear follows actual kerb lines and on-grade road surfaces. Leave kerb openings alone.
     for line in kerbs:
         s = rng.uniform(2,11)
-        while s < line.length-2 and remaining > 0:
+        while s < line.length-2 and detail.remaining > 0:
             at = s
             s += rng.uniform(9,23)
             fitted = gutter(line,at,.30)
@@ -251,12 +279,19 @@ def bake(play, roads, concrete, kerbs, road_query, polygons, aprons, blocked, op
                         shape = shape.difference(union_all(prior))
                     def uv(a,b):
                         return (min(1.,abs((b-z)*heading[0]-(a-x)*heading[1])/width),0.)
-                    if draw("stains",shape,ROAD_LEVEL+.003,(86,93,97),30,uv):
+                    stain = extra_rng.choices(("damp","sediment","rust"),weights=(7,3,1))[0]
+                    if nearby_iron(q,1.60):
+                        stain="rust"
+                    elif stain=="rust":
+                        stain="rust" if nearby_iron(q,3.50) else "sediment"
+                    tint = {"damp":(86,93,97),"sediment":(114,101,83),"rust":(112,79,58)}[stain]
+                    if draw("stains",shape,ROAD_LEVEL+.003,tint,30,uv):
                         stains_by_tile[tile].append(shape)
                         if exposed is not None:
                             exposed.append(shape)
                         tiles[tile,"wear"] += 1
                         counts["gutterPatches"] += 1
+                        counts[stain+"Stains"] += 1
             if not (busy or residential) or tiles[tile,"inlet"] >= 2 or rng.random() > (.38 if busy else .25):
                 continue
             if len(mapped_sites.query(q,predicate="dwithin",distance=25)):
@@ -265,7 +300,8 @@ def bake(play, roads, concrete, kerbs, road_query, polygons, aprons, blocked, op
             before,after = (ground.height(*line.interpolate(at+d).coords[0]) for d in (-3.8,3.8))
             if min(before,after)>=current-.016 and max(before,after)>current+.027:
                 key = f"inferred/inlet/{round(xy[0])}/{round(xy[1])}"
-                if iron(key,"inlet",*xy,heading,.55,"procedural",True):
+                kind = "gutter grate" if extra_rng.random()<.38 else "inlet"
+                if iron(key,kind,*xy,heading,.55,"procedural",True):
                     tiles[tile,"inlet"] += 1
 
     def repair(surface, x, z, heading, level, is_concrete):
@@ -285,8 +321,9 @@ def bake(play, roads, concrete, kerbs, road_query, polygons, aprons, blocked, op
 
     asphalt = roads.difference(concrete)
     prepare(asphalt)
+    asphalt_edge = asphalt.boundary
     for tags,line in road_rows:
-        if remaining <= 0:
+        if detail.remaining <= 0:
             break
         if tags.get("surface","") not in HARD|{""} or line.length < 12:
             continue
@@ -302,12 +339,37 @@ def bake(play, roads, concrete, kerbs, road_query, polygons, aprons, blocked, op
             x,z = point(q.x,q.y,heading,0,rng.choice((-1,1))*rng.uniform(1.1,2.4))
             is_concrete = concrete.covers(Point(x,z))
             repair(concrete if is_concrete else asphalt,x,z,heading,ROAD_LEVEL+.005,is_concrete)
+            if is_concrete or tiles[tile,"marks"] >= 3:
+                continue
+            # Keep wear out of the kerb strip, road openings and existing hardware.
+            length = extra_rng.uniform(.85,2.4)
+            center = point(x,z,heading,extra_rng.uniform(2.1,3.2),0)
+            kind = extra_rng.choice(("tarCracks","tireScuffs","utilityCuts"))
+            if kind=="tarCracks":
+                coords=[point(*center,heading,u*length,v) for u,v in ((-.5,0),(-.2,.12),(.13,-.17),(.5,-.08))]
+                mark=LineString(coords).buffer(.012,cap_style="flat",join_style="bevel")
+                tint=(52,54,53)
+            elif kind=="tireScuffs":
+                coords=[point(*center,heading,u*length,v) for u,v in ((-.5,0),(-.17,.04),(.21,.04),(.5,.014))]
+                mark=LineString(coords).buffer(.045,cap_style="flat",join_style="bevel")
+                tint=(72,75,74)
+            else:
+                cut=rectangle(*center,heading,length,.46)
+                mark=cut.difference(cut.buffer(-.018,join_style="mitre"))
+                tint=(53,57,56)
+            tx,tz = tile
+            prior = [p for i in range(tx-1,tx+2) for j in range(tz-1,tz+2) for p in wear_by_tile[i,j]]
+            if (fits(mark,asphalt,.15) and not nearby_iron(mark,.30) and not mark.dwithin(asphalt_edge,.33)
+                    and not any(p.intersects(mark) for p in prior) and detail.draw(MARKS+" "+kind,mark,ROAD_LEVEL+.006,tint)):
+                tiles[tile,"marks"]+=1
+                counts[kind]+=1
+                wear_by_tile[tile].append(mark)
 
     # Only documented concrete driveways and parking aprons get metre-scale
     # patch/joint detail. Surveyed brick and paths keep their existing finish.
     for geom, level in aprons:
         for p in faces(geom.intersection(play)):
-            if remaining <= 0:
+            if detail.remaining <= 0:
                 break
             if not 12 <= p.area <= 1600:
                 continue
@@ -331,5 +393,5 @@ def bake(play, roads, concrete, kerbs, road_query, polygons, aprons, blocked, op
                 if fits(seam,p,.075) and draw("repairs",seam,level+.008,(104,101,94)):
                     counts["concreteJoints"] += 1
             tiles[tile,"apron"] += 1
-    counts["detailTriangles"] = MAX_TRIANGLES-remaining
+    counts["detailTriangles"] = MAX_TRIANGLES-detail.remaining
     return dict(counts)

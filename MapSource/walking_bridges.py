@@ -2,10 +2,11 @@
 import math
 from collections import defaultdict
 from shapely.geometry import LineString
+from east_coast_town_edges import add_row, rail_post, raised_rail
 from shapely.strtree import STRtree
 from mapped_ground import measured_width
 
-def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None):
+def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None,edge_rows=None,barriers=None):
     walks=[]
     for tags,refs in ways.values():
         if tags.get("highway") not in ("footway","cycleway","path","steps","pedestrian") or tags.get("bridge","no")!="no" or tags.get("tunnel","no")!="no":continue
@@ -15,13 +16,14 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
     decks=[]
     spans=[]
     ends=defaultdict(list)
+    endpoint_posts=defaultdict(list)
     for key,(tags,refs) in ways.items():
         if tags.get("bridge") in (None,"no") or tags.get("highway") not in ("footway","cycleway","path","steps","pedestrian"):continue
         if tags.get("access") in ("private","no") or tags.get("foot") in ("no","private") or any(n not in nodes for n in refs) or len(refs)<2:continue
         line=LineString([nodes[n] for n in refs])
         if not view.intersects(line) or not .30<line.length<300:continue
         width=measured_width(tags.get("width")) or (2.4 if tags.get("highway")=="cycleway" else 1.8)
-        spans.append((tags,refs,line,width))
+        spans.append((key,tags,refs,line,width))
         for ref,at,out in ((refs[0],0,min(.4,line.length)),
                            (refs[-1],line.length,max(0,line.length-.4))):
             p=line.interpolate(at);q=line.interpolate(out)
@@ -29,7 +31,7 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
             if mag>.001:
                 ends[ref].append(((q.x-p.x)/mag,(q.y-p.y)/mag,width,tags.get("layer","0")))
 
-    for tags,refs,line,width in spans:
+    for key,tags,refs,line,width in spans:
         start,end=ground.height(*line.coords[0]),ground.height(*line.coords[-1])
         clear=[]
         for index,height in ((road_tree,4.65),(tree,2.55)):
@@ -61,6 +63,23 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
             return end+.12
         samples=sorted(set([line.project(line.interpolate(i*line.length/math.ceil(line.length/1.5))) for i in range(math.ceil(line.length/1.5)+1)]+[a for a,_ in knots]))
         prev=None
+        previous_distance=0.
+        rail_count=0
+        has_wet_span=water is not None and line.intersection(water).length>.7
+        rail_tag=tags.get("bridge:parapet") or tags.get("railing")
+        infer_rail=(edge_rows is not None and (has_wet_span or rail_tag=="yes")
+                    and rail_tag not in ("no","none") and not tags.get("barrier"))
+        wood=tags.get("bridge:material")=="wood" or tags.get("surface")=="wood"
+
+        def add_post(point,axis,ref=None):
+            if ref is not None:
+                token=(ref,tags.get("layer","0"),wood,*[round(v,3) for v in point])
+                headings=endpoint_posts[token]
+                if any(abs(axis[0]*dx+axis[1]*dz)>.985 for dx,dz in headings):
+                    return
+                headings.append(axis)
+            rail_post(point,axis,group,face,wood)
+
         for d in samples:
             p=line.interpolate(d);a=line.interpolate(max(0,d-.22));b=line.interpolate(min(line.length,d+.22))
             length=a.distance(b)
@@ -87,5 +106,24 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
                 label="District finish boardwalk" if tags.get("surface")=="wood" else "Walking bridge"
                 face(group(label,(p.x,p.y),True),quad,[(v[0],v[2]) for v in quad],(143,140,128),0,indices,world_space=True)
                 if view.covers(p):decks.append((quad,indices))
+                if infer_rail:
+                    for rail_a,rail_b in zip(prev,pair):
+                        rail_line=LineString(((rail_a[0],rail_a[2]),(rail_b[0],rail_b[2])))
+                        if (rail_line.length<.12 or not view.covers(rail_line)
+                                or barriers is not None and len(barriers.query(rail_line,predicate="dwithin",distance=.27))):
+                            continue
+                        raised_rail(rail_a,rail_b,group,face,wood)
+                        axis=((rail_b[0]-rail_a[0])/rail_line.length,(rail_b[2]-rail_a[2])/rail_line.length)
+                        add_post(rail_a,axis,refs[0] if previous_distance<1e-6 else None)
+                        if d==samples[-1]:
+                            add_post(rail_b,axis,refs[-1])
+                        rail_count+=1
             prev=pair
+            previous_distance=d
+        if rail_count:
+            center=line.interpolate(.5,normalized=True)
+            a,b=line.coords[0],line.coords[-1]
+            add_row(edge_rows,"way/"+key,"trail bridge rails",(center.x,center.y),(b[0]-a[0],b[1]-a[1]),
+                    "mapped pedestrian deck and observed water or railing tag; rail form inferred")
+            edge_rows[-1]["spans"]=rail_count
     return decks

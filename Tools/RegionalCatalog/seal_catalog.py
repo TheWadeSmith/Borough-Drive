@@ -23,7 +23,11 @@ def add(key, kind, engine_id, paths, **metadata):
 
 for part, (pixels, paths, role) in {
     "commonbrick": (512, ["regional_commonbrick.py", "finish_tiles.py"], "shared common-bond field"),
-    "brick": (256, ["finish_tiles.py"], "generic running-bond field, optional for uninventoried red masonry"),
+    "brick": (512, ["finish_tiles.py"], "generic running-bond field, optional for uninventoried red masonry"),
+    "boardwalk": (512, ["finish_tiles.py"], "weathered exterior planks"),
+    "castconcrete": (512, ["finish_tiles.py"], "matte cast cement for site furnishings and pavement details"),
+    "broomconcrete": (512, ["finish_tiles.py"], "directionally finished pedestrian concrete"),
+    "worniron": (512, ["finish_tiles.py"], "worn cast iron for fittings and street hardware"),
     "bevelsiding": (512, [], "painted wood wall"),
     "cutstone": (512, [], "sills, steps and plinths"),
     "weathertrim": (512, [], "painted joinery"),
@@ -66,6 +70,13 @@ if (source / COMMERCIAL_KIT).is_file():
     for path in (COMMERCIAL_KIT, "commercial_donors.py"):
         files[path] = digest((source / path).read_bytes())
     assets.update(commercial_entries(source, files))
+from town_object_donors import KIT as TOWN_KIT, LOADER as TOWN_LOADER, entries as town_entries
+if (source / TOWN_KIT).is_file():
+    revision = 5
+    for path in (TOWN_KIT, TOWN_LOADER):
+        files[path] = digest((source / path).read_bytes())
+    assets.update(town_entries(source, files))
+
 document = dict(schema=1, revision=revision, assets=assets, files=files,
                 bindings={slot: allowed[0] for slot, allowed in MATERIALS.items()})
 raw = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")

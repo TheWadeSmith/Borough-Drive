@@ -90,7 +90,8 @@ def verify_bundle(document, root):
 
     from reviewed_art import entries
     from commercial_donors import entries as commercial_entries
-    decorations=entries(root, files) | commercial_entries(root, files)
+    from town_object_donors import entries as town_entries
+    decorations=entries(root, files) | commercial_entries(root, files) | town_entries(root, files)
     if decorations != {k:v for k,v in document["assets"].items() if v["kind"]=="reviewed-decoration"}:
         raise ValueError("Reviewed decoration catalog differs from its sealed kit")
     for slot, asset_id in PROP_ASSETS.items():

@@ -9,6 +9,7 @@ from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 from shapely.ops import nearest_points
 from street_carpentry import Elevation
+from town_landscape import TIMBER, fence_panel
 
 @lru_cache(maxsize=1)
 def sites():return json.loads((Path(__file__).parent/"RegionalKits/SiteStructures/meshes.json").read_text(encoding="utf8"))
@@ -149,8 +150,8 @@ def street_details(fixtures,ways,tags,nodes,play,paths,water,solids,roads,ground
                 fixtures.put("handrail",(x,z),(dx,dz),(length/1.5,1,1),key,"mapped steps and measured rise; railing side inferred",list(a),walkable=True)
 
 
-def fit_gate(fixtures, key, center, fence, half_width, obstructions, roads, paths, nav):
-    """Hang the open leaf in the cut already made at a mapped fence/path crossing."""
+def fit_gate(fixtures, key, center, fence, half_width, obstructions, roads, paths, nav, *, style="rails", height=1.12):
+    """Hang an open leaf only when its swept footprint clears a through path."""
     if not 0.7 <= half_width <= 1.8:
         return
     point = Point(center)
@@ -161,22 +162,49 @@ def fit_gate(fixtures, key, center, fence, half_width, obstructions, roads, path
     if span < half_width * 1.7:
         return
     ux, uz = (right.x - left.x) / span, (right.y - left.y) / span
+    near_path = paths.intersection(point.buffer(half_width+1.5))
+    approach = LineString([(point.x+uz*s,point.y-ux*s) for s in (-.46,.46)])
+    if not near_path.buffer(.15).covers(approach):
+        return
+    walk_core = near_path.buffer(-.24)
     scale = (half_width + .08) / .76
+    length = min(1.32,max(.88,half_width*1.11)) if style!="rails" else .94
     for dx, dz in ((ux, uz), (-ux, -uz)):
         hinge = Point(point.x + dx * .76 * scale, point.y + dz * .76 * scale)
-        leaf = LineString([hinge, (hinge.x + dz * .94, hinge.y - dx * .94)]).buffer(.075)
-        other = Point(point.x - dx * .76 * scale, point.y - dz * .76 * scale).buffer(.075)
-        if obstructions.intersects(leaf.union(other)) or roads.intersects(leaf.union(other)):
+        end = (hinge.x + dz * length, hinge.y - dx * length)
+        leaf = LineString([hinge,end]).buffer(.095)
+        latch = Point(point.x-dx*.76*scale,point.y-dz*.76*scale)
+        latch_pad = latch.buffer(.086)
+        body = leaf.union(latch_pad)
+        if obstructions.intersects(body) or roads.intersects(body) or walk_core.intersects(body):
             continue
-        # Both posts and the open leaf must clear the middle of the through route.
-        if paths.covers(point) and paths.buffer(-.24).intersects(leaf.union(other)):
-            continue
-        placed = fixtures.put("side_gate", center, (dx,dz), (scale,1,1), key,
-            "mapped unlocked pedestrian gate in fence on connected path; open leaf and posts inferred",
-            [point.x+dz,point.y-dx],walkable=True)
+        evidence = "mapped unlocked pedestrian gate on a connected path; open leaf and posts inferred"
+        if style == "rails":
+            placed = fixtures.put("side_gate",center,(dx,dz),(scale,1,1),key,evidence,
+                                  [point.x+dz,point.y-dx],walkable=True)
+        else:
+            kit = Elevation((hinge.coords[0],end),fixtures.group,fixtures.face)
+            kit.detail_layer = "Yard gate"
+            kit.collision = True
+            gate_height = min(2.05,max(.61,height))
+            material = "worniron" if style=="iron" else "metal" if style=="mesh" else None
+            fence_panel(kit,style,gate_height,posts=False,material=material)
+            for post in (hinge,latch):
+                frame = Elevation((post.coords[0],(post.x+dx,post.y+dz)),fixtures.group,fixtures.face)
+                frame.detail_layer = kit.detail_layer
+                frame.collision = True
+                frame.closed_blocks = True
+                frame.block(-.060,.060,.08,gate_height+.07,-.060,.060,material or TIMBER)
+            # Separate the upright hinge from the latch across the clear passage.
+            outline=[list(pair) for pair in body.convex_hull.exterior.coords[:-1]]
+            placed=dict(part="side_gate",feature=str(key),x=round(point.x,3),z=round(point.y,3),
+                        footprint=outline,front=[round(dz,4),round(-dx,4)],source=evidence,
+                        groundContactM=0,approach=[point.x+dz,point.y-dx])
+            fixtures.rows.append(placed)
         placed["clearWidth"] = round(2 * (.76-.06) * scale, 2)
-        nav.extend((leaf,other))
-        return
+        placed["gateStyle"] = style
+        nav.extend((leaf,latch_pad))
+        return placed
 
 def shed_finish(tags):
     material=tags.get("building:material","").split(";")[0].lower()

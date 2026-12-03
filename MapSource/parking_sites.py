@@ -732,9 +732,17 @@ def plan_mapped_forecourts(stations,ownership,all_polys,roads,view,water,buildin
     return result
 
 
-def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=(),*,mapped_forecourts=None,ownership=None,nav=None,grass=None,traffic_arrivals=None,traffic_arrival_pavement=None):
+def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=(),*,mapped_forecourts=None,ownership=None,nav=None,grass=None,traffic_arrivals=None,traffic_arrival_pavement=None,commercial_country=None):
+    from town_commercial_sites import east_coast, emit_price, fuel_details, parking_details, scale_for_pump
+    town_art=commercial_country=="US" and east_coast(origin)
+    fixture_tags={key:t for key,t in node_tags.items() if key in nodes
+                  and t.get("layer","0") in ("","0") and t.get("level","0") in ("","0")
+                  and t.get("location") not in ("indoor","roof","underground") and t.get("indoor")!="yes"
+                  and (t.get("amenity") in ("compressed_air","vacuum_cleaner","parking_meter","payment_terminal")
+                       or t.get("highway")=="street_lamp")} if town_art else {}
     evidence=evidence if evidence is not None else collect(origin,scale,view)
     lots=[];cars=[];stations_out=[];garages=[];used=OccupiedShapes();stalls=[];keep=OccupiedShapes()
+    lot_lamps=[]
     roof_shapes={roof.wkb for _,_,_,roof,_ in stations if roof is not None}
     shells=join(p for _,t,p in buildings if t.get("building") not in ("roof","canopy")
                 and (mapped_forecourts is not None or p.wkb not in roof_shapes))
@@ -748,6 +756,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         if len(pts_here)>1:sidewalks.append(LineString(pts_here).buffer(.95,cap_style="flat"))
     walks=join([walks,*sidewalks])
     services=[];aisles=[];drive=[]
+    directed_aisles=[]
     circulation=[]
     nearby_service_area=view.buffer(65)
     from carriageways import measured_width
@@ -764,7 +773,10 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         kind=tag.get("service")
         if tag.get("access") not in ("no","private") and tag.get("motor_vehicle") not in ("no","private"):
             services.append(line)
-        if kind=="parking_aisle":aisles.append(line)
+        if kind=="parking_aisle":
+            aisles.append(line)
+            if town_art and tag.get("oneway") in ("yes","1","true","-1") and line.length>=14:
+                directed_aisles.append((line,-1 if tag["oneway"]=="-1" else 1))
         if kind=="driveway":drive.append((str(k),line,tag))
         width=measured_width(tag.get("width"))
         half=max(2.65 if kind=="parking_aisle" else 1.7, (width or 0)/2)
@@ -959,7 +971,8 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         route_paving=join([yard,*cuts,pavement.intersection(yard.buffer(20))]) if entrances and installable else None
         route_blocked=join([islands,yard_barriers,approach_solids]) if route_paving is not None else None
         for i,pp,_ in installable:
-            part("dispenser",pp,pumpdir,.20,(1,1,1),ground,group,face,nav=nav)
+            pump_scale=scale_for_pump(variant) if town_art and not (profile or surveyed_islands) else (1,1,1)
+            part("dispenser",pp,pumpdir,.20,pump_scale,ground,group,face,nav=nav)
             installations.append(pp)
             if not surveyed_islands:
                 part("island",pp,pumpdir,0,(1,1,1),ground,group,face)
@@ -1041,7 +1054,11 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                 vec=unit(coord(nearest_points(Point(base),frontage)[1]),base)
                 # The panel's long axis is parallel to the road, facing traffic.
                 vec=(vec[1],-vec[0])
-                part("pylon",base,vec,0,(1,1,1),ground,group,face,nav=nav);signpos=base
+                if town_art and not (profile or reviewed_site):
+                    emit_price(base,vec,variant,ground,group,face,nav)
+                else:
+                    part("pylon",base,vec,0,(1,1,1),ground,group,face,nav=nav)
+                signpos=base
         if store is not None:
             ring=list(store.exterior.coords)
             existing=(store_doors or {}).get(store.wkb)
@@ -1083,6 +1100,15 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                      profileSource="mapped footprint with inferred clearance" if canopy_profile=="mapped polygon" else
                      "mapped roof shape" if roofshape else "inferred modular profile",
                      paving="aerial non-vegetated pavement within site" if cover.rgb is not None else "inferred within site")
+        if town_art:
+            access_keepout=join([yard_barriers,approach_envelope,*cuts,*reserved_stops,walks.intersection(yard)])
+            service_keepout=join([access_keepout,islands,approach_solids,
+                                 Point(signpos).buffer(1.15) if signpos is not None else Polygon(),
+                                 LineString(store_route).buffer(.85) if store_route and len(store_route)>1 else Polygon()])
+            fittings=fuel_details(yard,[island for _,_,island in installable],installations,pumpdir,
+                                  t,nodes,fixture_tags,access_keepout,ground,group,face,nav,
+                                  reviewed=bool(surveyed_islands),service_blocked=service_keepout)
+            if fittings:station["townFixtures"]=fittings
         if match:
             station["storeOsm"]=str(match[0])
         if profile:
@@ -1118,6 +1144,10 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         sitepads.append(yard)
     lot_taken=Polygon()
     marked= [(str(k),tg,poly) for k,tg,poly in all_polys if tg.get("amenity")=="parking_space"]
+    access_marked=[(key,tg,p) for key,tg,p in marked if tg.get("parking_space") in ("disabled","access_aisle")]
+    if town_art:
+        access_marked.extend((str(k),{**tg,"parking_space":"access_aisle"},p) for k,tg,p in all_polys
+                             if tg.get("access:aisle")=="yes" and tg.get("parking_space")!="access_aisle")
     def slot(key,c,v,w,l,kind,row,index,region,scope,prob):
         shape=rect(c,v,w,l)
         if not region.covers(shape) or intersects_block(shape) or keep.intersects(shape.buffer(-.09)):return
@@ -1209,7 +1239,18 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                 pair=row[-2:]
             reserved={(round(g["x"],1),round(g["z"],1)) for g in pair}
             cars[:]=[c for c in cars if c["site"]!=key or (round(c["x"],1),round(c["z"],1)) not in reserved]
-        lots.append(dict(id=key,name=name,kind=kind,source="municipal pavement inventory" if key.startswith("city-") else "OSM parking polygon",layout="mapped aisles" if not inferred else "inferred aisles",boundary=pts(clean.exterior),aisles=[pts(q) for q in local],entry=access,stalls=len(stalls)-start))
+        lot=dict(id=key,name=name,kind=kind,source="municipal pavement inventory" if key.startswith("city-") else "OSM parking polygon",layout="mapped aisles" if not inferred else "inferred aisles",boundary=pts(clean.exterior),aisles=[pts(q) for q in local],entry=access,stalls=len(stalls)-start)
+        if town_art:
+            permitted=poly.difference(join([forbidden,walks,pavement,lot_barriers,emergency]))
+            local_arrows=[(q,sign) for q,sign in directed_aisles if q.intersects(clean)]
+            extras=parking_details(poly,clean,region,local,access,stalls[start:],access_marked,grass,local_arrows,
+                                   t,nodes,fixture_tags,obstructions.union(emergency),ground,group,face,surface,nav,
+                                   marked_area=permitted,island_blocked=join([walks,shells,water,lot_barriers,
+                                                                             pavement,emergency]),
+                                   lights=lot_lamps)
+            if extras:
+                lot["townFixtures"]=extras
+        lots.append(lot)
     # Keep driveways, fire access, crosswalks, junctions and regulatory exclusions clear.
     blocked=join([obstructions,*[q.buffer(2.8) for q in services],*[entry_line(lot["entry"]).buffer(3) for lot in lots if lot["entry"]],*[q.buffer(2.9) for _,q,_ in drive],*[Point(nodes[k]).buffer(4) for k,t in node_tags.items() if k in nodes and t.get("entrance")],*[entry_line(e).buffer(3.7) for st in stations_out for e in st.get("entries",[])]])
     for k,t,line,w,lanes in public_roads:
@@ -1258,4 +1299,5 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             if max(map(abs,ground_fit(ground,at,side)))>.055:continue
             mesh_part("scooter",at,side,ground.height(*at)+.13,group,face)
             used.append(pad);scooters.append(dict(site=key,point=at,heading=angle(side),source="mapped motorcycle parking; inferred occupancy"))
-    return dict(version=2,scooters=scooters,lots=lots,stalls=stalls,cars=cars,stations=stations_out,garages=garages,sources=evidence["sources"])
+    return dict(version=2,scooters=scooters,lots=lots,stalls=stalls,cars=cars,stations=stations_out,
+                garages=garages,sources=evidence["sources"],townLights=lot_lamps)

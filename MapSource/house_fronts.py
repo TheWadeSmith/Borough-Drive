@@ -53,7 +53,7 @@ def confirmed_threshold(edge, u, edge_top, ground, datum):
     return min(desired,ceiling) if ceiling>=face_grade+.06 else None
 
 
-def entry_steps(edge, u, threshold, ground, blocked, group, face, footprints):
+def entry_steps(edge, u, threshold, ground, blocked, group, face, footprints, *, finish=None):
     """Build a level landing and short steps only where the complete run fits."""
     from street_carpentry import Elevation
     kit=Elevation(edge,group,face)
@@ -87,15 +87,20 @@ def entry_steps(edge, u, threshold, ground, blocked, group, face, footprints):
         if blocked(outline(nose+.38)):continue
         kit.collision=True
         kit.closed_blocks=True
-        for lo,hi,top in zip(start,depths,surfaces):
-            bottom=min(grade(lo)[0],grade((lo+hi)*.5)[0],grade(hi)[0],top)-.20
-            kit.block(u-half,u+half,bottom,top,lo,hi,"cutstone")
+        runs=[(min(grade(lo)[0],grade((lo+hi)*.5)[0],grade(hi)[0],top)-.20,top,lo,hi)
+              for lo,hi,top in zip(start,depths,surfaces)]
+        if finish is None:
+            for bottom,top,lo,hi in runs:
+                kit.block(u-half,u+half,bottom,top,lo,hi,"cutstone")
+        else:
+            from residential_assets import steps
+            steps(kit,u-half,u+half,runs,finish)
         if footprints is not None:footprints.append(outline(nose+.38))
         return count
     return 0
 
 
-def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None,home_plan=None,porch=None,wall_datum=None,confirmed_doors=(),step_blocked=None,absolute_face=None):
+def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,street_tree,pavement,painted=None,survey_roof=None,unsplit_faces=None,garage_entries=(),entry_footprints=None,home_plan=None,porch=None,wall_datum=None,confirmed_doors=(),step_blocked=None,absolute_face=None,*,residential_assets=None):
     fronts=[edge for edge,(front,party) in edges.items() if front and not party and edge!=painted and math.dist(*edge)>2.]
     exposed=[edge for edge,(_,party) in edges.items() if not party and edge!=painted and math.dist(*edge)>.10]
     if not exposed:return
@@ -136,6 +141,15 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
     if not openings or any(abs(u-door)<garage_half+.77 for edge,u in openings.items() for door in entrances.get(edge,())):
         openings={};garage_id=None
     emitted_garage=False
+    if residential_assets:
+        import residential_assets as fittings
+        tags=residential_assets["tags"]
+        plan=fittings.profile(tags,residential_assets["family"],residential_assets["material"],residential_assets["key"])
+        service=max((edge for edge in exposed if edge not in fronts and math.dist(*edge)>=2.8),
+                    key=lambda edge:math.dist(*edge),default=None)
+        gutters=fittings.eaves(residential_assets["footprint"],edges,residential_assets["roof"],survey_roof)
+        recorded=residential_assets["issued"]
+        ac_hint=tags.get("air_conditioning") in ("window","window_unit") or tags.get("window_ac")=="yes"
     for edge in exposed:
         edge_top=survey_roof.wall_height(*edge) if survey_roof else roof_height
         if edge_top<.60:continue
@@ -208,6 +222,10 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
                 panel(u-hw,u+hw,(bottom+top)/2-.024,(bottom+top)/2+.024,.083,frames)
                 panel(u-.017,u+.017,bottom,top,.082,frames)
                 panel(u-hw-.095,u+hw+.095,bottom-.095,bottom-.036,.097,trim)
+                if (residential_assets and "window AC" not in recorded and not covered and not tags.get("heritage")
+                        and (ac_hint or edge==service and not level and plan["token"]%19==3)):
+                    if fittings.air_conditioner(edge,u-hw,u+hw,bottom,top,group,face):
+                        recorded.add("window AC")
         if center is not None and edge_top>=2.64:
             left,right=max(0,center-garage_half),min(span,center+garage_half)
             safe=right>left and (wall_datum is None or opening_clear(
@@ -226,8 +244,25 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
                 panel(door-leaf,door+leaf,y+.015,y+1.83,.093,(64,84,81),emit=absolute_face)
                 panel(door-leaf*.67,door+leaf*.67,y+1.06,y+1.60,.106,glass,23,emit=absolute_face)
                 panel(door+leaf*.67,door+leaf*.81,y+.85,y+.90,.12,(157,145,113),emit=absolute_face)
+                if residential_assets:
+                    recorded.update(fittings.entry_fittings(edge,door,y,half,tags,plan,group,face,
+                                                             absolute=absolute_face,datum=wall_datum))
                 if step_blocked is not None and not covered:
-                    entry_steps(edge,door,y,ground.height,step_blocked,group,absolute_face,entry_footprints)
+                    ramp_requested=(residential_assets and any(line.interpolate(door).distance(p)<.05
+                                                                for p in residential_assets["ramp_points"]))
+                    ramp_fit=(ramp_requested and fittings.ramp(edge,door,y,ground.height,
+                        residential_assets["paths"],step_blocked,group,absolute_face,
+                        residential_assets["walk_surface"],entry_footprints))
+                    if ramp_fit:
+                        recorded.add("ramp and landings")
+                    elif ramp_requested:
+                        residential_assets["unresolved"].add("mapped ramp lacks a clear graded route to receiving pavement")
+                    else:
+                        count=entry_steps(edge,door,y,ground.height,step_blocked,group,absolute_face,entry_footprints,
+                                          finish=plan["stoop"] if residential_assets else None)
+                        if count and residential_assets:
+                            recorded.add(plan["stoop"]+" stoop")
+                            if count>=3:recorded.add("metal handrails")
                 continue
             if edge_top<(2.47 if covered else 2.57):continue
             if wall_datum is not None and not covered and not all(
@@ -243,6 +278,8 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
             panel(door-.46,door+.46,.27,2.32,.093,(64,84,81))
             panel(door-.31,door+.31,1.37,2.08,.106,glass,23)
             panel(door+.31,door+.36,1.10,1.16,.12,(157,145,113))
+            if residential_assets:
+                recorded.update(fittings.entry_fittings(edge,door,.23,.54,tags,plan,group,face))
             if covered:continue
             panel(door-.77,door+.77,.10,.26,.68,(157,156,145))
             shelf(door-.77,door+.77,.26,.02,.68,(178,174,158))
@@ -253,4 +290,10 @@ def build(edges,entrances,roof_height,floors,color,ground,group,face,driveways,s
                         (a[0]+u*dx+d*nx,a[1]+u*dz+d*nz)
                         for u,d in ((left,.02),(right,.02),(right,.68),(left,.68))
                     ]))
+        if residential_assets:
+            recorded.update(fittings.wall_fittings(edge,edge_top,plan,tags,group,face,absolute_face,
+                ground.height,wall_datum,eave=edge in gutters,service=edge==service,front=edge in fronts,
+                foundation=bool(home_plan is None or home_plan.family!="manufactured home"),
+                blocked=residential_assets["blocked"],nav=residential_assets["nav"],
+                protected=entry_footprints))
     return garage_id if emitted_garage else None

@@ -92,7 +92,7 @@ def fallback_shelter_supports(roof, hints, width, heading, protected):
     return supports
 
 
-def grave_markers(key, site, lawn, paths, hard, obstacles, tags, nodes, solid, group, face):
+def grave_markers(key, site, lawn, paths, hard, obstacles, tags, nodes, solid, group, face,*,catalog=None,assets=None):
     """Fit discrete rows to vegetated plots inside a mapped cemetery boundary."""
     if lawn.is_empty:
         return 0, 0
@@ -122,9 +122,10 @@ def grave_markers(key, site, lawn, paths, hard, obstacles, tags, nodes, solid, g
     def foot(u, v, w, d):
         return Polygon([world(u+x*w/2, v+z*d/2) for x, z in ((-1,-1),(1,-1),(1,1),(-1,1))])
 
+    from east_coast_park_assets import Fixture, emit_donor
     markers = []
 
-    def emit(u, v, seed):
+    def emit(u, v, seed,allow_reviewed=True):
         random = Random(seed)
         w, d = random.uniform(.52,.78), random.uniform(.20,.32)
         base = foot(u,v,w+.16,d+.17)
@@ -133,6 +134,16 @@ def grave_markers(key, site, lawn, paths, hard, obstacles, tags, nodes, solid, g
         c = random.choice(((153,151,143),(170,165,149),(119,122,123)))
         top = random.uniform(.61,.98)
         solid("Cemetery marker bases",base,.105,.25,c,collision=True)
+        if allow_reviewed and seed%7==0 and w>=.617:
+            marker=Fixture(world(u,v),(dx,dz),"Cemetery marker bodies",solid,group,face)
+            donor=emit_donor(marker,catalog,"arched-headstone",.145,
+                             match=(-w/2,w/2,top+.11,-d/2,d/2))
+            if donor:
+                obstacles.append(foot(u,v,w,d))
+                markers.append(base)
+                if assets is not None:
+                    assets.add(donor)
+                return True
         solid("Cemetery marker bodies",foot(u,v,w,d),.24,top-.15,c,collision=True)
         # Offset shoulders leave a softly arched silhouette above the stone body.
         outline = ((-.50,top-.16),(-.50,top-.13),(-.29,top-.045),(0,top),
@@ -159,7 +170,8 @@ def grave_markers(key, site, lawn, paths, hard, obstacles, tags, nodes, solid, g
             continue
         if node not in nodes or not site.covers(Point(nodes[node])):
             continue
-        observed += emit(*local(*nodes[node]),crc32(node.encode()))
+        eligible=t.get("cemetery")=="grave" and not (t.get("name") or t.get("inscription") or t.get("religion"))
+        observed += emit(*local(*nodes[node]),crc32(node.encode()),eligible)
 
     # Use a bounded sample of plots, with aisles and empty pockets between rows.
     left,bottom,right,top = available.bounds

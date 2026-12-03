@@ -10,6 +10,14 @@ from shapely.affinity import translate
 from furniture_space import STREET_FITTINGS
 from fuel_station_evidence import fallback_canopy_levels, mapped_fuel_canopy
 from mapped_utilities import flag_cloth, flag_identity, ground_flagpole
+from town_civic_fixtures import FITTINGS as CIVIC_FITTINGS, fixture_kind, emit as emit_civic_fixture, walk_past
+from east_coast_park_assets import special_kind as park_special_kind, street_variant as emit_park_fixture
+try:
+    from town_object_donors import town_object_mesh
+except ModuleNotFoundError as error:
+    if error.name != "town_object_donors":
+        raise
+    town_object_mesh = None
 from shapely.ops import nearest_points
 from shapely.strtree import STRtree
 from recreation_details import (at_grade_shelter, cover_kind, fallback_shelter_supports, shelter_foot,
@@ -20,6 +28,12 @@ def category(t):
     amen=t.get("amenity"); art=t.get("artwork_type"); memorial=t.get("memorial")
     # Underground and indoor features must never become surface obstacles.
     if t.get("location")=="underground" or t.get("indoor")=="yes" or t.get("level","0") not in ("0",""):return None
+    civic = fixture_kind(t)
+    if civic:
+        return civic
+    park_variant = park_special_kind(t)
+    if park_variant:
+        return park_variant
     if t.get("leisure")=="bleachers":return "bleachers"
     if t.get("shelter_type")=="dugout" or t.get("baseball")=="dugout":return "dugout"
     if t.get("_ticket_booth"):return "ticket kiosk"
@@ -41,7 +55,6 @@ def category(t):
     if amen=="recycling" and t.get("recycling_type")=="container":return "recycling bin"
     if t.get("man_made")=="flagpole":return "flagpole" if ground_flagpole(t) else None
     if t.get("man_made")=="planter":return "planter"
-    if t.get("emergency")=="fire_hydrant":return "fire hydrant"
     if art=="mural":return "mural"
     if art=="relief":return "relief"
     if memorial in ("bell","columns","wall","pavement_plaque","stele","stone"):
@@ -83,6 +96,8 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
     catalogue=site_parts.catalog if site_parts else None
     reviewed_bench=catalogue.reviewed_prop("covered-wood-bench") if catalogue else None
     reviewed_bench_count=0
+    reviewed_hydrant=town_object_mesh(catalogue,"pillar-hydrant") if catalogue and town_object_mesh else None
+    civic_clearance=CIVIC_FITTINGS | {"bottle filler","dog waste station"}
     candidates=[]
     for k,t,p in polygons:
         key="way/"+k if k in ways and ways[k][0] is t else "relation/"+k
@@ -139,7 +154,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         wall=kind in ("mural","plaque","relief","fence marker") and len(solid_tree.geometries)>0
         enclosed=solid_tree.query(q,predicate="intersects")
         if len(enclosed) and not wall:continue
-        if fuel_roof and not len(road_tree.geometries):
+        if not len(road_tree.geometries):
             towards=q
         else:
             street=road_tree.geometries[road_tree.nearest(q)]
@@ -169,6 +184,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 if length>.05:
                     side=1 if tz*nx-tx*nz>=0 else -1
                     nx,nz=side*tz/length,-side*tx/length
+        toward_road=(nx,nz)
         in_park=bool(len(park_areas.query(q,predicate="within")))
         if in_park and kind=="bench" and len(sights.geometries):
             feature=sights.geometries[sights.nearest(q)]
@@ -206,16 +222,28 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 normal=((b[1]-a[1])/width,(a[0]-b[0])/width)
                 if normal[0]*nx+normal[1]*nz<0:normal=(-normal[0],-normal[1])
                 nx,nz=normal
-        if shape.geom_type=="LineString" and kind=="memorial wall":
+        if shape.geom_type=="LineString" and kind in ("memorial wall","cemetery gate"):
             a,b=shape.coords[0],shape.coords[-1];length=math.dist(a,b)
             if length>.01:
                 nx,nz=(b[1]-a[1])/length,(a[0]-b[0])/length
                 q=shape.interpolate(.5,normalized=True);width,depth=length,.32
         width=max(.24,min(30,width));depth=max(.16,min(20,depth))
-        if kind in ("bench","statue","sculpture","bus stop") and t.get("direction"):
+        bearing_tag=t.get("traffic_sign:direction",t.get("direction",""))
+        if kind in ("parking sign","school flasher") and len(road_tree.geometries):
+            # Sign face follows the approach; fitting and sidewalk clearance still follow the kerb.
+            distance=street.project(q)
+            a,b=(street.interpolate(min(street.length,max(0.,distance+d))) for d in (-1.,1.))
+            length=a.distance(b)
+            if length>.05:
+                tx,tz=(b.x-a.x)/length,(b.y-a.y)/length
+                reverse=tz*nx-tx*nz>0
+                if bearing_tag.casefold() in ("forward","backward"):
+                    reverse=bearing_tag.casefold()=="backward"
+                nx,nz=(tx,tz) if reverse else (-tx,-tz)
+        if kind!="cemetery gate" and (kind in ("bench","statue","sculpture","bus stop") or kind in civic_clearance) and bearing_tag:
             try:
                 compass="N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split()
-                value=t["direction"].strip().upper()
+                value=bearing_tag.strip().upper()
                 bearing=math.radians(compass.index(value)*22.5 if value in compass else float(value))
                 if math.isfinite(bearing):nx,nz=math.sin(bearing),math.cos(bearing)
             except ValueError:pass
@@ -226,7 +254,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         nav_start=len(nav);label_start=len(labels)
         def world(v):
             x,y,z=v;return (q.x+nz*x+nx*z,y+lift,q.y-nx*x+nz*z)
-        def polygon(points,col,normal,solid=False,mode=0):
+        def polygon(points,col,normal,solid=False,mode=0,source_uv=None):
             points=[world(p) for p in points];a,b,c=points[:3]
             u=[b[i]-a[i] for i in range(3)];v=[c[i]-a[i] for i in range(3)]
             cross=(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0])
@@ -238,7 +266,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             layer="Street furniture bodies" if solid else "Street furniture details"
             if mode==18 and col not in (bronze,metal):mode=19
             elif mode==0 and col in (bronze,metal):mode=17
-            faces.append((layer,solid,points,col,mode,inds))
+            faces.append((layer,solid,points,col,mode,inds,source_uv))
         def mapped_slab(outline, bottom, top, roof, trim):
             def local(at,y):
                 x,z=at[0]-q.x,at[1]-q.y
@@ -297,7 +325,30 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 box(x+dx,.35,z,.085,.41,.32,metal,True);box(x+dx,.67,z-.21,.059,.64,.06)
             for dz in (-.12,0,.12):box(x,.606,z+dz,w-.015,.011,.014,(75,61,48))
             obstacle(w,.5,x,z)
-        if kind=="subway entrance":
+        if kind in CIVIC_FITTINGS:
+            if kind=="fire hydrant" and reviewed_hydrant and t.get("fire_hydrant:type","pillar")=="pillar" and t.get("colour") in (None,"red"):
+                donor_id,triangles=reviewed_hydrant
+                vertices=[v for _,triangle in triangles for v in triangle]
+                accepted_donor=bool(vertices) and all(abs(x)<=.27 and -.015<=y<=.95 and abs(z)<=.30
+                    for x,y,z,*_ in vertices)
+                if accepted_donor:
+                    colors={"shopframe":(106,104,94),"weathertrim":(153,58,49)}
+                    for finish,triangle in triangles:
+                        a,b,c=(v[:3] for v in triangle)
+                        ab=np.subtract(b,a);ac=np.subtract(c,a)
+                        polygon([a,b,c],colors[finish],np.cross(ab,ac),True,17,
+                                source_uv=[v[3:5] for v in triangle])
+                    obstacle(.54,.60)
+                    ranges["townFixtureGeometry"]={"id":donor_id,"shapeEvidence":"reviewed mapped pillar hydrant"}
+            if not faces:
+                emit_civic_fixture(kind,t,shape,width,box,tube,polygon,obstacle,sign,number)
+            if not faces:
+                del labels[label_start:];del nav[nav_start:]
+                continue
+        elif kind in ("bottle filler","dog waste station"):
+            if not emit_park_fixture(kind,box,tube,obstacle):
+                continue
+        elif kind=="subway entrance":
             # A station exit is a surface wayfinding feature. Keep the stair
             # approach clear and put the post on its edge.
             u=1.05;nav_width=.16
@@ -551,12 +602,10 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 h,r=(2.25,.36) if kind=="notice column" else (.86,.265)
                 tube((0,.15,0),(0,h+.14,0),r,metal,solid=True,sides=12)
                 tube((0,h+.14,0),(0,h+.2,0),r*1.07,(102,108,99),sides=12);obstacle(r*2,r*2)
-        elif kind in ("fire hydrant","drinking fountain"):
-            fire=kind=="fire hydrant";tone=(142,67,48) if fire else (76,87,83)
+        elif kind=="drinking fountain":
+            tone=(76,87,83)
             tube((0,.14,0),(0,.78,0),.14,tone,solid=True);ball(0,.77,0,.18,.14,.18,tone)
-            if fire:
-                tube((-.23,.56,0),(.23,.56,0),.095,tone);tube((0,.76,0),(0,.94,0),.055,tone)
-            else:tube((0,.81,0),(0,.9,0),.10,pale,.23);tube((.10,.9,0),(.10,.97,0),.025,metal)
+            tube((0,.81,0),(0,.9,0),.10,pale,.23);tube((.10,.9,0),(.10,.97,0),.025,metal)
             obstacle(.38,.38)
         elif kind=="fountain" and t.get("wikidata")=="Q17510112":
             # The cast-bronze stepped fountain supports the winged aluminium figure.
@@ -691,18 +740,40 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 return 0.,0.,None
             if park_fitting and any(park_paths.intersects(p) for p in nav[nav_start:]):
                 return None
-            if not (clearance and kind in STREET_FITTINGS and faces):
+            if not faces or not (kind in civic_clearance or clearance and kind in STREET_FITTINGS):
                 return 0.,0.,None
-            projected=[(x,z) for _,_,pts,_,_,_ in faces for x,y,z in pts]
+            projected=[(x,z) for _,_,pts,_,_,_,_ in faces for x,y,z in pts]
             for panel,*_ in labels[label_start:]:
                 for side in (-.5,.5):
                     projected.append((panel["x"]+nz*panel["w"]*side,panel["z"]-nx*panel["w"]*side))
             outline=MultiPoint(projected).convex_hull.buffer(.06)
+            if kind=="cemetery gate":
+                # The gate is open. Check both occupied sides without filling its mapped aperture.
+                leaves=[MultiPoint([(x,z) for x,z in projected if ((x-q.x)*nz-(z-q.y)*nx)*side>0])
+                        .convex_hull.buffer(.06) for side in (-1,1)]
+                from shapely.ops import unary_union
+                outline=unary_union(leaves)
+            if kind in civic_clearance:
+                protected=clearance.protected if clearance else road_area
+                if (not area.covers(outline) or len(solid_tree.query(outline,predicate="intersects"))
+                        or clearance and any(outline.intersects(s) for s in clearance.occupied)):
+                    return None
+                if kind=="cemetery gate":
+                    if protected.intersects(outline) or clearance and clearance.sidewalks.intersects(outline):
+                        return None
+                    return 0.,0.,outline if clearance else None
+                if not clearance:
+                    return None if protected.intersects(outline) else (0.,0.,None)
             movable=shape.geom_type=="Point" and not attached_roof and kind!="flagpole"
-            shift=clearance.place(outline,q,(nx,nz),solid_tree,movable)
+            normal=toward_road if kind in civic_clearance else (nx,nz)
+            shift=clearance.place(outline,q,normal,solid_tree,movable)
             if shift is None:
                 return None
             dx,dz=shift
+            if kind in civic_clearance:
+                moved=translate(outline,dx,dz)
+                if not area.covers(moved) or not walk_past(moved,normal,clearance,solid_tree):
+                    return None
             if park_fitting and (dx or dz) and any(park_paths.intersects(translate(p,dx,dz)) for p in nav[nav_start:]):
                 return None
             return dx,dz,translate(outline,dx,dz)
@@ -728,7 +799,8 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         dx,dz,outline=accepted
         if dx or dz:
             q=translate(q,dx,dz)
-            faces=[(layer,coll,[(x+dx,y,z+dz) for x,y,z in pts],col,mode,inds) for layer,coll,pts,col,mode,inds in faces]
+            faces=[(layer,coll,[(x+dx,y,z+dz) for x,y,z in pts],col,mode,inds,uv)
+                   for layer,coll,pts,col,mode,inds,uv in faces]
             nav[nav_start:]=[translate(poly,dx,dz) for poly in nav[nav_start:]]
             for panel,*_ in labels[label_start:]:
                 old=ground.height(panel["x"],panel["z"])
@@ -739,10 +811,10 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         if kind=="flagpole" and not clearance and road_area.intersects(q.buffer(.25)):
             del nav[nav_start:];continue
         for part_args in parts_to_emit:site_parts.put(*part_args,walkable=True)
-        for layer,coll,pts,col,mode,inds in faces:
+        for layer,coll,pts,col,mode,inds,uv in faces:
             batch=group(layer,q.coords[0],coll)
             span=ranges.setdefault("body" if coll else "detail",[len(batch[1]),0])
-            face(batch,pts,[(p[0],p[2]) for p in pts],col,mode,inds)
+            face(batch,pts,uv if uv is not None else [(p[0],p[2]) for p in pts],col,mode,inds)
             span[1]+=len(inds)
         if park_roof is not None:
             accepted_park_roofs.append(park_roof)
@@ -751,10 +823,16 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         if "catalogGeometry" in ranges:
             catalogue.include_object(ranges["catalogGeometry"]["id"])
             reviewed_bench_count+=1
+        if "townFixtureGeometry" in ranges:
+            catalogue.include_object(ranges["townFixtureGeometry"]["id"])
         pinned[kind].append(q);counts[kind]+=1
         if kind in roof_types:pinned["roof"].append(q)
         address=t.get("addr:full") or " ".join(t[k] for k in ("addr:housenumber","addr:street") if t.get(k))
-        entries.append(dict(osm=key,kind=kind,park=in_park,nx=round(nx,4),nz=round(nz,4),name=label,address=address,x=round(q.x,2),z=round(q.y,2),
+        runtime_kind={"blue collection box":"mailbox","signal cabinet":"street cabinet",
+                      "telecom pedestal":"street cabinet"}.get(kind,kind)
+        if runtime_kind!=kind:
+            ranges["profile"]=kind
+        entries.append(dict(osm=key,kind=runtime_kind,park=in_park,nx=round(nx,4),nz=round(nz,4),name=label,address=address,x=round(q.x,2),z=round(q.y,2),
                             tile=f"[{math.floor(q.x/96)},{math.floor(q.y/96)}]",**ranges))
     print("Street objects:",dict(sorted(counts.items())))
     tw,th,cols=200,90,8;rows=max(1,math.ceil(len(labels)/cols));atlas=Image.new("RGB",(cols*tw,rows*th),"#333c3d")
@@ -776,13 +854,22 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         elif style=="schedule":
             for j in range(5):d.line((5,32+j*9,w-5,32+j*9),fill="#718088",width=2)
         else:d.rectangle((3,3,w-4,86),outline="#b7a47c",width=2)
+        if style in ("regulatory","school","accessible-parking"):
+            d.rectangle((0,0,w,th),fill="#cecb52" if style=="school" else "#e4e2cf")
+            d.rectangle((2,2,w-3,th-3),outline="#302f26",width=2)
+        if style=="accessible-parking":
+            mid=w/2
+            d.rectangle((mid-19,14,mid+19,57),fill="#195390")
+            d.ellipse((mid-9,19,mid-3,25),fill="#ecefe8")
+            d.arc((mid-12,31,mid+9,53),25,280,fill="#ecefe8",width=3)
+            d.line((mid-6,27,mid-4,39,mid+7,39,mid+10,47,mid+15,47),fill="#ecefe8",width=3)
         if style=="underground":d.rectangle((0,0,w,th),fill="#263c70")
         word=("BUS "+sub).strip() if style=="transit" else text
         max_font=22 if style in ("mural","schedule") else 38
         available=cjk if cjk and any(ord(c)>0x2e80 for c in word) else fonts
         f=next((font for n,font in reversed(available.items()) if n<=max_font and font.getlength(word)<w-8),available[8])
-        pos=45 if style in ("underground","metro","ticket") else 70 if style=="transit" else 77 if style=="mural" else 15 if style=="schedule" else 45
-        d.text((w/2,pos),word,font=f,anchor="mm",fill="#263341" if style=="schedule" else "#f1e8cf")
+        pos=45 if style in ("underground","metro","ticket") else 70 if style=="transit" else 77 if style=="mural" else 15 if style=="schedule" else 70 if style=="accessible-parking" else 45
+        d.text((w/2,pos),word,font=f,anchor="mm",fill="#263341" if style in ("schedule","regulatory","school","accessible-parking") else "#f1e8cf")
         atlas.paste(board.resize((tw,th),Image.Resampling.LANCZOS),(x,y));s.update(u=(x+1)/atlas.width,v=1-(y+th-1)/atlas.height,uw=(tw-2)/atlas.width,vh=(th-2)/atlas.height)
     atlas.save(res/"CivicSigns.png");return entries,[s[0] for s in labels]
 

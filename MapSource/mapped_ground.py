@@ -3,7 +3,11 @@ import re
 from collections import defaultdict
 from shapely import union_all
 from shapely.geometry import LineString,Polygon
+from shapely.strtree import STRtree
 
+from town_surface_details import BROOM_SUFFIX,broom_projection
+
+BROOM_KINDS={"Sidewalk","Walking Path","Driveway","Parking Lot"}
 MATERIALS={"Asphalt":("5e6060",4),"Concrete":("c0bdb3",5),"Brickpaver":("aea294",119),
            "Cobblestone":("89857c",12),"Gravel":("a49b87",0),"Shell":("cecab7",0),
            "Dirt":("99836b",0),"Chip and Seal":("74726b",4),"Decking":("9c8770",0),
@@ -11,9 +15,24 @@ MATERIALS={"Asphalt":("5e6060",4),"Concrete":("c0bdb3",5),"Brickpaver":("aea294"
 LAYERS_3D={"Sidewalk":"Sidewalks (survey)","Driveway":"Driveways","Walking Path":"Surveyed paths",
            "Bike Path":"Surveyed paths","Golf Cart Path":"Surveyed paths","Parking Lot":"Surveyed parking"}
 OSM_MATERIAL={"asphalt":"Asphalt","concrete":"Concrete","concrete:plates":"Concrete",
+              "concrete:broom":"Concrete","concrete:broom_finished":"Concrete",
               "brick":"Brickpaver","sett":"Cobblestone","cobblestone":"Cobblestone","wood":"Decking",
               "compacted":"Dirt","ground":"Dirt","unpaved":"Dirt","woodchips":"Dirt","boardwalk":"Decking","gravel":"Gravel","fine_gravel":"Gravel","dirt":"Dirt","earth":"Dirt","shells":"Shell",
               "grass":"Grass","grass_paver":"Paving stones","paving_stones":"Paving stones"}
+
+def broom_basis(tags):
+    surface=tags.get("surface")
+    if surface in ("concrete:broom","concrete:broom_finished"):
+        return "mapped"
+    if surface=="concrete:plates":
+        return "excluded"
+    if surface!="concrete":
+        return None
+    finish=tags.get("surface:finish") or tags.get("concrete:finish")
+    if finish in ("broom","broom_finished","brushed"):
+        return "mapped"
+    return "excluded" if finish else "inferred"
+
 
 def measured_width(value):
     m=re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(m|ft|feet|')?\s*",value or "",re.I)
@@ -38,13 +57,20 @@ class GroundSurfaces:
         self.sources={}
         official=union_all([regional.hard,regional.lawn,regional.streets,county.surface],grid_size=.025)
         groups=defaultdict(list)
-        for kind,mat,g in county.records:groups[kind,mat].append(g)
+        broom=defaultdict(list)
+        for kind,mat,g in county.records:
+            groups[kind,mat].append(g)
+            if mat=="Concrete" and kind in BROOM_KINDS:
+                broom[kind,"inferred"].append(g)
         self.sources["countyPavement"]=len(county.records)
         osm=defaultdict(list);count=0
         for _,tags,g in polygons:
             kind=feature(tags)
             if not kind or not (tags.get("area")=="yes" or tags.get("area:highway") or tags.get("type")=="multipolygon" or kind=="Parking Lot"):continue
             osm[kind,OSM_MATERIAL.get(tags.get("surface"),"Unknown")].append(g);count+=1
+            basis=broom_basis(tags)
+            if basis and kind in BROOM_KINDS:
+                broom[kind,basis].append(g)
         from park_trails import inferred_strips
         inferred, joins = inferred_strips(ways,nodes,view,feature,measured_width,OSM_MATERIAL,gate_widths)
         self.sources["alignedPathEnds"]=joins
@@ -59,7 +85,12 @@ class GroundSurfaces:
             if not kind or not width or kind=="Parking Lot" or tags.get("area")=="yes" or tags.get("area:highway"):continue
             if len(refs)<2 or any(n not in nodes for n in refs):continue
             g=LineString([nodes[n] for n in refs]).buffer(width/2,cap_style=2).intersection(view)
-            if g.area>.01:osm[kind,OSM_MATERIAL.get(tags.get("surface"),"Unknown")].append(g);count+=1
+            if g.area>.01:
+                osm[kind,OSM_MATERIAL.get(tags.get("surface"),"Unknown")].append(g);count+=1
+                basis=broom_basis(tags)
+                if basis and kind in BROOM_KINDS:
+                    broom[kind,basis].append(g)
+        self.broom_evidence={key:STRtree(geoms) for key,geoms in broom.items()}
         self.sources["osmFootprintsOrMeasuredWidths"]=count
         for k,parts in osm.items():
             g=union_all(parts,grid_size=.025).difference(official)
@@ -98,10 +129,33 @@ def merge_city_trails(survey,records,roads,water,buildings,view):
         survey.hard=union_all([survey.hard,*added],grid_size=.025)
         survey.sources["PhiladelphiaParkTrailM2"]=round(union_all(added).area)
 
-def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None,*,concrete_aprons=None):
+def select_broom_basis(evidence,kind,slab):
+    """Retain known alternative finishes. Unknown surface material never reaches this selection."""
+    explicit=evidence.get((kind,"mapped"))
+    if explicit is not None:
+        matches=explicit.query(slab,predicate="intersects")
+        if len(matches) and slab.intersection(union_all(explicit.geometries[matches])).area >= .90*slab.area:
+            return "mapped"
+    excluded=evidence.get((kind,"excluded"))
+    if excluded is not None:
+        matches=excluded.query(slab,predicate="intersects")
+        if len(matches) and slab.intersection(union_all(excluded.geometries[matches])).area > .01:
+            return None
+    measured=evidence.get((kind,"inferred"))
+    if measured is not None:
+        matches=measured.query(slab,predicate="intersects")
+        if len(matches) and slab.intersection(union_all(measured.geometries[matches])).area >= .90*slab.area:
+            return "inferred"
+    return None
+
+
+def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None,*,concrete_aprons=None,connected_aprons=None,concrete_walks=None,broom=False):
     drawn=Polygon();areas=defaultdict(float)
+    broom_areas=defaultdict(float)
     if survey.hard.is_empty:return drawn,{}
     usable=land.difference(roads).difference(buildings)
+    parking_asphalt=union_all([g for g in (reviewed_parking_asphalt,connected_aprons)
+                               if g is not None and not g.is_empty])
     for kind in ("Sidewalk","Walking Path","Bike Path","Golf Cart Path","Driveway","Parking Lot"):
         for (feature,material),geom in sorted(survey.surfaces.items(),key=lambda item:(item[0][1] not in MATERIALS,item[0])):
             if feature!=kind:continue
@@ -110,18 +164,29 @@ def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewe
             if not parts:continue
             if concrete_aprons is not None and material=="Concrete" and kind in ("Driveway","Parking Lot"):
                 concrete_aprons.append((surface,.12))
+            if concrete_walks is not None and material=="Concrete" and kind=="Sidewalk":
+                concrete_walks.append(surface)
             tone,mode=MATERIALS.get(material,("9d9b92",0))
             shown=parts
-            if kind=="Parking Lot" and material=="Unknown" and reviewed_parking_asphalt is not None:
-                seen=surface.intersection(reviewed_parking_asphalt)
+            if kind=="Parking Lot" and material=="Unknown" and not parking_asphalt.is_empty:
+                seen=surface.intersection(parking_asphalt)
                 if not seen.is_empty:
                     asphalt_tone,asphalt_mode=MATERIALS["Asphalt"]
                     for p in pieces(seen,"Polygon"):
                         flat(LAYERS_3D[kind],p,.12,rgb(asphalt_tone),asphalt_mode,True)
                     shown=pieces(surface.difference(seen),"Polygon")
             for p in shown:
+                if broom and material=="Concrete" and kind in BROOM_KINDS:
+                    uv=broom_projection(p)
+                    basis=select_broom_basis(survey.broom_evidence,kind,p) if uv else None
+                    if basis:
+                        flat(LAYERS_3D[kind]+BROOM_SUFFIX,p,.12,rgb(tone),mode,True,uv_axes=uv)
+                        broom_areas[basis]+=p.area
+                        continue
                 observed=photo.surface_color(p) if photo is not None and material in ("Brickpaver","Gravel","Shell","Dirt") else None
                 flat(("District finish "+{"Gravel":"gravel","Dirt":"earth","Decking":"boardwalk"}[material]) if material in ("Gravel","Dirt","Decking") and kind=="Walking Path" else LAYERS_3D[kind],p,.12,observed or rgb(tone),mode,True)
             areas[kind]+=sum(p.area for p in parts)
             drawn=union_all([drawn,*parts],grid_size=.025)
+    if broom_areas:
+        survey.sources["broomFinishM2"]={key:round(value,1) for key,value in sorted(broom_areas.items())}
     return drawn,{key:round(value) for key,value in areas.items()}

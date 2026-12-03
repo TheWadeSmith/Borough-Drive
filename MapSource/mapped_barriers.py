@@ -10,6 +10,7 @@ from shapely.strtree import STRtree
 
 from mapped_ground import feature, measured_width
 from street_carpentry import Elevation
+from town_landscape import fence_panel
 
 DIMENSIONS = {
     "retaining_wall": (.32, .80), "wall": (.28, 1.25), "guard_rail": (.14, .72),
@@ -127,18 +128,31 @@ def plan(ways, nodes, node_tags, gate_widths, view, buildings, clearance, decks,
             kind = "retaining_wall"
         width, height = DIMENSIONS[kind]
         material = (tags.get("material") or "").lower()
-        style = (tags.get("fence_type") or material or wall_type).lower()
+        style = (tags.get("fence_type") or material or wall_type).lower().strip().replace("-", "_").replace(" ", "_")
         if kind == "fence":
-            if style in ("brick", "stone", "concrete", "masonry") or material in ("brick","stone","concrete","masonry"):
+            masonry = {"brick", "stone", "concrete", "masonry"}
+            if style in masonry or material in masonry:
                 kind = "wall"
-                style = material or style
+                style = material if material in masonry else style
                 width, height = DIMENSIONS[kind]
-            elif style in ("wood", "wooden", "palisade", "privacy") or tags.get("height") in ("1.8", "2", "2.0"):
+            elif style in ("picket","wooden_picket","picket_fence"):
+                style, height = "picket", 1.04
+            elif style in ("split_rail","post_and_rail","wood_rail","wooden_rail") or (
+                    style in ("rail","rails","rail_fence") and material in ("wood","wooden","timber")):
+                style, height = "split rail", 1.10
+            elif style in ("chain_link","chainlink","wire","mesh","wire_mesh"):
+                style, height = "mesh", 1.24
+            elif style in ("iron","wrought_iron","cast_iron","metal","steel","iron_railings","railings"):
+                style, height = "iron", 1.13
+            elif style in ("wood","wooden","timber","palisade","privacy","privacy_fence","board","boards") or (
+                    not style and tags.get("height") in ("1.8","2","2.0")):
                 style, height = "boards", 1.65
-            elif style in ("chain_link", "wire", "mesh"):
-                style = "mesh"
             else:
                 style = "rails"
+        if kind == "retaining_wall":
+            style = material or "stone"
+        if kind == "wall" and wall_type in ("garden","garden_wall","low_wall") and material == "brick":
+            height = .83
         motorway_barrier = (motorway is not None and kind in ("guard_rail", "jersey_barrier") and
                             motorway.near.intersects(source))
         if motorway_barrier:
@@ -209,24 +223,7 @@ def fence(row, group, face, nav_solids):
                 kit.closed_blocks = True
                 batch = group(kit.detail_layer,kit.center,True)
                 offset = len(batch[1])
-                span, h = kit.span, row.height
-                wood = ((125,105,80),0)
-                metal = ((78,92,86),0)
-                finish = wood if row.style=="boards" else metal
-                for end in (.055,span-.055):
-                    kit.block(end-.052,end+.052,.11,h+.045,-.067,.067,finish)
-                if row.style == "boards":
-                    boards=max(1,round(span/.16))
-                    for j in range(boards):
-                        l,r=span*j/boards,span*(j+1)/boards
-                        kit.block(l+.008,r-.008,.20,h,-.040,.040,wood)
-                else:
-                    for y in (max(.22,h*.32),h-.06):
-                        kit.block(.015,span-.015,y,min(h+.04,y+.064),-.043,.043,metal)
-                    if row.style == "mesh":
-                        for j in range(1,max(1,round(span/.16))):
-                            x=span*j/max(1,round(span/.16))
-                            kit.block(x-.01,x+.01,.21,h,-.022,.022,metal)
+                fence_panel(kit, row.style, row.height)
                 nav_solids.append(LineString((p,q)).buffer(row.width/2,cap_style="flat"))
                 x,z=kit.center
                 items.append(dict(osm=f"way/{row.key}/fence/{section}/{panel}",kind="fence section",

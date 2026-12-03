@@ -5,6 +5,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely import union_all
 from shapely.strtree import STRtree
 from recreation_details import grave_markers
+from east_coast_park_assets import inferred_play
 
 def basketball(layout, point, available, path, flat, solid, pieces, group, face, nav):
     """Fit a regulation-scale layout with inferred hoop positions inside the mapped court."""
@@ -81,8 +82,9 @@ def basketball(layout, point, available, path, flat, solid, pieces, group, face,
         solid("Court hoop arms", arm, 3.13, 3.25, steel, collision=False)
         mesh = group("Court backboard", point(board, 0), False)
         a, b = point(board, -.9), point(board, .9)
-        face(mesh, [(a[0], 2.92, a[1]), (b[0], 2.92, b[1]), (b[0], 3.97, b[1]), (a[0], 3.97, a[1])],
-             [(0,0), (1,0), (1,1), (0,1)], (224, 224, 207), 0, [0,1,2,0,2,3,2,1,0,3,2,0])
+        board_points=[(a[0], 2.92, a[1]), (b[0], 2.92, b[1]), (b[0], 3.97, b[1]), (a[0], 3.97, a[1])]
+        face(mesh,board_points*2,[(0,0),(1.8,0),(1.8,1.05),(0,1.05)]*2,(224,224,207),0,
+             [0,1,2,0,2,3,6,5,4,7,6,4])
         center = Point(point(hoop, 0))
         ring = center.buffer(.24, quad_segs=5).difference(center.buffer(.195, quad_segs=5))
         solid("Court hoop rims", ring, 3.025, 3.075, rim, collision=False)
@@ -187,40 +189,12 @@ def field_layout(sport, frame, point, footprint, available, play, draw, solid):
                 layoutSource="mapped pitch dimensions and orientation; markings and goal positions inferred")
 
 
-def play_swings(center, along, free, solid, nav):
-    """Try a second play piece where the mapped footprint has an open runout."""
-    dx, dz = along
-    for side in (-1, 1):
-        for distance in (5.8, 7.4):
-            x, z = center.x + side * dx * distance, center.y + side * dz * distance
-            def at(u, v):
-                return x + dx * u - dz * v, z + dz * u + dx * v
-            runout = Polygon([at(u, v) for u, v in ((-2.1,-3), (2.1,-3), (2.1,3), (-2.1,3))])
-            if not free.covers(runout):
-                continue
-            steel = (87, 110, 107)
-            beam = LineString([at(-1.65, 0), at(1.65, 0)]).buffer(.055)
-            solid("Swing beam", beam, 2.38, 2.52, steel, collision=False)
-            for u in (-1.55, 1.55):
-                post = Point(at(u, 0)).buffer(.076, quad_segs=3)
-                solid("Swing posts", post, .145, 2.48, steel)
-                nav.append(post.buffer(.13))
-            for u in (-.7, .7):
-                for offset in (-.21, .21):
-                    pin = Point(at(u + offset, 0)).buffer(.012, quad_segs=1)
-                    solid("Swing chains", pin, .61, 2.40, (111, 115, 111), collision=False)
-                seat = LineString([at(u - .23, 0), at(u + .23, 0)]).buffer(.11, cap_style="flat")
-                solid("Swing seats", seat, .57, .64, (55, 64, 61), collision=False)
-            return [round(x, 2), round(z, 2)]
-    return None
-
-
 def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid, pieces, group, face,
-          *, cover=None, lawn=None, hard=None, barriers=None, nav=None, activity_surfaces=None):
+          *, cover=None, lawn=None, hard=None, barriers=None, nav=None, activity_surfaces=None,catalog=None):
     facilities=[]
     occupied=None
     nav = [] if nav is None else nav
-    mapped=STRtree([Point(nodes[n]) for n,t in tags.items() if t.get("playground")])
+    mapped=STRtree([Point(nodes[n]) for n,t in tags.items() if n in nodes and t.get("playground") not in (None,"yes","no","map")])
     for key,t,p in polygons:
         cemetery = t.get("landuse") == "cemetery" or t.get("amenity") == "grave_yard"
         what = "cemetery" if cemetery else t.get("leisure")
@@ -247,13 +221,14 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
             for part in usable_lawn:
                 flat("Park activity surfaces", part, .147, (111, 134, 89), 6, False)
             plot = union_all(usable_lawn)
+            cemetery_assets=set()
             markers, inferred = grave_markers(t.get("_osm", "way/"+str(key)), p, plot, paths, hard, nav,
-                                              tags, nodes, solid, group, face)
+                                              tags, nodes, solid, group, face,catalog=catalog,assets=cemetery_assets)
             entry = interior_walk.representative_point() if interior_walk.area >= 8 else plot.representative_point()
             facilities.append(dict(osm=key, kind=what, sport="", name=t.get("name", ""),
                                   model="cemetery grounds and blank grave markers", x=round(entry.x,2), z=round(entry.y,2),
                                   walkAreaM2=round(interior_walk.area), lawnAreaM2=round(sum(p.area for p in usable_lawn)),
-                                  mappedMarkers=markers,inferredMarkers=inferred,
+                                  mappedMarkers=markers,inferredMarkers=inferred,assets=sorted(cemetery_assets),
                                   layoutSource="mapped boundary and available vegetation; marker rows inferred and uninscribed"))
             continue
         sport=t.get("sport","")
@@ -328,27 +303,11 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
                         solid("Skate rail legs",Point(pt(-u,off)).buffer(.04,quad_segs=2),.14,.47,(98,105,105))
                 model="inferred bank and runout in mapped skate area"
         elif what=="playground" and available.area>=40 and not len(mapped.query(p,predicate="intersects")):
-            center=available.representative_point()
-            def local(u,v):return Point(center.x+dx*u-dz*v,center.y+dz*u+dx*v)
-            if available.covers(center.buffer(2.2)):
-                for side in (-.7,.7):
-                    for end in (-.9,.9):
-                        post = local(end,side).buffer(.08,quad_segs=2)
-                        solid("Play tower posts",post,.12,2.35,(143,107,73))
-                        nav.append(post.buffer(.14))
-                platform=LineString([local(-.93,0),local(.93,0)]).buffer(.77,cap_style="flat")
-                solid("Play tower deck",platform,1.02,1.16,(152,111,71))
-                for side in (-.7,.7):
-                    rail=LineString([local(-.9,side),local(.9,side)]).buffer(.06)
-                    solid("Play rails",rail,1.85,1.96,(143,99,68),collision=False)
-                for rung in range(4):
-                    bar=LineString([local(-1.02,-.37),local(-1.02,.37)]).buffer(.035)
-                    solid("Play ladder",bar,.31+rung*.22,.36+rung*.22,(84,97,91),collision=False)
-                model="inferred play tower in mapped playground"
-                swings = play_swings(center,(dx,dz),available.difference(center.buffer(2.5)),solid,nav)
-                if swings is not None:
-                    detail = dict(model="inferred play tower and swings", swings=swings,
-                                  layoutSource="mapped playground boundary; equipment inferred inside clear runout")
+            ornaments=inferred_play((anchor.x,anchor.y),(dx,dz),available,flat,solid,group,face,nav)
+            if ornaments:
+                detail=dict(model="inferred play equipment in mapped playground",
+                            layoutSource="mapped playground; regional equipment and positions inferred",
+                            equipment=ornaments)
         facility = dict(osm=key,kind=what,sport=sport,model=model,x=round(anchor.x,2),z=round(anchor.y,2))
         facility.update(detail)
         facilities.append(facility)

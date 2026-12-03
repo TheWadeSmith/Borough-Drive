@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.22",
+      "title": "East Coast town details",
+      "notes": [
+        "Newly rendered neighborhoods can include fitted porch and service details, regional yard fences, gates, and planting shaped to the available space.",
+        "Street corners, alleys and business lots gain drainage, utility, loading and parking details. Placement takes mapped entrances and travel paths into account.",
+        "Parks and public spaces can use additional recreation equipment, seating, civic fixtures and details along trails and waterways.",
+        "Brick, planks, cast concrete and worn iron use matching metre-scaled finishes across the town library. Rerender an older saved area to generate its new details."
+      ]
+    },
+    {
       "version": "1.23.21",
       "title": "Curb edges on generated streets",
       "notes": [

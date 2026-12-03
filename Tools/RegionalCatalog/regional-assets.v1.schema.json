@@ -326,7 +326,10 @@
                 "fuel-glazing",
                 "fuel-three-island-canopy",
                 "restaurant-cornice",
-                "restaurant-hip-roof"
+                "restaurant-hip-roof",
+                "pillar-hydrant",
+                "arched-headstone",
+                "two-seat-rocker"
               ]
             },
             "triangles": {
@@ -435,7 +438,8 @@
             "files": {
               "enum": [
                 ["RegionalKits/ReviewedDecorations/meshes.json"],
-                ["RegionalKits/ReviewedCommercial/meshes.json"]
+                ["RegionalKits/ReviewedCommercial/meshes.json"],
+                ["RegionalKits/TownObjects/meshes.json", "town_object_donors.py"]
               ]
             },
             "surfaceIds": {
@@ -478,8 +482,16 @@
             }
           },
           "else": {
+            "if": {
+              "properties": {"role": {"enum": ["pillar-hydrant", "arched-headstone", "two-seat-rocker"]}}
+            },
+            "then": {
+              "properties": {"files": {"const": ["RegionalKits/TownObjects/meshes.json", "town_object_donors.py"]}}
+            },
+            "else": {
+              "properties": {"files": {"const": ["RegionalKits/ReviewedCommercial/meshes.json"]}}
+            },
             "properties": {
-              "files": {"const": ["RegionalKits/ReviewedCommercial/meshes.json"]},
               "provenance": {"properties": {"sourceType": {"const": "third-party-reviewed"}}}
             }
           },

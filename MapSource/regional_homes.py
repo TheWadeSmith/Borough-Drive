@@ -98,6 +98,19 @@ def choose(area, use, tags, assessment, historic, footprint, material, retail, s
     return Home("atlantic southern vernacular house","residential use and regional fallback",exterior,.22,7.1,3.0)
 
 
+def porch_style(tags, material, home, regional):
+    """Use the residence and mapped joinery to select a compatible porch."""
+    wood=(tags.get("porch:material") in SIDING or material in SIDING or
+          home is not None and home.family=="southern cottage" or
+          regional is not None and regional.get("family")=="clapboard porch house")
+    turned=tags.get("porch:columns")=="turned"
+    if not turned and tags.get("porch:columns") not in ("square","metal") and home is not None:
+        turned=home.family=="federal-period house" and wood
+    return dict(wood=wood,turned=turned,rails=tags.get("porch:railings")!="no",
+                lattice=wood and tags.get("porch:skirting")!="no",
+                square=tags.get("porch:columns")=="square")
+
+
 def porch_outline(edge, door, setback, run):
     """Plan the full eave/deck footprint before collision or decoration is emitted."""
     a,b=edge

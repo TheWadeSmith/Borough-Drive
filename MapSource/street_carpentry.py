@@ -526,8 +526,10 @@ def turret_fronts(edges,roads,street,height,group,face):
     return [e for d,e in active]
 
 
-def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=None,shed=False,entry_footprints=None,nav_solids=None,wide=None,walk_deck=None):
+def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=None,shed=False,entry_footprints=None,nav_solids=None,wide=None,walk_deck=None,*,residential_style=None):
+    from residential_assets import porch_trim, turned_post
     kit=Elevation(edge,group,face);w=kit.span
+    style=residential_style or {}
     clear=min(1.72,offset_to_curb-2.0)
     if w<3.45 or clear<.77 or height<(2.72 if wide else 4.8):return None
     door=max(.79,min(w-.79,door))
@@ -539,19 +541,29 @@ def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=No
         peak=eave+.20
         if eave<(2.42 if wide else 2.35):return None
         # The walking space below the front canopy still has doors and sash.
-        clearance.reserve(edge,"shed porch",l-.16,r+.16,eave-.09 if wide else .10,peak+.09)
+        clearance.reserve(edge,"shed porch",l-.16,r+.16,eave-.09 if wide or style else .10,peak+.09)
         kit.collision=True
         deck_near,deck_top=.025,.26
-        kit.block(l,r,-.24 if wide else .10,deck_top,deck_near,clear,"cutstone")
+        deck_finish="boardwalk" if style.get("wood") else "cutstone"
+        kit.block(l,r,-.24 if wide else .10,deck_top,deck_near,clear,deck_finish)
+        post_half=.075 if style.get("turned") else .06
         for x in (l+.16,r-.16):
-            kit.block(x-.06,x+.06,.26,eave,clear-.26,clear-.14,"weathertrim")
+            if style:
+                clearance.reserve(edge,"porch post",x-post_half,x+post_half,deck_top,eave)
+            if style.get("turned"):
+                turned_post(kit,x,clear-.20,.26,eave)
+            else:
+                kit.block(x-post_half,x+post_half,.26,eave,clear-.26,clear-.14,"weathertrim")
             if nav_solids is not None:
                 a,z=kit.a
                 nav_solids.append(Polygon([
                     (a+kit.dx*u+kit.dz*d,z+kit.dz*u-kit.dx*d)
-                    for u,d in ((x-.06,clear-.26),(x+.06,clear-.26),
-                                (x+.06,clear-.14),(x-.06,clear-.14))
+                    for u,d in ((x-post_half,clear-.20-post_half),(x+post_half,clear-.20-post_half),
+                                (x+post_half,clear-.20+post_half),(x-post_half,clear-.20+post_half))
                 ]))
+        if style.get("wood"):
+            porch_trim(kit,l,r,door,clear,deck_top,nav_solids,
+                       skirting=style.get("lattice",False),rails=style.get("rails",False))
         if walk_deck is not None:
             x,z=kit.a
             walk_deck(Polygon([(x+kit.dx*u+kit.dz*d,z+kit.dz*u-kit.dx*d)
@@ -563,18 +575,23 @@ def covered_entry(edge,door,height,offset_to_curb,with_bay,group,face,library=No
         kit.publish_entry(entry_footprints)
         return dict(type="southern cottage front porch" if wide else "clapboard shed porch",
                     front=edge,porchDepthM=round(clear,2),projectingBay=False,
+                    deckFinish=deck_finish,posts="turned timber" if style.get("turned") else "square timber",
                     source="regional shed porch on a verified approach; dimensions inferred")
     eave=min(2.89,height*.48); peak=eave+min(.76,(r-l)*.27)
     clearance.reserve(edge,"porch",l-.18,r+.18,.10,peak+.08)
     metal="shopframe"; wood="weathertrim";stone="cutstone"
     # Tall columns and a pitched triangular porch roof shade the walk up to the front door.
-    kit.block(l,r,.11,.26,.02,clear-.10,stone)
-    if library:
+    deck_finish="boardwalk" if style.get("wood") else stone
+    kit.block(l,r,.11,.26,.02,clear-.10,deck_finish)
+    if library and not (style.get("turned") or style.get("square")):
         library.place(kit,"porch",(l+r)*.5,.25,0,((r-l)/2.72,(eave-.25)/2.50,clear/1.5))
     else:
         for x in (l+.17,r-.17):
             kit.block(x-.13,x+.13,.26,.47,clear-.32,clear-.06,stone)
-            kit.block(x-.075,x+.075,.47,eave-.18,clear-.26,clear-.11,wood)
+            if style.get("turned"):
+                turned_post(kit,x,clear-.185,.47,eave-.18)
+            else:
+                kit.block(x-.075,x+.075,.47,eave-.18,clear-.26,clear-.11,wood)
             kit.block(x-.12,x+.12,eave-.27,eave-.09,clear-.31,clear-.07,wood)
         kit.block(l-.07,r+.07,eave-.15,eave,clear-.16,clear+.08,wood)
         cx=(l+r)/2
