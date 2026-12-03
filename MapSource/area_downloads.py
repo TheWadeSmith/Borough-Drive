@@ -126,14 +126,19 @@ def save_cache(path, data, info):
                 pass
 
 
-def cache_entry(url):
+def cache_folder():
     if os.getenv("BOROUGH_AREA_CACHE_DISABLED") == "1":
         return None
     folder = os.getenv("BOROUGH_AREA_CACHE")
     if not folder and os.getenv("LOCALAPPDATA"):
         folder = str(Path(os.environ["LOCALAPPDATA"])/"Borough Drive"/"AreaDownloads")
+    return Path(folder) if folder else None
+
+
+def cache_entry(url):
+    folder = cache_folder()
     if folder:
-        return Path(folder)/(hashlib.sha256(url.encode()).hexdigest()+".cache")
+        return folder/(hashlib.sha256(url.encode()).hexdigest()+".cache")
 
 
 def osm_document(raw):

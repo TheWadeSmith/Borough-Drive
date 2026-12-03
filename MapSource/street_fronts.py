@@ -332,9 +332,20 @@ class Frontages:
                     portals=sorted({u for u in fitted if u is not None})
                 local_sills={}
                 if (a,b)==inferred_front and not entrances and inferred_entry is not None:
-                    local_sills={u:grade for u in portals
-                                 if (grade:=inferred_entry((a,b),u)) is not None}
-                    portals=list(local_sills)
+                    half=min(.94 if retail else .65,length*.18)
+                    for u in portals:
+                        for offset in (0.,-.10,.10,-.20,.20,-.30,.30):
+                            axis=u+offset
+                            # Keep mapped entrances at their supplied location. A fallback
+                            # stays on this exposed address face and needs continuous paving.
+                            if offset and (clearance.fit_entry((a,b),axis,half+.08)!=axis
+                                           or clearance.opening_conflict((a,b),axis-half,axis+half,.10,top-.29)):
+                                continue
+                            grade=inferred_entry((a,b),axis,continuous=bool(offset))
+                            if grade is not None:
+                                local_sills[axis]=grade
+                                break
+                    portals=sorted(local_sills)
                 # Place one lobby or shop door at each tenant's own position. Lay out
                 # the window bays in the remaining spans so a mullion cannot bisect a door.
                 bays=[]

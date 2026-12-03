@@ -46,6 +46,18 @@ Shader "Borough/Streetscape"
                 return o;
             }
             float hash(float2 p) { return frac(sin(dot(p,float2(13.63,97.47)))*4375.41); }
+
+            // The wrapped asphalt gutter is eight texels. At grazing angles the
+            // atlas filter can reach the neighbouring bright tiles. Attenuate
+            // undersampled detail and bound the remaining anisotropic taps.
+            float asphaltDetail(inout float2 dx,inout float2 dy){
+                float2 resolution=float2(2048,1024);
+                float footprint=length((abs(dx)+abs(dy))*resolution);
+                float safeScale=min(1,4/max(1,footprint));
+                dx*=safeScale;
+                dy*=safeScale;
+                return 1-smoothstep(4,16,footprint);
+            }
             float boxMask(float2 p,float2 lo,float2 hi,float2 aa) {
                 float2 m=smoothstep(lo-aa,lo+aa,p)*(1-smoothstep(hi-aa,hi+aa,p));
                 return m.x*m.y;
@@ -255,8 +267,14 @@ Shader "Borough/Streetscape"
                     float2 stride=float2(496.0/2048,496.0/1024);
                     float2 coord=float2((tile%4)*.25,(1-tile/4)*.5)+float2(8.0/2048,8.0/1024)+frac(repeat)*stride;
                     float2 gx=ddx(repeat)*stride,gy=ddy(repeat)*stride;
+                    float detail=1;
+                    if(kind==4)detail=asphaltDetail(gx,gy);
                     float3 albedo=tex2Dgrad(_BDScans,coord,gx,gy).rgb;
                     float3 nr=tex2Dgrad(_BDNormals,coord,gx,gy).rgb;
+                    if(kind==4){
+                        albedo=lerp(float3(.269,.275,.275),albedo,detail);
+                        nr=lerp(float3(.5,.5,.66),nr,detail);
+                    }
                     roughness=nr.b;
                     float mask=1-glassMask;
                     float3 tangent=facade?normalize(cross(float3(0,1,0),n)+float3(.00001,0,0)):float3(1,0,0);
@@ -285,7 +303,10 @@ Shader "Borough/Streetscape"
                     float2 p=i.p.xz;
                     float2 rep=float2(.83*p.x+.55*p.y,-.55*p.x+.83*p.y)*.095;
                     float2 size=float2(496./2048.,496./1024.);
-                    float3 patch=tex2Dgrad(_BDScans,float2(8./2048.,.5+8./1024.)+frac(rep)*size,ddx(rep)*size,ddy(rep)*size).rgb;
+                    float2 gx=ddx(rep)*size,gy=ddy(rep)*size;
+                    float patchDetail=asphaltDetail(gx,gy);
+                    float3 patch=tex2Dgrad(_BDScans,float2(8./2048.,.5+8./1024.)+frac(rep)*size,gx,gy).rgb;
+                    patch=lerp(float3(.269,.275,.275),patch,patchDetail);
                     float mottling=dot(patch,float3(.30,.59,.11));
                     c=c*float3(1.09,1.055,1.01)+(.032+.30*(mottling-.25))*float3(1,.97,.91);
                     // World-space patches keep the damp mask continuous between asphalt meshes.

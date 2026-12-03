@@ -4,6 +4,8 @@ Choose **Create area** on the title screen. Search for a place, choose a result,
 
 **Open areas folder** opens the per-user Locations directory. Send the same .borougharea file to a friend and have them place it there before starting the game. The file contains the source extract, terrain, attribution and any matched survey data. Generating requires internet. Driving saved areas works offline. New places use mapped geometry, the game's street and facade materials, and the same traffic and pedestrian systems. Where four-band USDA NAIP imagery is available, its red and infrared bands locate vegetation and its visible bands supply roof colors. Maryland dwelling surveys can supply story counts. Small homes with missing roof shapes use approximate pitched profiles. Exterior surveys vary by location. Unrecorded facade details are approximations.
 
+In supported East Coast areas, the worker saves local building observations after it finishes writing an area package. Future builds can estimate an otherwise unknown height when nearby survey examples have beaten the original fallback on geographically separate blocks. Roof-shape and wall-material comparisons currently run in the background for evaluation. Reopening a saved map uses its original geometry. Rebuilding it uses the current worker and local evidence. The learning databases stay on this PC in the area download cache and are excluded from shared area files.
+
 The Windows build postprocessor installs the bundled CPython distribution and numerical libraries from AreaTools/runtime.zip. The project includes the archive and the worker scripts. The editor also installs the worker under Library before entering Play mode.
 
 # Add a location to Borough Drive

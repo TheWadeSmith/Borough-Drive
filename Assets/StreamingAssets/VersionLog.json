@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "1.23.28",
+      "title": "Create Area learns from local building surveys",
+      "notes": [
+        "Completed East Coast area builds can teach future builds about missing building heights. Create Area uses a local estimate only where it has beaten the existing height rule on separate surveyed blocks. Recorded heights, storeys and fitted roofs keep priority.",
+        "Create Area also evaluates roof shapes and wall materials against local source records. These comparisons help assess future improvements while keeping the current roof and wall appearance.",
+        "Inferred street doors can shift slightly along their addressed frontage to meet a continuous sidewalk. Mapped fountain basins follow their recorded outline and have level water.",
+        "Surveyed sidewalks take priority over duplicate aerial paving traces. Gravel parking has a drier finish, and distant asphalt filters out bright streaks at shallow viewing angles.",
+        "Create Area processes independent sidewalk and planting masks in parallel during aerial pavement tracing."
+      ]
+    },
+    {
       "version": "1.23.27",
       "title": "Create Area rerender repair",
       "notes": [

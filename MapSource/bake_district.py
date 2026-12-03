@@ -32,6 +32,9 @@ import mapped_utilities
 
 ROOT = Path(__file__).resolve().parents[1]
 custom = json.loads(Path(sys.argv[sys.argv.index("--location")+1]).read_text(encoding="utf-8-sig")) if "--location" in sys.argv else None
+# Only the normal Create Area worker provides a previous-render snapshot.
+height_learner = globals().get("height_learner")
+appearance_learner = globals().get("appearance_learner")
 frederick = "--frederick" in sys.argv
 manhattan = not frederick and not custom
 city = custom["id"] if custom else "frederick" if frederick else "manhattan"
@@ -533,6 +536,16 @@ from site_replacements import CanopyOwnership
 canopy_ownership=CanopyOwnership()
 fuel_sites=fuel_under_roofs(all_polys,nodes,node_tags,ownership=canopy_ownership) if custom else []
 unsplit_buildings=buildings
+height_footprints={}
+if height_learner is not None or appearance_learner is not None:
+    # Use the original OSM geometry for features even when a county outline
+    # replaces the rendered shell. Clipped and multi-piece IDs are ambiguous.
+    for raw_key,raw_tags,raw_poly in unsplit_buildings:
+        raw_id=raw_tags.get("_osm","way/"+raw_key)
+        if raw_id in height_footprints or not VIEW.contains_properly(raw_poly):
+            height_footprints[raw_id]=None
+        else:
+            height_footprints[raw_id]=(raw_tags["building"],raw_poly)
 if custom and not custom.get("quickBuild"):
     from county_houses import apply as county_outlines
     buildings=county_outlines(buildings,source,city,ORIGIN,SCALE,VIEW,roads,water)
@@ -648,18 +661,21 @@ if custom and ground_photo.rgb is not None:
     stage(52,"Tracing pavement and vegetation from imagery")
     # A fine orthophoto can resolve pedestrian surfaces around mapped centerlines.
     # Explicit surveyed or mapped footprints have priority over the reference image.
-    corridors=[]
-    for tags_,refs_ in ways.values():
-        if tags_.get("highway") not in ("footway","path","pedestrian") or tags_.get("footway")=="crossing":continue
-        if tags_.get("area")=="yes" or tags_.get("tunnel")=="yes" or tags_.get("indoor")=="yes" or tags_.get("bridge")=="yes" or tags_.get("level","0")!="0":continue
-        pts=[nodes[n] for n in refs_ if n in nodes]
-        if len(pts)>1:corridors.append(LineString(pts).buffer(2.2,cap_style=2))
+    from neighborhood_walks import imagery_walk_corridors
+    measured_walks=[*lot_pavement.sidewalks,*(geom for (kind,_),geom in cape.surfaces.items() if kind=="Sidewalk")]
+    corridors=imagery_walk_corridors(ways,nodes,measured_walks)
     corridor=unary_union(corridors).intersection(VIEW).difference(unary_union([roads,water,building_union,surveys.hard,cape.lawn]))
     traced_paths=ground_photo.path_surface(corridor)
     if not traced_paths.is_empty:
-        mapped_sidewalk=union_all([mapped_sidewalk,traced_paths],grid_size=.025)
-        mapped_walks=union_all([mapped_walks,traced_paths],grid_size=.025)
-        block_planting=union_all([block_planting,traced_paths],grid_size=.025)
+        from concurrent.futures import ThreadPoolExecutor
+        # These fixed-grid overlays share read-only input and preserve their individual precision.
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            planting=workers.submit(union_all,[block_planting,traced_paths],grid_size=.025)
+            walking=workers.submit(union_all,[mapped_walks,traced_paths],grid_size=.025)
+            mapped_sidewalk=union_all([mapped_sidewalk,traced_paths],grid_size=.025)
+            mapped_walks=walking.result()
+            block_planting=planting.result()
+        del walking,planting
     trace_ref=ground_photo
     # A leafy crown in the aerial reference cannot establish what covers the ground below it.
     exclusions=unary_union([block_planting,surveys.hard,cape.lawn,state_cover.forest,state_cover.scrub,cape.shrub_beds,*cape.canopy,mapped_woods,mapped_scrub])
@@ -861,22 +877,37 @@ glass=["a2b4b9","abbfc2","a2b6bf","b0bdc4"]
 from roof_forms import (build as build_roof,roof_color,roof_finish,FINISH_TONES,CONCRETE,SHAPES,bearing,
                         documented_rise,level_based_top)
 from upper_facades import build as upper_bays, punched_masonry_sash
+from local_roof_learning import (NATIVE_FORM, ORDINARY_REGIONAL_FAMILIES, fitted_label,
+                                 group_for as roof_learning_group, has_dimensions as roof_dimensions,
+                                 mapped_form as mapped_roof_form, registered_footprint)
 from street_carpentry import byerly_upper
 from building_evidence import matched as match_evidence, LOWER_REGENT, QUADRANT, LISTINGS
-from roof_heights import Heights
+from roof_heights import Heights, fallback_options, measured_training_height
 from street_fronts import Frontages, delmonico_porch, fit_shop_grade, RETAIL_RECESS_DEPTH, SHOP_THRESHOLD
 from facade_records import FacadeSurvey, address_key, landmark_for, surface as survey_surface
+from facade_learning import context as facade_context, shadow_material
 from shapely.strtree import STRtree
 display_footprints=STRtree([p for _,tag,p in all_polys if tag.get("advertising")=="screen" and tag.get("support")=="wall_mounted"])
 from area_surveys import region as survey_region
 style_city=survey_region(*ORIGIN) if custom else city
 heights=Heights(city,ORIGIN,SCALE,source);frontages=Frontages(street_level,road_query)
 
-def addressed_entry_grade(edge,axis):
+def addressed_entry_grade(edge,axis,*,continuous=False):
     """Fit a shallow, locally level threshold to a verified pedestrian approach."""
     a,b=edge
     span=math.dist(a,b)
     dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span
+    if continuous:
+        approach=Polygon([(a[0]+dx*u+dz*d,a[1]+dz*u-dx*d)
+                          for u,d in ((axis-.43,.23),(axis+.43,.23),
+                                      (axis+.43,.65),(axis-.43,.65))])
+        if any(blocker.intersects(approach) for blocker in (building_union,surface_roads,water)):
+            return None
+        # Use the rendered pavement mask. A survey trace can extend past a
+        # clipped sidewalk slab, so require both records for its contribution.
+        remainder=approach.difference(pavement)
+        if not remainder.is_empty and not (surveys.paths.covers(remainder) and survey_surfaces.covers(remainder)):
+            return None
     grades=[]
     for u in (axis-.42,axis,axis+.42):
         for depth in (.23,.42,.65):
@@ -1139,7 +1170,7 @@ for building_index,(key,t,p) in enumerate(buildings):
     roof_datum=measured_base+ground.datum
     mapped_top=number(t.get("height"),0)
     tall=mapped_top or (level_based_top(t,number) if custom else number(t.get("building:levels"),0)*3.45)
-    municipal_roof=heights.match(p) if key not in child_heights else None
+    municipal_roof=heights.match(p,include_overlap=True) if key not in child_heights else None
     surveyed=child_heights[key] if key in child_heights else municipal_roof[0] if municipal_roof else None
     known_roof=(mapped_top or surveyed) if custom else (surveyed or mapped_top)
     samples=roof_samples.samples(p,roof_datum,known_roof or None,ortho=ground_photo) if roof_samples else None
@@ -1161,12 +1192,12 @@ for building_index,(key,t,p) in enumerate(buildings):
     if surveyed is not None and not t.get("height"):tall=surveyed
     ov_height=t.get("_ovHeight")
     if tall<2 and isinstance(ov_height,(float,int)) and 2<=ov_height<=500:tall=ov_height
+    random_height=None
     if tall<2:
-        if t.get("building") in ("house","detached","semidetached_house","bungalow","terrace"):
-            fallback=(3.6,4.4,5.2) if t.get("building")=="bungalow" else (5.6,6.8,7.8,8.6)
-        elif t.get("building") in ("industrial","warehouse","retail","supermarket"):fallback=(5.5,7,8.5)
-        else:fallback=(7,8.5,10,11.5,14) if style_city!="manhattan" else (13.2,16.4,20,23,27)
-        tall=max([h for h in tops if h>2] or [rng.choice(fallback)])
+        tall=max((h for h in tops if h>2),default=0)
+        if not tall:
+            random_height=rng.choice(fallback_options(t.get("building"),style_city))
+            tall=random_height
     if simple_outbuilding(t,p):
         estimate=level_based_top(t,number,3.) if custom else number(t.get("building:levels"),0)*3
         measured=surveyed if surveyed is not None and 1.5<=surveyed<=6 else 0
@@ -1242,7 +1273,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                 assembly(edge,tall-rise,"personnel",[u],col,face,group)
             solid("Pavilion fascia",p.buffer(.14,join_style="mitre"),tall-rise-.14,tall-rise+.04,(97,110,106),collision=False)
             architecture[key]=dict(feature=t.get("_osm","way/"+key),streetAssembly="public toilets",heightMetres=round(tall,2),
-                primaryFrontage=edge,entranceSource=reason,heightSource="mapped or surveyed" if limit or surveyed else "architectural estimate",
+                primaryFrontage=edge,entranceSource=reason,heightSource="mapped or surveyed" if mapped_top or measured else "storey estimate" if estimate else "architectural estimate",
                 roofSource="mapped roof" if rise else "inferred roof edge",facadeSource="mapped building use; service door and fascia inferred")
         if custom and not garage_fit and t.get("building") in ("garage","garages"):
             vehicles.draw(p,tall-rise,group,face,number,garage=True)
@@ -1265,6 +1296,7 @@ for building_index,(key,t,p) in enumerate(buildings):
     listing=t.get("ref:GB:nhle") or facts.get("listing") or LISTINGS.get(identity)
     profile="regent" if listing in LOWER_REGENT else "quadrant" if listing==QUADRANT else ""
     original_roof=t.get("roof:shape")
+    roof_had_dimensions=roof_dimensions(t) if appearance_learner is not None else False
     if profile:
         documented="limestone";pigment_ref="c7c1ae"
         t={"roof:shape":"mansard","roof:height":str(min(5.2,tall*.19)),"roof:material":"slate",**t}
@@ -1424,6 +1456,32 @@ for building_index,(key,t,p) in enumerate(buildings):
             if .85<=tagged_eave<top-.1:return tagged_eave
             if rise:return max(.85,top-rise)
         return top-min(top*.48,rise or min(3.2,top*.23))
+    learned_height=None
+    study=height_footprints.get(identity)
+    if height_learner is not None and study and not (contained or landmark or fuel_shop or service_cafe or local_home or custom_house or schedule
+                      or partial_house_roof or mapped_mobile(t)):
+        raw_type,raw_shape=study
+        study_center=raw_shape.centroid
+        study_lat=ORIGIN[1]+study_center.y/SCALE[1]
+        study_lon=ORIGIN[0]+study_center.x/SCALE[0]
+        if raw_type==t.get("building") and regional_profile((study_lon,study_lat),"US")==height_learner.region:
+            study_fields=(identity,study_lat,study_lon,raw_type,raw_shape.area)
+            # Replacing an OSM shell with county geometry can make its overlap
+            # perfect by construction. Qualify the label against the original.
+            study_municipal=municipal_roof
+            if municipal_roof and raw_shape is not p:
+                study_municipal=heights.match(raw_shape,count=False,include_overlap=True)
+            same_roof=(raw_shape is p or (study_municipal and municipal_roof and
+                       study_municipal[3] and study_municipal[3]==municipal_roof[3] and study_municipal[2]>=.80))
+            study_samples=samples if same_roof and roof_samples and roof_samples.classified_buildings else None
+            height_label=measured_training_height(study_municipal,study_samples)
+            if height_label:
+                study_baseline=random.Random(int(key)).choice(fallback_options(raw_type,style_city))
+                height_learner.observe(*study_fields,study_baseline,*height_label)
+            elif (random_height is not None and base==random_height and surveyed is None and samples is None
+                  and not (t.get("height") or t.get("building:levels") or t.get("roof:min_height") or ov_height or assessor_storeys)):
+                learned_height=height_learner.predict(*study_fields)
+                if learned_height is not None:base=tall=learned_height
     small_house=bool(custom and home and use!="apartments" and not retail and not landmark and base<=16 and (p.area<430 or use=="terrace" and p.area<1400))
     if small_house and use=="terrace" and not surface:
         kind=3;surface_kind=15
@@ -1531,6 +1589,30 @@ for building_index,(key,t,p) in enumerate(buildings):
         wall_top=base-rise
         t={**t,"roof:shape":"hipped","roof:material":t.get("roof:material") or "metal"}
         cafe_roof=True
+    roof_suggestion=None
+    if (appearance_learner is not None and small_house and not (
+            contained or landmark or custom_house or schedule or profile or listing or service_cafe
+            or fuel_shop or historic.get("alterations",{}).get("roof")
+            or dutch or plateau_record or t.get("building:architecture") or t.get("_assessorStyle")
+            or (local_home and local_home.family not in ORDINARY_REGIONAL_FAMILIES))):
+        original=registered_footprint(study,t,use,p)
+        context=roof_learning_group(use,original) if original is not None else None
+        if context:
+            center=original.centroid
+            roof_lat=ORIGIN[1]+center.y/SCALE[1]
+            roof_lon=ORIGIN[0]+center.x/SCALE[0]
+            label=mapped_roof_form(t,identity,original_roof)
+            evidence="mapped"
+            if not original_roof and not roof_had_dimensions and house_roof is not None:
+                label=fitted_label(house_roof,home_points,p.area,ortho=roof_image,original=original)
+                evidence="lidar"
+            if label:
+                appearance_learner.observe("roof",identity,roof_lat,roof_lon,context,NATIVE_FORM,label,evidence)
+            elif (not original_roof and not roof_had_dimensions and not sampled and not house_roof
+                  and t.get("roof:shape")==NATIVE_FORM):
+                choice=appearance_learner.predict("roof",identity,roof_lat,roof_lon,context)
+                if choice and choice!=NATIVE_FORM:
+                    roof_suggestion=dict(form=choice,nativeForm=NATIVE_FORM,group=context,applied=False)
     roof_context={**t,"building":use,"building:material":surface}
     pitched=(t.get("roof:shape") in SHAPES or (house_roof and any(part.form!="flat" for part in house_roof.parts))
              or (small_house and sampled and base-wall_top>1.2))
@@ -1576,6 +1658,8 @@ for building_index,(key,t,p) in enumerate(buildings):
         heightMetres=round(tall,2),heightSource=fuel_height_source or ("Microsoft imagery height estimate" if t.get("_mlHeight") else "USA Structures" if t.get("_structureHeight") else "mapped" if recorded_height else "Wikidata" if facts.get("height") else "LiDAR roof estimate" if lidar is not None else "municipal roof" if surveyed is not None else "storey estimate" if t.get("building:levels") else "estimated"),
         mappedEntrances=sum(map(len,entrances.values())) if not fuel_shop else len(confirmed_doors))
     record=architecture[key]
+    if learned_height is not None and not (house_roof or sampled) and tall==learned_height:
+        record["heightSource"]="local measured-building height estimate"
     if custom and part_heights:
         record["partHeights"]=[dict(baseMetres=round(lo,2),topMetres=round(top,2),source=basis)
                                for lo,top,basis in part_heights if top>lo]
@@ -1635,6 +1719,7 @@ for building_index,(key,t,p) in enumerate(buildings):
     if listing and str(listing).isdigit():record["reference"]="https://historicengland.org.uk/listing/the-list/list-entry/"+listing
     if facts.get("style"):record["architecturalStyle"]=facts["style"]
     record["roofSource"]="OSM" if original_roof else "LiDAR surface" if sampled else "listed description" if profile or landmark=="criterion" else "architectural estimate"
+    if roof_suggestion:record["localRoofLearning"]=roof_suggestion
     if photo_fuel_roof:
         record.update(roofSource="OSM" if original_roof else "storefront photograph",
                       roofBasis="one-storey flat roof corroborated by the storefront photograph")
@@ -1842,6 +1927,20 @@ for building_index,(key,t,p) in enumerate(buildings):
     if key in row_evidence:
         finish_edges[tuple(map(tuple,row_evidence[key]["front"]))]=(True,False)
     face_finishes=finish_observations.match(p,finish_edges,historic,t,plan.get("primary") if plan else None) if finish_observations and not landmark and not reference_models.get(key) and not contained else {}
+    if (appearance_learner and mid_atlantic and small_house and not (
+            landmark or profile or historic or contained or schedule or custom_house or utility_mason
+            or retail or pigment or pigment_ref or wall_estimate or observations or layouts
+            or observed_faces or face_finishes or key in arcade_plans or key in captioned_fronts)
+            and (wall_study:=height_footprints.get(identity)) and wall_study[0]==t.get("building")):
+        raw_wall=wall_study[1]
+        if raw_wall is p or raw_wall.equals(p):
+            wall_context=facade_context(t,use,raw_wall.area,any(party for _,party in original_edges.values()))
+            if wall_context:
+                wall_group,native_wall=wall_context
+                center=raw_wall.centroid
+                candidate=shadow_material(appearance_learner,identity,ORIGIN[1]+center.y/SCALE[1],
+                                          ORIGIN[0]+center.x/SCALE[0],wall_group,native_wall,t,facade_record,surface)
+                if candidate:record["facadeMaterialLearning"]=candidate
     continuous_brick=None
     inferred_brick=(small_house and use=="terrace" or
                     (regional_home or {}).get("family") in ("brick rowhouse","brick corner shop-house"))
@@ -3123,7 +3222,7 @@ if custom and custom.get("countryCode")=="US":
     data["parkAmenities"]=park_amenities
     transit_tags={key:tags for key,tags in transit_tags.items() if key not in claimed_nodes}
 stage(76,"Placing street furniture and civic signs")
-data["streetObjects"],data["civicSigns"]=bake_street_objects(ROOT,RES,PLAY,transit_tags,nodes,ways,all_polys,road_query,roads,buildings,ground,group,face,nav_solids,solid,number,landmarks.mask,surveys.paths if custom else None,site_parts if custom else None,transit_labels,furniture_space,canopy_ownership=canopy_ownership,parking=parking if custom else None)
+data["streetObjects"],data["civicSigns"]=bake_street_objects(ROOT,RES,PLAY,transit_tags,nodes,ways,all_polys,road_query,roads,buildings,ground,group,face,nav_solids,solid,number,landmarks.mask,surveys.paths if custom else None,site_parts if custom else None,transit_labels,furniture_space,canopy_ownership=canopy_ownership,parking=parking if custom else None,water=water)
 data["streetObjects"].extend(fence_panels)
 data["streetObjects"].extend(guardrail_spans)
 if custom:

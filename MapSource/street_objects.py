@@ -5,7 +5,7 @@ import numpy as np
 from PIL import Image,ImageDraw,ImageFont
 from shapely.geometry import Point,LineString,Polygon,MultiPoint
 from shapely.geometry.polygon import orient
-from shapely import constrained_delaunay_triangles
+from shapely import constrained_delaunay_triangles, get_coordinates
 from shapely.affinity import translate
 from furniture_space import STREET_FITTINGS
 from fuel_station_evidence import fallback_canopy_levels, mapped_fuel_canopy
@@ -84,7 +84,58 @@ def owns_footprint(t,category):
     if category in ("mural","plaque","relief","fence marker") and t.get("building") not in (None,"no","roof"):return False
     return t.get("building") in (None,"no","yes","shelter","roof","carport","hut","shed","statue","monument","memorial","gazebo","pavilion")
 
-def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,ground,group,face,nav,solid,number,landmark_mask=None,park_paths=None,site_parts=None,transit_labels=(),clearance=None,*,canopy_ownership=None,parking=None):
+def emit_fountain_basin(outline, pool, anchor, nx, nz, ground, face):
+    """Produce a level coping and water surface within the mapped footprint."""
+    # Ground patches split at the existing terrain triangles. Their vertices
+    # give exact grade extrema on that mesh, including between mapped corners.
+    samples=get_coordinates(ground.patches(outline))
+    if not len(samples):
+        return False
+    grades=[ground.height(x,z) for x,z in samples]
+    low,high=min(grades),max(grades)
+    if high-low>.55:
+        return False
+    coping=constrained_delaunay_triangles(outline.difference(pool))
+    water=constrained_delaunay_triangles(pool)
+    if coping.is_empty or water.is_empty:
+        return False
+
+    waterline=high+.18
+    rim=waterline+.15
+    wall=(145,140,128)
+    cap=(172,168,153)
+
+    def local(at,y):
+        x,z=at
+        dx,dz=x-anchor.x,z-anchor.y
+        return nz*dx-nx*dz,y-ground.height(x,z),nx*dx+nz*dz
+
+    for mesh,level,color,solid,mode in ((coping,rim,cap,True,12),
+                                       (water,waterline,(76,116,120),False,9)):
+        for tri in mesh.geoms:
+            pts=list(tri.exterior.coords)[:-1]
+            face([local(at,level) for at in pts],color,(0,1,0),solid,mode,source_uv=pts)
+
+    def sides(shape,bottom,inner,color):
+        shape=orient(shape,sign=-1. if inner else 1.)
+        for ring in (shape.exterior,*shape.interiors):
+            length=0.
+            for a,b in zip(ring.coords,list(ring.coords)[1:]):
+                width=math.dist(a,b)
+                if width<1e-6:
+                    continue
+                az,bz=local(a,rim),local(b,rim)
+                normal=(bz[2]-az[2],0,az[0]-bz[0])
+                uv=[(length,bottom),(length+width,bottom),(length+width,rim),(length,rim)]
+                face([local(a,bottom),local(b,bottom),bz,az],color,normal,True,12,source_uv=uv)
+                length+=width
+
+    sides(outline,low-.06,False,wall)
+    sides(pool,waterline-.02,True,(124,126,119))
+    return True
+
+
+def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,ground,group,face,nav,solid,number,landmark_mask=None,park_paths=None,site_parts=None,transit_labels=(),clearance=None,*,canopy_ownership=None,parking=None,water=None):
     stone=(155,149,135);bronze=(86,84,68);metal=(62,74,74);pale=(193,191,174);wood=(128,92,62)
     entries=[];labels=list(transit_labels);counts=collections.Counter();pinned=collections.defaultdict(list)
     road_tree=STRtree([r[2] for r in roads]);solid_tree=STRtree([p for _,_,p in buildings])
@@ -128,6 +179,14 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                                      1 if row[3]=="bus stop" and row[0].startswith("node/") else 2))
     other_roofs=[s for _,_,s,k in candidates if k in ("shelter","canopy")]
     accepted_park_roofs=[]
+    fountain_areas=STRtree([s for _,_,s,k in candidates if k=="fountain"
+                            and s.geom_type=="Polygon" and s.is_valid and not s.is_empty])
+    landmark_fountains=[s for _,t,s,k in candidates if k=="fountain" and t.get("wikidata")=="Q17510112"]
+    fountain_protected=[road_area,water,landmark_mask,park_paths]
+    if clearance:
+        fountain_protected.extend((clearance.protected,clearance.sidewalks))
+    fountain_solid_index=None
+    fountain_solid_count=0
     explicit_roofs=None
     mapped_benches=STRtree([s for _,_,s,k in candidates if k=="bench"])
     # Some mapped statues stand on a U-shaped wall describing three faces of
@@ -142,6 +201,19 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         plinths.append(outline);heights.append(number(tags["height"],0))
     plinth_tree=STRtree(plinths);built_plinths=set()
     area=play.buffer(12)
+
+    def fountain_clear(footprint):
+        nonlocal fountain_solid_index, fountain_solid_count
+        if (not area.covers(footprint) or len(solid_tree.query(footprint,predicate="intersects"))
+                or any(s is not None and footprint.intersects(s) for s in fountain_protected)):
+            return False
+        if fountain_solid_index is None:
+            fountain_solid_count=len(nav)
+            fountain_solid_index=STRtree(nav)
+        return (not len(fountain_solid_index.query(footprint,predicate="intersects"))
+                and not any(footprint.intersects(s) for s in nav[fountain_solid_count:])
+                and not (clearance and any(footprint.intersects(s) for s in clearance.occupied)))
+
     for key,t,shape,kind in candidates:
         if explicit_roofs is None and kind not in park_roof_types:
             explicit_roofs=STRtree([*other_roofs,*accepted_park_roofs])
@@ -154,6 +226,12 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         label=t.get("name",""); name=label.lower()
         # An unidentified artwork has no documented silhouette.
         if kind=="sculpture" and not label:continue
+        if kind=="fountain" and t.get("wikidata")!="Q17510112":
+            # The outline owns duplicate point records even if its model is blocked.
+            if shape.geom_type=="Point" and len(fountain_areas.query(q,predicate="covered_by")):
+                continue
+            if shape.geom_type=="Polygon" and any(shape.covers(s.representative_point()) for s in landmark_fountains):
+                continue
         wall=kind in ("mural","plaque","relief","fence marker") and len(solid_tree.geometries)>0
         enclosed=solid_tree.query(q,predicate="intersects")
         if len(enclosed) and not wall:continue
@@ -253,6 +331,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         # Store index ranges so individual furnishings can leave their shared render/collision tile.
         ranges={}
         park_roof=None
+        fountain_footprint=None
         faces=[];parts_to_emit=[]
         nav_start=len(nav);label_start=len(labels)
         def world(v):
@@ -674,11 +753,27 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 for direction in (-1,1):polygon(wing,silver,(0,0,direction))
             obstacle(5.4,5.4)
         elif kind=="fountain":
-            radius=max(.80,min(6,width*.44 if shape.geom_type=="Polygon" else 1.18))
-            tube((0,.14,0),(0,.48,0),radius,stone,solid=True,sides=20)
-            tube((0,.48,0),(0,.49,0),radius*.91,(74,120,122),sides=20)
-            tube((0,.48,0),(0,1.02,0),radius*.14,pale,radius*.09)
-            tube((0,1.02,0),(0,1.09,0),radius*.13,pale,radius*.38);obstacle(radius*1.8,radius*1.8)
+            if shape.geom_type=="Polygon" and shape.is_valid and shape.area>=2:
+                inset=shape.buffer(-.29,join_style="mitre",mitre_limit=2)
+                if inset.geom_type=="Polygon" and inset.area>=shape.area*.45:
+                    if not fountain_clear(shape):
+                        continue
+                    if emit_fountain_basin(shape,inset,q,nx,nz,ground,polygon):
+                        fountain_footprint=shape
+                        ranges["profile"]="mapped basin"
+            if not faces:
+                radius=max(.80,min(6,width*.44 if shape.geom_type=="Polygon" else 1.18))
+                tube((0,.14,0),(0,.48,0),radius,stone,solid=True,sides=20)
+                tube((0,.48,0),(0,.49,0),radius*.91,(74,120,122),sides=20)
+                tube((0,.48,0),(0,1.02,0),radius*.14,pale,radius*.09)
+                tube((0,1.02,0),(0,1.09,0),radius*.13,pale,radius*.38)
+                # The circular base is the model's widest surface. Use its actual
+                # projected perimeter for both clearance and pedestrian exclusion.
+                fountain_footprint=MultiPoint([(x,z) for _,coll,pts,_,_,_,_ in faces if coll
+                                              for x,_,z in pts]).convex_hull
+                if not fountain_clear(fountain_footprint):
+                    continue
+            nav.append(fountain_footprint)
         elif kind in ("mural","plaque","fence marker","relief"):
             w,h,y=(2.6,1.58,1.8) if kind=="mural" else (.72,.42,1.49)
             if not wall:
@@ -857,6 +952,8 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 panel["y"]+=ground.height(panel["x"],panel["z"])-old
         if outline is not None:
             clearance.occupied.append(outline)
+        elif clearance and fountain_footprint is not None:
+            clearance.occupied.append(fountain_footprint)
         if kind=="flagpole" and not clearance and road_area.intersects(q.buffer(.25)):
             del nav[nav_start:];continue
         for part_args in parts_to_emit:site_parts.put(*part_args,walkable=True)

@@ -15,7 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile, ZIP_DEFLATED
 from urllib.parse import urlencode
-from area_downloads import acquire_inputs
+from area_downloads import acquire_inputs, cache_folder
 from collections import defaultdict, deque
 from area_progress import stage, activity, core_share
 
@@ -189,10 +189,20 @@ def run(c):
     script=ROOT/"MapSource/bake_district.py"
     if job:
         # Run within the worker so closing the game also stops the bake.
+        learners={}
+        cache=cache_folder()
+        if cache and code=="US":
+            from planting import regional_profile
+            region=regional_profile((lon,lat),code)
+            if region:
+                from height_learning import HeightLearner
+                from appearance_learning import AppearanceLearner
+                learners["height_learner"]=HeightLearner(cache,code,region,lat,lon)
+                learners["appearance_learner"]=AppearanceLearner(cache,code,region,lat,lon)
         args=sys.argv
         try:
             sys.argv=[str(script),"--location",str(cfg)]
-            runpy.run_path(str(script),run_name="__main__")
+            runpy.run_path(str(script),init_globals=learners,run_name="__main__")
         finally:sys.argv=args
     else:subprocess.run([sys.executable,str(script),"--location",str(cfg)],check=True)
     output=Path(job)/"Output" if job else ROOT/"Assets/LocationSources"/slug
@@ -333,6 +343,15 @@ def run(c):
             if (source/(slug+"-street-trees.json.gz")).exists():extra+="NYC Parks 2015 Street Tree Census, https://data.cityofnewyork.us/d/uvpi-gqnh. Trunk diameters converted from inches.\n"
             extra+="".join(f"{s['provider']} — {s['terms']}. Adapted to the local game mesh. {s['url']}\n" for s in world_sources if s.get('terms'))
             archive.writestr("Attribution.txt",extra+f"Map data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright\nTerrain: {terrain_name}. Aerial cover where available: USDA NAIP / USGS The National Map. Chesapeake land cover where available: UVM Spatial Analysis Laboratory, Chesapeake Conservancy and USGS. USGS 3DEP point-cloud roof measurements where available. Residential footprint and occupancy enrichment where available: FEMA and Oak Ridge National Laboratory, USA Structures. Street photographs guided the modeled facades. Their authors, URLs and source licenses are listed in Sources/facade-photos.json. Source details in Sources/.\n")
+        # A failed or cancelled geometry/pack operation has no eligible observations.
+        if learners:
+            new_heights=learners["height_learner"].commit()
+            new_finishes=learners["appearance_learner"].commit()
+            if new_heights or new_finishes:
+                activity(f"Local learning processed {new_heights} new or changed height records and "
+                         f"{new_finishes} new or changed roof or wall records")
+            else:
+                activity("Local learning saved no new records for this render")
         stage(98,"Map package written")
         return
     with ZipFile(source/"map-data.zip","w",ZIP_DEFLATED,compresslevel=5) as archive:

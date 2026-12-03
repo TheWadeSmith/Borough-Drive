@@ -3,7 +3,7 @@ import gzip
 import json
 import math
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from shapely.geometry import shape
@@ -32,11 +32,13 @@ def fetch(city):
 
 class Heights:
     def __init__(self,city,origin,scale,directory=HERE):
-        self.shapes=[];self.values=[];self.record_ids=[];self.matches=0
+        self.shapes=[];self.values=[];self.record_ids=[];self.measurement_ids=[];self.matches=0
         source=directory/(city+"-roofs.geojson.gz")
         if source.exists():
             from shapely import affinity
-            for f in json.loads(gzip.decompress(source.read_bytes()))["features"]:
+            survey=json.loads(gzip.decompress(source.read_bytes()))
+            provider=urlsplit(survey.get("source","")).hostname
+            for f in survey["features"]:
                 tags=f["properties"];h=float(tags.get("height_roof") or tags.get("Height") or 0)*.3048
                 if not 2.5<h<490:continue
                 poly=affinity.scale(affinity.translate(shape(f["geometry"]),-origin[0],-origin[1]),scale[0],scale[1],origin=(0,0))
@@ -44,19 +46,49 @@ class Heights:
                     self.shapes.append(poly)
                     self.values.append(h)
                     self.record_ids.append(tags.get("Bldg_ID"))
+                    stable_id=None
+                    if provider=="fcgis.frederickcountymd.gov" and tags.get("Bldg_ID"):
+                        stable_id="frederick-county-md/"+str(tags["Bldg_ID"])
+                    elif provider=="data.cityofnewyork.us" and tags.get("bin"):
+                        stable_id="nyc-bin/"+str(tags["bin"])
+                    self.measurement_ids.append(stable_id)
         self.tree=STRtree(self.shapes)
     def get(self,p):
         hit=self.match(p)
         return hit[0] if hit else None
 
-    def match(self,p,*,count=True):
+    def match(self,p,*,count=True,include_overlap=False):
         score=.55;best=None
         for index in self.tree.query(p):
             area=self.shapes[index].intersection(p).area
             overlap=area/(p.area+self.shapes[index].area-area)
-            if overlap>score:best=(self.values[index],self.record_ids[index]);score=overlap
-        if count:self.matches+=best is not None
-        return best
+            if overlap>score:best=index;score=overlap
+        if best is None:return None
+        if count:self.matches+=1
+        hit=(self.values[best],self.record_ids[best])
+        return (*hit,score,self.measurement_ids[best]) if include_overlap else hit
+
+
+def measured_training_height(municipal_hit, classified_samples):
+    """Only overlapping municipal surveys and interior, classified roof returns are labels."""
+    county=municipal_hit[0] if municipal_hit and municipal_hit[2]>=.80 and municipal_hit[3] else None
+    lidar=None
+    if classified_samples is not None and len(classified_samples)>=24:
+        import numpy as np
+        low,upper,high=np.percentile(classified_samples[:,2],(10,85,95))
+        if high-low<=12:
+            lidar=float(upper)
+    if county is not None:
+        if lidar is not None and abs(county-lidar)>max(2.,county*.15):return None
+        return county,"municipal",municipal_hit[3]
+    return (lidar,"lidar",None) if lidar is not None else None
+
+
+def fallback_options(building, style_city):
+    if building=="bungalow":return (3.6,4.4,5.2)
+    if building in ("house","detached","semidetached_house","terrace"):return (5.6,6.8,7.8,8.6)
+    if building in ("industrial","warehouse","retail","supermarket"):return (5.5,7,8.5)
+    return (13.2,16.4,20,23,27) if style_city=="manhattan" else (7,8.5,10,11.5,14)
 
 if __name__=="__main__":
     import sys

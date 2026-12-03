@@ -47,6 +47,35 @@ def street_walks(roads,carriageway,surveyed,buildings,water,bounds):
     inferred=union_all(estimated).intersection(bounds).difference(occupied.union(surveyed.buffer(3)).union(tagged))
     return tagged,inferred
 
+def imagery_walk_corridors(ways, nodes, surveyed_sidewalks):
+    """Trace aerial pavement only where a mapped alignment lacks measured coverage."""
+    measured=STRtree(surveyed_sidewalks)
+    corridors=[]
+    for tags,refs in ways.values():
+        if tags.get("highway") not in ("footway","path","pedestrian") or tags.get("footway")=="crossing":
+            continue
+        if (tags.get("area")=="yes" or tags.get("tunnel")=="yes" or tags.get("indoor")=="yes"
+                or tags.get("bridge")=="yes" or tags.get("level","0")!="0"):
+            continue
+        points=[nodes[ref] for ref in refs if ref in nodes]
+        if len(points)<2:
+            continue
+        line=LineString(points)
+        if tags.get("footway")=="sidewalk":
+            # A single continuous survey run is enough. Tolerate a small
+            # endpoint registration offset while keeping partial runs eligible.
+            covered=False
+            for index in measured.query(line,predicate="intersects"):
+                overlap=line.intersection(measured.geometries[index])
+                if overlap.geom_type=="LineString" and line.length-overlap.length<=.30:
+                    covered=True
+                    break
+            if covered:
+                continue
+        corridors.append(line.buffer(2.2,cap_style=2))
+    return corridors
+
+
 def _polygonal_area(geometry):
     if geometry.geom_type in ("Polygon", "MultiPolygon"):
         return geometry

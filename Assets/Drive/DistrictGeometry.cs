@@ -134,10 +134,12 @@ public static class DistrictGeometry
             if(key!=null){
                 if(!System.Text.RegularExpressions.Regex.IsMatch(key,"^(paintedbrick[0-9a-f]{6}|stainedwood[0-9a-f]{6}|stationtile|stairaggregate|brownstoneashlar|limestoneband|canvaswine|canvasspruce|canvasflax|coursedstone|ivoryenamel|umberenamel|ironenamel|ivorybase|umberbase|ironbase|buffarch|limestucco|pressedbrick|buffbrick|archbrick|formedstone|sashenamel|displayglass|shopbase|delawaretrim|chesapeaketrim|lancastertrim|flemish|cutstone|seamroof|weathertrim|paintedporch|shopframe|bevelsiding|brick|commonbrick|paintedbrick|clapboard|stone|stucco|metal|earth|gravel|boardwalk|hedge|bark|mulch|worniron|castconcrete|broomconcrete)$"))
                     throw new InvalidDataException("Unknown district finish");
-                if(!districtFinishes.TryGetValue(key,out var skin)){
+                bool gravelParking=key=="gravel" && title.StartsWith("Surveyed parking / gravel [",System.StringComparison.Ordinal);
+                string materialKey=gravelParking?"gravel-parking":key;
+                if(!districtFinishes.TryGetValue(materialKey,out var skin)){
                     var shader=Shader.Find("Standard");
                     if(!shader)throw new InvalidDataException("Missing district finish shader");
-                    skin=new Material(shader){name="District "+key};
+                    skin=new Material(shader){name="District "+materialKey};
                     foreach(var pair in new[]{("_MainTex","color"),("_BumpMap","normal"),("_MetallicGlossMap","surface")}){
                         var tileKey=pair.Item2=="color" ? key : ReliefSource(key);
                         var texture=atlas("Finishes/"+tileKey+"-"+pair.Item2);
@@ -147,11 +149,13 @@ public static class DistrictGeometry
                         skin.SetTextureScale(pair.Item1,Vector2.one/1.92f);
                     }
                     skin.EnableKeyword("_NORMALMAP");skin.EnableKeyword("_METALLICGLOSSMAP");
-                    skin.SetFloat("_GlossMapScale",1);
+                    skin.SetFloat("_GlossMapScale", gravelParking ? 0.40f : 1f);
+                    // A broad dry gravel slab needs a lower diffuse response in direct sun.
+                    if(gravelParking)skin.color=new Color(.62f,.65f,.71f,1f);
                     // Daylit photo samples include illumination. Keep pale paint below clipping in the street lighting.
-                    if(key.Length=="paintedbrick".Length+6 && key.StartsWith("paintedbrick",System.StringComparison.Ordinal))
+                    else if(key.Length=="paintedbrick".Length+6 && key.StartsWith("paintedbrick",System.StringComparison.Ordinal))
                         skin.color=new Color(.75f,.75f,.75f,1f);
-                    districtFinishes.Add(key,skin);save("finish."+key,skin);
+                    districtFinishes.Add(materialKey,skin);save("finish."+materialKey,skin);
                 }
                 mesh.RecalculateTangents();renderer.sharedMaterial=skin;
             }else if(title.StartsWith("Landmark ",System.StringComparison.Ordinal)||title.StartsWith("Surveyed skyline ",System.StringComparison.Ordinal)){

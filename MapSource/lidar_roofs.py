@@ -37,9 +37,13 @@ class RoofSurface:
     def __init__(self,path,origin,scale):
         self.data=None
         self.require_height=False
+        self.classified_buildings=False
         meta=path.with_suffix(".json")
         if meta.is_file():
-            self.require_height=json.loads(meta.read_text()).get("classified") is False
+            metadata=json.loads(meta.read_text())
+            self.require_height=metadata.get("classified") is False
+            self.classified_buildings=(metadata.get("classified") is True
+                                       and str(metadata.get("source","")).startswith("USGS 3DEP "))
         if not path.exists():return
         with Image.open(path) as im:
             m=im.tag_v2[34264]
