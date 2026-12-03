@@ -8,7 +8,7 @@ from shapely.geometry import Point,LineString
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 
-def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,source_dir=None):
+def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,source_dir=None,*,frontage_plaques=None):
     polys=[p for _,_,p in buildings]; tree=STRtree(polys)
     entries=[{} for _ in polys]
     address_file=(source_dir or root/"MapSource")/(city+"-addresses.json.gz")
@@ -83,6 +83,13 @@ def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,
                         with_bad_backing=True
                 elif osm in ("1050341484","278076359"):
                     u=span*(.70 if osm=="1050341484" else .73);depth=-.07;plate_height=2.61
+                p=Point(a[0]-nz*u+nx*depth,a[1]+nx*u+nz*depth)
+            elif frontage_plaques and osm in frontage_plaques:
+                mount=frontage_plaques[osm]
+                a,b=mount["edge"]
+                length=math.dist(a,b)
+                nx,nz=(b[1]-a[1])/length,(a[0]-b[0])/length
+                u,depth=mount["alongM"],mount["depthM"]
                 p=Point(a[0]-nz*u+nx*depth,a[1]+nx*u+nz*depth)
             width=min(length-.12, min(4.5,max(1.4,len(plaque_name)*.13)) if plaque_name else .48)
             # Number plaques sit at eye level, separate from commercial fascias.

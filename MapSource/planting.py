@@ -87,6 +87,69 @@ def _woodland_clearance(blocked):
     return clear
 
 
+def low_bed_planting(patch, seed, group, face):
+    # Grow irregular patches of low leaves within the supported bed.
+    if patch.is_empty:
+        return 0
+    rng = local_random("reviewed low planting", *seed)
+    centers = patch.buffer(-.32)
+    if centers.is_empty:
+        return 0
+    west, south, east, north = centers.bounds
+    colonies = []
+    count = 0
+    # Leave open stretches of mulch and cluster rooted plants around uneven anchors.
+    for _ in range(math.ceil(patch.area * 3)):
+        x, z = rng.uniform(west, east), rng.uniform(south, north)
+        if not centers.covers(Point(x, z)) or any(math.hypot(x-a, z-b) < .85 for a,b in colonies):
+            continue
+        colonies.append((x,z))
+    for x,z in colonies:
+        rng = local_random("bed leaf group", x+seed[0]*1e5, z+seed[1]*1e5)
+        heading = rng.uniform(0, math.tau)
+        trailing = rng.random() < .54
+        for _ in range(rng.randint(6, 10)):
+            offset = rng.uniform(-math.pi, math.pi)
+            distance = rng.uniform(.06, .68)
+            a = x + math.cos(heading + offset) * distance
+            b = z + math.sin(heading + offset) * distance * .64
+            if not centers.covers(Point(a,b)):
+                continue
+            batch = group("Planted ground cover", (a,b), False)
+            emit_bed_leaves(batch, a, b, heading, trailing, rng, face)
+            count += 1
+    return count
+
+
+def emit_bed_leaves(batch, x, z, heading, trailing, rng, face):
+    # Two low growth forms share the existing vertex-colored foliage batch.
+    spread = rng.uniform(.80, 1.15)
+    base = (83, 103, 57)
+    for _ in range(rng.randint(5, 8)):
+        direction = heading + rng.uniform(-2.1, 1.85)
+        dx, dz = math.cos(direction), math.sin(direction)
+        span = rng.uniform(.14, .23) * spread
+        height = rng.uniform(.05, .14) if trailing else rng.uniform(.09, .23)
+        width = rng.uniform(.052, .071) if trailing else rng.uniform(.014, .027)
+        x0 = x + rng.uniform(-.032, .032)
+        z0 = z + rng.uniform(-.032, .032)
+        mid_x, mid_z = x0 + dx*span*.57, z0 + dz*span*.57
+        fold = .009 if trailing else .012
+        top = rng.choice(((103, 120, 66), (112, 129, 74), (118, 132, 78), (98, 115, 64)))
+        points = [
+            (x0, .112, z0),
+            (mid_x-dz*width, .115+height-fold, mid_z+dx*width),
+            (mid_x, .115+height, mid_z),
+            (mid_x+dz*width, .115+height-fold, mid_z-dx*width),
+            (x0+dx*span, .115+height*rng.uniform(.35, .85), z0+dz*span),
+        ]
+        uv = [(.5,0), (0,.57), (.5,.57), (1,.57), (.5,1)]
+        front = [0,1,2, 0,2,3, 1,4,2, 2,4,3]
+        colors = [base, top, top, top, top]
+        face(batch, points+points, uv+uv, top, 0,
+             front+[i+5 for i in reversed(front)], vertex_colors=colors+colors)
+
+
 def woodland_gap_sites(fringe, established):
     """Find widely spaced clear locations in narrow, surveyed canopy strips."""
     if fringe.is_empty:
@@ -168,7 +231,7 @@ def bark_stem(footprint,lo,hi,group,face,collision):
     return Polygon([(a,b) for a,_,b in rings[-1]])
 
 
-def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=(),reviewed_catalog=None,cape_canopy=(),motorway=None,tree_road_surface=None,*,progress=None,report_detail=None):
+def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=(),reviewed_catalog=None,cape_canopy=(),motorway=None,tree_road_surface=None,*,reviewed_bed=None,progress=None,report_detail=None):
     rng=random.Random(12963)
     records=Counter()
     from reviewed_art import tree_detail, emit_branches
@@ -573,6 +636,16 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                     evidence="Mapped or local survey canopy" if regional in ("new england","atlantic south") else "Chesapeake canopy"
                     locations.append(dict(x=round(site.x,3),z=round(site.y,3),id=identifier,
                                           source=f"{evidence} on a narrow woodland fringe; trunk inferred"))
+    if reviewed_bed is not None and not reviewed_bed.is_empty and photo is not None:
+        # A mapped planting pocket establishes use. Imagery supports vegetation
+        # extent, while the low form, spacing and individual plants are inferred.
+        pocket=reviewed_bed.intersection(clear_ground)
+        for canopy in (surveyed_canopy,overhanging):
+            if canopy is not None and not pocket.disjoint(canopy):
+                pocket=pocket.difference(canopy)
+        supported=photo.lawn_growth(pocket)
+        records["reviewedBedVegetationSupportM2"]=round(supported.area,1)
+        records["inferredLowBedClumps"]=low_bed_planting(supported,origin,group,face)
     # Short, clustered blades only on vegetated ground. No per-blade scripts or colliders.
     if regional:
         x0,z0,x1,z1=view.bounds

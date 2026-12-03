@@ -368,7 +368,7 @@ from cape_planimetrics import Survey as CapeSurvey
 cape=CapeSurvey(source,ORIGIN,SCALE,VIEW)
 from residential_pavement import Pavement
 lot_pavement=Pavement(source,ORIGIN,SCALE,VIEW,bool(custom))
-from mapped_ground import GroundSurfaces,draw_surfaces,frontage_hardscape,lawn_margins,fountain_apron,galleria_planting_bed
+from mapped_ground import GroundSurfaces,draw_surfaces,frontage_hardscape,lawn_margins,fountain_apron,galleria_planting_bed,galleria_lawn_join
 from park_trails import pedestrian_openings
 gate_widths = pedestrian_openings(ways,nodes,node_tags) if custom else {}
 surveys=GroundSurfaces(cape,lot_pavement,all_polys if custom else (),ways if custom else {},nodes,VIEW,roads,gate_widths)
@@ -830,8 +830,8 @@ if custom:
         for p in pieces(classified_frontage,"Polygon"):
             flat("Unclassified ground",p,.115,rgb("89847a"),118,True)
         surveys.sources["corroboratedImperviousFrontageM2"]=round(classified_frontage.area)
-    # Assign only exposed natural ground. The planting record does not specify
-    # shrub density, so it owns the ground finish without spawning new plants.
+    # The reviewed boundary owns exposed bed ground. Individual plants are
+    # inferred later within the finished bed and its pedestrian clearances.
     reviewed_bed=galleria_planting_bed(ways,ORIGIN,SCALE,VIEW)
     if not reviewed_bed.is_empty:
         for mask in (protected_ground,surveys.hard,water,basins,building_union,surface_roads,bare_ground,
@@ -842,6 +842,25 @@ if custom:
         if not reviewed_bed.is_empty:
             remaining=remaining.difference(reviewed_bed)
             lawn=lawn.difference(reviewed_bed)
+    if not reviewed_bed.is_empty:
+        seam_protected = (reviewed_bed, protected_ground, surveys.hard,
+                          walk_surface, basins, water, surface_roads)
+        remaining, lawn_join = galleria_lawn_join(ways, ORIGIN, SCALE, lawn, remaining, seam_protected)
+        # Close the 5 mm finish step with a vertical turf face. The foot is
+        # embedded in soil; its footprint adds no walkable or coplanar surface.
+        seen = set()
+        for edge in pieces(lawn_join, "LineString"):
+            for patch in ground.patches(edge):
+                for line in pieces(patch, "LineString"):
+                    for a,b in zip(line.coords, list(line.coords)[1:]):
+                        key = tuple(sorted((a,b)))
+                        if key in seen or math.dist(a,b) < .0001:
+                            continue
+                        seen.add(key)
+                        coords = [point(a,.120),point(b,.120),point(b,.112),point(a,.112)]
+                        uv = [a,b,b,a]
+                        face(group("Gardens", a, False), coords+coords, uv+uv,
+                             rgb("76994f"), 6, [0,1,2,0,2,3,6,5,4,7,6,4])
     for geom,layer,tone,mode in [(woodland,"Woodland ground","687249",0),(shrubs,"Shrub beds","65824b",0),(coast,"Coastal ground","c5b995",0),(lots,"Paved lots","797b78",4),(remaining,"Unclassified ground","978e77",0)]:
         for p in pieces(geom,"Polygon"):flat(layer,p,.115,rgb(tone),mode,True)
     pavement=(pavement.intersection(walk_surface).difference(building_union).difference(surveys.hard)
@@ -1005,6 +1024,7 @@ parcel_records={}
 part_records={}
 foundation_fronts=[]
 foundation_entry_footprints=[]
+walkup_plaques={}
 architecture={}
 window_tiles=collections.defaultdict(collections.Counter)
 from dutch_buildings import Survey as DutchSurvey
@@ -1148,6 +1168,8 @@ def step_blocked(pad):
             any(len(index.query(pad,predicate="intersects"))
                 for index in (frontages.solids,access_barriers,porch_index,garage_index)))
 
+# Both authored frontage fitters read the same finished walking surfaces.
+street_walk=None
 for building_index,(key,t,p) in enumerate(buildings):
     if building_index%max(1,len(buildings)//8)==0:
         stage(56+int(16*building_index/max(1,len(buildings))),f"Modelling buildings · {building_index+1} of {len(buildings)}")
@@ -2171,12 +2193,36 @@ for building_index,(key,t,p) in enumerate(buildings):
             or key in captioned_fronts or key in arcade_plans or shop_grades or cafe_fronts
             or any(entrances.values()))):
         from east_church_frontage import build as schley_frontage, keep_adjacent_frontage
-        street_walk=pavement.union(surveys.paths.intersection(survey_surfaces))
+        if street_walk is None:
+            street_walk=pavement.union(surveys.paths.intersection(survey_surfaces))
         authored_frontages,authored=schley_frontage(identity,t,p,edges,ORIGIN,SCALE,wall_top,structure_ground,
             ground.height,street_walk,step_blocked,group,absolute_face,foundation_entry_footprints)
         if authored:
             record["authoredFrontage"]=authored
             authored_stock_face=keep_adjacent_frontage(authored_frontages)
+    elif (frontage_index and use=="yes" and plan.get("construction")=="unclassified"
+            and not (typology or small_house or landmark or custom_house or sampled or house_roof
+                or contained or schedule or planned_rows or observed_faces or face_finishes
+                or reference_models.get(key) or key in captioned_fronts or key in arcade_plans
+                or shop_grades or cafe_fronts or any(entrances.values()))
+            and all(t.get(tag)!="no" for tag in ("building:windows","windows"))):
+        match=frontage_index.documented_opening_face(key,t,edges)
+        if match and "walkup" in match[1]:
+            from paired_walkup import build as build_paired_walkup
+            edge,evidence=match
+            if street_walk is None:
+                street_walk=pavement.union(surveys.paths.intersection(survey_surfaces))
+            allow_door=all(t.get(tag)!="no" for tag in ("entrance","doors","building:doors"))
+            detail=build_paired_walkup(edge,wall_top,structure_ground,evidence,ground.height,
+                street_walk,step_blocked,group,absolute_face,foundation_entry_footprints,nav_solids,
+                allow_door=allow_door)
+            if detail:
+                # A collapsed remainder keeps the original mass, roof and all
+                # other walls, with this elevation supplied by the observed kit.
+                authored_frontages={edge:(edge[0],edge[0])}
+                planned_rows.add(edge)
+                record["observedWalkup"]=detail
+                walkup_plaques[key]=detail["plaque"]
     if small_house:
         if shape_edge:
             nav_solids.append(p)
@@ -2477,7 +2523,7 @@ for building_index,(key,t,p) in enumerate(buildings):
             and not (landmark or contained or schedule or reference_models.get(key) or key in arcade_plans)
             and all(t.get(tag)!="no" for tag in ("building:windows","windows"))):
         match=frontage_index.documented_opening_face(key,t,edges)
-        if match:
+        if match and "walkup" not in match[1]:
             edge,evidence=match
             if (edge not in reserved_fronts and edge not in documented_upper and edge not in observed_faces
                     and edge not in face_finishes and not entrances.get(edge)):
@@ -3380,7 +3426,8 @@ data["referenceFacades"]=sum(map(len,reference_models.values()))+sum("captionedU
 if frontage_index:data["historicFacadeCoverage"]=frontage_index.coverage+(preservation.coverage if preservation else [])
 if custom or photo_bounds:photos.save(source if custom else RES,data["referenceFacades"])
 from building_fronts import bake as bake_fronts
-data["buildings"],data["plaques"]=bake_fronts(ROOT,RES,city,ORIGIN,SCALE,buildings,road_query,data["places"],PLAY,ground,data["shopSigns"],source)
+data["buildings"],data["plaques"]=bake_fronts(ROOT,RES,city,ORIGIN,SCALE,buildings,road_query,data["places"],PLAY,ground,
+    data["shopSigns"],source,frontage_plaques=walkup_plaques)
 for building in data["buildings"]:
     if building["osm"] in architecture:building["architecture"]=architecture[building["osm"]]
     facts=survey.matched.get(building["osm"])
@@ -3473,7 +3520,7 @@ data["vegetation"]=plant(
     local.canopy,foundation_fronts,regional=regional_planting,walks=planting_walks,scrub=shrubs,
     entrance_footprints=foundation_entry_footprints,overhanging=chesapeake.overhanging,hedge_lines=hedge_lines,
     surveyed_canopy=planting_canopy,activity_surfaces=planting_activity_surfaces,reviewed_catalog=regional_catalog,
-    cape_canopy=cape.canopy,motorway=motorway if custom else None,tree_road_surface=tree_road_surface,
+    reviewed_bed=reviewed_bed if custom else None,cape_canopy=cape.canopy,motorway=motorway if custom else None,tree_road_surface=tree_road_surface,
     progress=stage if custom else None,report_detail=progress_detail if custom else None)
 data["treeLocations"]=tree_locations
 if custom:data["regionalAssetCatalog"]=regional_catalog.receipt()

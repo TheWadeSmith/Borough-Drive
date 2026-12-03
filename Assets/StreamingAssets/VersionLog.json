@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.30",
+      "title": "East Patrick walkups and Galleria planting",
+      "notes": [
+        "At 331 and 333 East Patrick Street, the houses have distinct painted and exposed brick fronts, arched windows and raised entrances on opposite sides. At 200 East Church Street, the brick follows the window and door recesses when seen from an angle.",
+        "Low plants grow in small groups on the mulched bed near Galleria Fountain. The gravel bench approach stays clear. The lawn edge near the benches meets the surrounding ground.",
+        "Repeat Create Area renders can reuse surveyed pavement boundaries from the local cache. Materials, ground heights and collision geometry still come from the current render."
+      ]
+    },
+    {
       "version": "1.23.29",
       "title": "Frederick street fronts and faster map geometry",
       "notes": [

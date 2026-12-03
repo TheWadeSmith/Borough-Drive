@@ -29,5 +29,119 @@
       [0.55, 1.06, 0.77, 2.23, "plate"]
     ],
     "door": [0.855, 0.87]
+  },
+  {
+    "way": "461237440",
+    "street": "East Patrick Street",
+    "span": 4.429,
+    "normal": [
+      0.0,
+      -1.0
+    ],
+    "source": "https://dellresidential.com/home/331-e-patrick-st-frederick-md-21701-d18dae28",
+    "basis": "The photographed grey-painted west house begins at the gap after 327 and ends at the shared wall with 333.",
+    "walkup": {
+      "door": 0.205,
+      "largeWindow": 0.725,
+      "upperWindows": [
+        0.225,
+        0.73
+      ],
+      "plaque": 0.403,
+      "wall": [
+        172,
+        171,
+        164,
+        99
+      ],
+      "arch": [
+        224,
+        219,
+        204,
+        0
+      ],
+      "sash": [
+        220,
+        216,
+        200,
+        0
+      ],
+      "doorPaint": [
+        43,
+        99,
+        126,
+        0
+      ],
+      "cornice": [
+        210,
+        207,
+        193,
+        0
+      ],
+      "step": [
+        190,
+        185,
+        174,
+        5
+      ],
+      "rail": false
+    }
+  },
+  {
+    "way": "461237441",
+    "street": "East Patrick Street",
+    "span": 4.8,
+    "normal": [
+      0.0,
+      -1.0
+    ],
+    "source": "https://dellresidential.com/home/331-e-patrick-st-frederick-md-21701-d18dae28",
+    "basis": "The photographed exposed-brick east house lies between 331 and the distinct 335 siding frontage.",
+    "walkup": {
+      "door": 0.795,
+      "largeWindow": 0.308,
+      "upperWindows": [
+        0.265,
+        0.768
+      ],
+      "plaque": 0.614,
+      "wall": [
+        164,
+        95,
+        65,
+        67
+      ],
+      "arch": [
+        114,
+        60,
+        49,
+        99
+      ],
+      "sash": [
+        65,
+        70,
+        60,
+        0
+      ],
+      "doorPaint": [
+        191,
+        180,
+        159,
+        0
+      ],
+      "cornice": [
+        60,
+        63,
+        52,
+        0
+      ],
+      "step": [
+        125,
+        56,
+        48,
+        99
+      ],
+      "rail": true
+    }
   }
 ]

@@ -43,7 +43,8 @@ def opening(kit, left, right, sill, head, top, spec, palette):
         for x in (left-.08,right+.08):
             box(x-.075,x+.075,spring-.105,spring+.035,.18,.42,trim)
     box(left,right,spring-.045,spring+.015,.07,.145,sash)
-    box(left-.07,right+.07,sill-.075,sill,.09,.33,trim)
+    if spec.get("sillTrim",True):
+        box(left-.07,right+.07,sill-.075,sill,.09,.33,trim)
     divisions = spec.get("lights", 1)
     for i in range(1, divisions):
         u = left+(right-left)*i/divisions

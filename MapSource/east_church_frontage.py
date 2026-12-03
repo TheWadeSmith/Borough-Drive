@@ -92,21 +92,24 @@ def _stairs(edge, center, datum, ground, walk, blocked):
     return (left,right,pavement,sill)
 
 
-def _reveal(kit, l, b, r, t):
-    back = -.17
+def _reveal(kit, l, b, r, t, frame_depth):
+    # Seat the reveal just behind the opaque frame or leaf.
+    back = frame_depth-.01
     for pts in (
         ((l,b,back),(l,t,back),(l,t,0),(l,b,0)),
         ((r,b,0),(r,t,0),(r,t,back),(r,b,back)),
         ((l,t,0),(l,t,back),(r,t,back),(r,t,0)),
         ((l,b,back),(l,b,0),(r,b,0),(r,b,back)),
     ):
-        kit.surface(pts,_PAINTED_BRICK)
+        # These are the inward faces of a hole in the masonry.
+        kit.surface(pts[::-1],_PAINTED_BRICK)
 
 
 def _window(kit, bounds, shutter):
     l,b,r,t = bounds
-    _reveal(kit,l,b,r,t)
-    kit.block(l,r,b,t,-.185,-.16,_TRIM)
+    frame_depth=-.16
+    _reveal(kit,l,b,r,t,frame_depth)
+    kit.block(l,r,b,t,-.185,frame_depth,_TRIM)
     kit.block(l+.075,r-.075,b+.075,t-.075,-.155,-.14,_GLASS)
     rail=(b+t)*.5
     kit.block(l+.075,r-.075,rail-.025,rail+.025,-.135,-.115,_TRIM)
@@ -124,10 +127,11 @@ def _window(kit, bounds, shutter):
 
 def _entry(kit, bound, stairs, absolute_face, group):
     l,b,r,t = bound
-    _reveal(kit,l,b,r,t)
+    leaf_depth=-.178
+    _reveal(kit,l,b,r,t,leaf_depth)
     transom_base=t-.41
-    kit.block(l,r,b,transom_base,-.205,-.178,_DARK)
-    kit.block(l,r,transom_base,t,-.205,-.178,_TRIM)
+    kit.block(l,r,b,transom_base,-.205,leaf_depth,_DARK)
+    kit.block(l,r,transom_base,t,-.205,leaf_depth,_TRIM)
     kit.block(l+.08,r-.08,transom_base+.06,t-.09,-.171,-.156,_GLASS)
     kit.collision=False
     for x,y in ((l-.15,l+.03),(r-.03,r+.15)):
