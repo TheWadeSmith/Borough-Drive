@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "1.23.26",
+      "title": "Create Area progress and street cleanup",
+      "notes": [
+        "Create Area has a Show details view for worker progress and reports more of the active terrain, building and street work. Aerial ground tracing avoids some repeated processing. Fixed a rerender crash when a clipped sidewalk contained both pavement and edge fragments.",
+        "Generated downtown streets gain more continuous curb and sidewalk edges, supported doors and windows on narrow attached buildings, and storefronts fitted to their sidewalk grade.",
+        "Newly generated areas use better supported roof heights, smoother approaches to mapped footbridges, documented gravel parking finishes and paved approaches around mapped fountains.",
+        "Mapped solar parking canopies keep their supports clear of vehicle aisles. Patrol vehicles can recover from some collisions and resume a pursuit on a supported road.",
+        "Use Re-render on an older saved area to regenerate its streets and buildings."
+      ]
+    },
+    {
       "version": "1.23.25",
       "title": "Downtown map rendering and saved-area progress",
       "notes": [

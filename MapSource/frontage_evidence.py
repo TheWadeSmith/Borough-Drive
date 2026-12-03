@@ -49,7 +49,7 @@ class FrontageIndex:
                 if max(nums)-min(nums)>80:continue
                 for n in range(min(nums),max(nums)+1,2 if min(nums)%2==max(nums)%2 else 1):
                     numbers[n,street_key(row["street"])].append(row)
-        if not numbers:return
+        self.address_streets=defaultdict(set)
         matches=defaultdict(dict)
         self.by_key={row[0]:row for row in buildings}
         def remember(key,number,street):
@@ -59,18 +59,29 @@ class FrontageIndex:
                     matches[(row["source"],row["street"],tuple(row["numbers"]))][key]=row
         for key,t,p in buildings:
             remember(key,t.get("addr:housenumber",""),t.get("addr:street",""))
-        def point_address(x,z,number,street):
-            pt=Point(x,z)
-            ids=[i for i in self.solids.query(pt,predicate="dwithin",distance=.5)
-                 if buildings[i][1].get("building") not in ("roof","shed","garage")]
-            if len(ids)==1:remember(buildings[ids[0]][0],number,street)
-        for place in places:
-            m=re.match(r"^(\d+(?:-\d+)?)\s+(.+)$",place.get("address",""))
-            if m:point_address(place["x"],place["z"],*m.groups())
+        def historical_candidates(ids):
+            return [i for i in ids if buildings[i][1].get("building") not in ("roof","shed","garage")]
+
+        if numbers:
+            for place in places:
+                m=re.match(r"^(\d+(?:-\d+)?)\s+(.+)$",place.get("address",""))
+                if m:
+                    ids=historical_candidates(self.solids.query(Point(place["x"],place["z"]),
+                                                                  predicate="dwithin",distance=.5))
+                    if len(ids)==1:remember(buildings[ids[0]][0],*m.groups())
         path=source/(city+"-addresses.json.gz")
         if path.exists():
             for _,n,st,x,z in json.loads(gzip.decompress(path.read_bytes()))["records"]:
-                point_address((x-origin[0])*scale[0],(z-origin[1])*scale[1],str(n),st)
+                pt=Point((x-origin[0])*scale[0],(z-origin[1])*scale[1])
+                ids=self.solids.query(pt,predicate="dwithin",distance=.5)
+                if numbers:
+                    historic_ids=historical_candidates(ids)
+                    if len(historic_ids)==1:remember(buildings[historic_ids[0]][0],str(n),st)
+                if n and st:
+                    close=[i for i in ids if self.solids.geometries[i].distance(pt)<=.40]
+                    if len(close)==1:
+                        self.address_streets[buildings[close[0]][0]].add(street_key(st))
+        if not numbers:return
         # A historical range covering several modern polygons cannot safely assign a
         # whole-building bay count to each. Keep the material as neighbourhood evidence.
         for owners in matches.values():
@@ -103,6 +114,24 @@ class FrontageIndex:
             if len(self.solids.query(ray,predicate="intersects")):continue
             options.append((distance/cosine,name))
         return min(options)[1] if options else ""
+    def addressed_row_front(self,key,tags,polygon,edges):
+        """Find one address-backed street entrance on a narrow attached footprint."""
+        streets=self.address_streets.get(key,set())
+        if tags.get("addr:housenumber") and tags.get("addr:street"):
+            streets=streets | {street_key(tags["addr:street"])}
+        if len(streets)!=1 or not 35<=polygon.area<=245:
+            return None
+        boundary=polygon.boundary
+        if not any(not neighbor.equals(polygon) and
+                   boundary.intersection(neighbor.boundary.buffer(.18)).length>4.8
+                   for index in self.solids.query(polygon,predicate="dwithin",distance=.20)
+                   for neighbor in (self.solids.geometries[index],)):
+            return None
+        choices=[edge for edge,status in edges.items() if status==(True,False)
+                 and 3.6<=math.dist(*edge)<=8.5
+                 and street_key(self.facing(edge)) in streets]
+        return choices[0] if len(choices)==1 else None
+
     def select(self,key,edges):
         by_street=defaultdict(list)
         for edge,(front,party) in edges.items():

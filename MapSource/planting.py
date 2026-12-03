@@ -133,7 +133,7 @@ def bark_stem(footprint,lo,hi,group,face,collision):
     return Polygon([(a,b) for a,_,b in rings[-1]])
 
 
-def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=(),reviewed_catalog=None,cape_canopy=(),motorway=None,tree_road_surface=None):
+def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,buildings,water,green,group,face,solid,number,state=None,survey_trees=(),ground=None,locations=None,trunk_solids=None,photo=None,surface=None,street_trees=(),pedestrian_clearance=None,woodland=None,climate="",municipal_crowns=(),foundations=(),regional=False,walks=None,scrub=None,entrance_footprints=(),overhanging=None,hedge_lines=None,surveyed_canopy=None,activity_surfaces=(),reviewed_catalog=None,cape_canopy=(),motorway=None,tree_road_surface=None,*,progress=None,report_detail=None):
     rng=random.Random(12963)
     records=Counter()
     from reviewed_art import tree_detail, emit_branches
@@ -141,6 +141,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     planting_details={}
     from surveyed_foliage import Heights
     heights=Heights(source/'vegetation-returns.npz',origin,scale)
+    if report_detail:report_detail("Combining sidewalks, crossings and building entrances")
     reserved=list(entrance_footprints)
     if walks is not None:
         reserved.append(walks.buffer(.35))
@@ -154,6 +155,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
     clear_activity=unary_union(activity_surfaces)
     activity=prep(clear_activity)
     tree_road=prep(roads if tree_road_surface is None else tree_road_surface)
+    if report_detail:report_detail("Checking planting setbacks from roads, buildings, paths and parking")
     paths=[]
     for t,refs in ways.values():
         if t.get("highway") not in ("footway","pedestrian","cycleway","path","steps"):continue
@@ -314,6 +316,8 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
 
     tagged_nodes=sorted(node_tags.items()) if regional else node_tags.items()
     displaced=[]
+    if progress:progress(81,"Placing trees and other vegetation")
+    if report_detail:report_detail(f"Checking {len(tagged_nodes)} mapped and inventoried vegetation points")
     for n,t in tagged_nodes:
         if t.get("natural")!="tree" or n not in nodes:continue
         x,z=nodes[n]
@@ -495,6 +499,7 @@ def bake(source,city,origin,scale,view,nodes,node_tags,ways,polygons,roads,build
                             dx,dz=.12*math.cos(ang),.12*math.sin(ang)
                             face(batch,[(q.x+dx,.38,q.y+dz),(q.x+dx*1.5-dz*.4,.46,q.y+dz*1.5+dx*.4),(q.x+dx*1.7,.46,q.y+dz*1.7),(q.x+dx*1.5+dz*.4,.46,q.y+dz*1.5-dx*.4)],[(0,0),(0,1),(1,1),(1,0)],tone,0,[0,2,1,0,3,2,0,1,2,0,2,3])
                         records["floweringClumps"]+=1
+    if report_detail:report_detail("Fitting vegetation to woodland and open ground")
     if woodland is not None and not woodland.is_empty:
         if regional:
             for patch in getattr(woodland,"geoms",(woodland,)):

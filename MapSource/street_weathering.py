@@ -68,11 +68,16 @@ def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_
     walk=safe.difference(roads).buffer(-.40)
     if litter_space is not None:
         walk = walk.intersection(litter_space)
+    # A clipped walk can contain line and point contacts as well as walkable area.
+    # Shapely only provides a boundary after the surface is polygonal.
+    if walk.geom_type not in ("Polygon", "MultiPolygon"):
+        walk = walk.buffer(0)
+    walk_edge = walk.boundary
     for geom in (walk,roads,green,paths,paved):shapely.prepare(geom)
 
     def item(x,z,kind):
         if not shapely.contains_xy(walk,x,z):return
-        if kind in ("leaf piles","cups") and walk.boundary.distance(Point(x,z)) < .18:return
+        if kind in ("leaf piles","cups") and walk_edge.distance(Point(x,z)) < .18:return
         y=(.12 if litter_space is not None else .152 if shapely.contains_xy(paved,x,z) else .14 if shapely.contains_xy(paths,x,z) else .12)+.007
         draw_item(x,y,z,kind,rng,group,face)
         counts[kind]+=1

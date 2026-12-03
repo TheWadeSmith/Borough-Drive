@@ -28,6 +28,24 @@ FINISHES = {
 FINISH_TONES = {SHINGLE:(85,88,89),MEMBRANE:(89,90,88),METAL:(127,135,137),TILE:(151,94,71),
                 CONCRETE:(153,150,141),SHAKE:(126,112,94),THATCH:(146,130,91),GLASS:(116,141,147),6:(95,122,79)}
 
+def documented_rise(tags,number):
+    """Roof height is a rise above the eaves, not height above the ground."""
+    if tags.get("roof:shape")=="flat":return 0.
+    return max(0.,number(tags.get("roof:height"),number(tags.get("roof:levels"),0)*2.65))
+
+def level_based_top(tags,number,pitch=3.45):
+    """OSM building:levels excludes any attic storeys in roof:levels."""
+    rise=documented_rise(tags,number)
+    recorded_eave=number(tags.get("roof:min_height"),0)
+    if recorded_eave>0 and rise>0:return recorded_eave+rise
+    eave=number(tags.get("building:levels"),0)*pitch
+    if eave<=0:return 0.
+    if not rise and tags.get("roof:shape") in SHAPES:
+        # Invert the standard eave deduction so an inferred pitch still leaves
+        # the full estimated above-ground floors below it.
+        rise=min(3.2,eave*.23/.77)
+    return eave+rise
+
 def roof_finish(tags,pitched=False):
     material=tags.get("roof:material","").strip().lower().replace(" ","_")
     for code,names in FINISHES.items():

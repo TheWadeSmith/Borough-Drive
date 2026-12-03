@@ -23,9 +23,9 @@ from shapely import constrained_delaunay_triangles,make_valid,union_all,differen
 from shapely.geometry import LineString, Point, Polygon, MultiPolygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
-from area_progress import activity, stage
+from area_progress import activity, detail, stage
 from street_markings import dividers
-from town_surface_details import FINISH_TAG, BROOM_SUFFIX, CAST_SUFFIX, connected_parking_aprons, paint_wear, bake_walk_details, concrete_kerbs, concrete_kerb_fit
+from town_surface_details import FINISH_TAG, BROOM_SUFFIX, CAST_SUFFIX, GRAVEL_SUFFIX, connected_parking_aprons, paint_wear, bake_walk_details, concrete_kerbs, concrete_kerb_fit
 from elevation import Ground,RELIEF_SCALE
 from street_objects import category,owns_footprint,bake as bake_street_objects
 import mapped_utilities
@@ -78,6 +78,7 @@ def pieces(geom, kind):
         return [geom]
     return [p for g in getattr(geom,"geoms",[]) for p in pieces(g,kind)]
 def number(val, default):
+    if isinstance(val,(int,float)):return float(val) if math.isfinite(val) else default
     match = re.match(r"\s*(\d+(?:\.\d+)?)", val or "")
     if not match:
         return default
@@ -168,7 +169,7 @@ graded.update(("Road edge finish","Shoulder markings"))
 graded.update("District finish "+kind for kind in ("earth","boardwalk","gravel"))
 def flat(layer,p,y,color,mode=0,collision=True,cut=True,down=False,*,uv_axes=None):
     if p.is_empty or p.area<.002: return
-    base_layer=layer.removesuffix(BROOM_SUFFIX).removesuffix(CAST_SUFFIX)
+    base_layer=layer.removesuffix(BROOM_SUFFIX).removesuffix(CAST_SUFFIX).removesuffix(GRAVEL_SUFFIX)
     if cut and base_layer in graded:
         if not transit_cut.is_empty and not p.disjoint(transit_cut):
             p=p.difference(transit_cut)
@@ -185,7 +186,8 @@ def flat(layer,p,y,color,mode=0,collision=True,cut=True,down=False,*,uv_axes=Non
     face(group(layer,p.centroid.coords[0],collision),[point(v,y(*v) if absolute else y) for v in xy],uvs,color,mode,faces.tolist(),world_space=absolute)
 from wall_surfaces import BRICK_LAYERS, plain_brick, wall_uv
 
-def sides(layer,p,lo,hi,color,mode,collision=True,facade=None,*,recess_edges=()):
+def sides(layer,p,lo,hi,color,mode,collision=True,facade=None,*,recess_edges=(),
+          shop_recesses=None,upper_shop_wall=False):
     p=orient(p,sign=1.)
     if layer in ("Granite curbs","Creek parapets","District edge","Road closed","Walls","Buildings"):
         p=p.segmentize(4) if layer!="Buildings" else p
@@ -201,19 +203,29 @@ def sides(layer,p,lo,hi,color,mode,collision=True,facade=None,*,recess_edges=())
             wall_mode=mode
             v_lo,v_hi=lo,hi
             bottom=lo
+            shop=shop_recesses.get((a,b)) if shop_recesses else None
+            stock_recess=False
             if facade is not None:
                 edges,retail,floors,bay_width,landmark=facade
                 front,party=edges.get((a,b),(False,False))
-                if ((front and length>=3 and hi>=3.2 or (a,b) in recess_edges)
-                        and landmark not in ("citizens","square","jeweler","acnb","exchange","delmonico","tower","treasury","inn","pavilion","criterion")):
-                    # A solid recessed back wall closes the shell behind the 3D shop/lobby bays.
-                    cap=min(hi-.18,6.2 if landmark=="indigo" else 5.35 if landmark=="hanover" else 4.3 if landmark=="express" else 3.68)
-                    nx,nz=(b[1]-a[1])/length,(a[0]-b[0])/length
-                    recess=1.10 if retail else .36
-                    rear=lambda v:(v[0]-nx*recess,v[1]-nz*recess)
+                stock_recess=((front and length>=3 and hi>=3.2 or (a,b) in recess_edges)
+                    and landmark not in ("citizens","square","jeweler","acnb","exchange","delmonico","tower","treasury","inn","pavilion","criterion"))
+            if shop or stock_recess:
+                # The lower owning shell closes the shop pocket, even when its
+                # head belongs to the coincident upper part's street wall.
+                cap=shop.recess_head if shop else min(hi-.18,6.2 if landmark=="indigo" else 5.35 if landmark=="hanover" else 4.3 if landmark=="express" else 3.68)
+                nx,nz=(b[1]-a[1])/length,(a[0]-b[0])/length
+                recess=RETAIL_RECESS_DEPTH if shop or retail else .36
+                rear=lambda v:(v[0]-nx*recess,v[1]-nz*recess)
+                if not upper_shop_wall:
                     face(g,[point(rear(a),lo),point(rear(a),cap),point(rear(b),cap),point(rear(b),lo)],[(0,0),(0,cap),(length,cap),(length,0)],(73,70,61),0,[0,1,2,0,2,3])
-                    face(g,[point(a,cap),point(rear(a),cap),point(rear(b),cap),point(b,cap)],[(0,0),(0,.36),(length,.36),(length,0)],(153,151,141),0,[0,1,2,0,2,3])
-                    bottom=v_lo=cap
+                if lo<=cap<hi:
+                    soffit=[point(a,cap),point(rear(a),cap),point(rear(b),cap),point(b,cap)]
+                    face(g,soffit,[(0,0),(0,recess if shop else .36),(length,recess if shop else .36),(length,0)],
+                         (153,151,141),0,[0,2,1,0,3,2] if shop else [0,1,2,0,2,3])
+                bottom=v_lo=max(lo,cap)
+                if bottom>=hi:continue
+            if facade is not None:
                 if party or landmark in ("citizens","square","pavilion","criterion") and front:
                     wall_mode=64+mode
                 elif not retail or not front:
@@ -235,15 +247,23 @@ def sides(layer,p,lo,hi,color,mode,collision=True,facade=None,*,recess_edges=())
                 phase=custom and ordinary_shell and wall_mode in (67,79) and not (facade and landmark)
                 uv=wall_uv(vertices,(a,b)) if phase else [(0,v_lo),(0,v_hi),(width,v_hi),(width,v_lo)]
                 face(g,vertices,uv,color,wall_mode,[0,1,2,0,2,3])
-def solid(layer,p,lo,hi,color,mode=0,roof=None,collision=True,facade=None,roof_mode=0,wall_layer=None,*,recess_edges=()):
+def solid(layer,p,lo,hi,color,mode=0,roof=None,collision=True,facade=None,roof_mode=0,wall_layer=None,*,recess_edges=(),
+          shop_recesses=None,upper_shop_wall=False):
     if collision and lo<1.9 and hi>.34:nav_solids.append(p)
     top=p
     if layer=="Tree trunks" and wall_layer=="District finish bark":
         from planting import bark_stem
         top=bark_stem(p,lo,hi,group,face,collision)
     else:
-        sides(wall_layer or layer,p,lo,hi,color,mode,collision,facade,recess_edges=recess_edges)
-    flat(layer,top,hi,roof or color,roof_mode,collision)
+        sides(wall_layer or layer,p,lo,hi,color,mode,collision,facade,recess_edges=recess_edges,
+              shop_recesses=shop_recesses,upper_shop_wall=upper_shop_wall)
+        if shop_recesses and not upper_shop_wall:
+            # Keep the part roof. Cut only the intermediate base cap through
+            # the recessed display pocket so it cannot bisect windows or doors.
+            for shop in shop_recesses.values():
+                if shop.recess_head>hi:
+                    top=top.difference(shop.roof_cut)
+    for surface in pieces(top,"Polygon"):flat(layer,surface,hi,roof or color,roof_mode,collision)
 def strip(layer,line,width,lo,hi,color,mode=0):
     for p in pieces(line.buffer(width/2,cap_style=2,join_style=2).intersection(VIEW),"Polygon"):
         solid(layer,p,lo,hi,color,mode)
@@ -341,7 +361,7 @@ from cape_planimetrics import Survey as CapeSurvey
 cape=CapeSurvey(source,ORIGIN,SCALE,VIEW)
 from residential_pavement import Pavement
 lot_pavement=Pavement(source,ORIGIN,SCALE,VIEW,bool(custom))
-from mapped_ground import GroundSurfaces,draw_surfaces,frontage_hardscape,lawn_margins
+from mapped_ground import GroundSurfaces,draw_surfaces,frontage_hardscape,lawn_margins,fountain_apron
 from park_trails import pedestrian_openings
 gate_widths = pedestrian_openings(ways,nodes,node_tags) if custom else {}
 surveys=GroundSurfaces(cape,lot_pavement,all_polys if custom else (),ways if custom else {},nodes,VIEW,roads,gate_widths)
@@ -407,6 +427,9 @@ base_asphalt=floor.difference(flat_concrete.union(bank))
 for surface,finish in ((base_asphalt,ASPHALT_ROAD),(flat_concrete,CONCRETE_ROAD),(bank,((151,142,119),0))):
     for part in pieces(surface,"Polygon"):
         flat("Road bed",part,-.025,*finish)
+from walking_bridges import road_sidewalks
+matched_sidewalks,sidewalk_openings=road_sidewalks(ways,nodes,decks) if custom else ({},{})
+bridge_sidewalks={key:decks[road] for key,road in matched_sidewalks.items()}
 for key,deck in road_profiles.items():
     layer="Road bed (graded approach)" if deck.kind=="ground" else "Road bed (deck)"
     concrete=concrete_road(ways[key][0])
@@ -427,6 +450,8 @@ for key,deck in road_profiles.items():
     shoulders=carriageways.shoulders.get(key,(0.,0.))
     for side,shoulder in zip((1,-1),shoulders):
         edge=deck.line.offset_curve(side*(deck.width*.5+shoulder)).intersection(VIEW)
+        if key in sidewalk_openings:
+            edge=edge.difference(sidewalk_openings[key])
         for segment in pieces(edge,"LineString"):
             coords=list(segment.segmentize(2).coords)
             for a,b in zip(coords,coords[1:]):
@@ -597,6 +622,7 @@ if custom:
     entry_walks=entrance_links(nodes,node_tags,mapped_sidewalk.union(surveys.paths),building_union,surface_roads,water,ground.height)
     mapped_sidewalk=mapped_sidewalk.union(entry_walks)
 if custom:stage(52,"Fitting sidewalks and paved surfaces")
+if custom:detail("Combining mapped sidewalks, paths and surveyed surfaces")
 mapped_walks=unary_union([mapped_sidewalk,*paving[5],*paving[11],*paving[12],paths,surveys.paths])
 block_planting=unary_union([surface_roads,water,building_union,hard_cover,lot_pavement.surface,mapped_walks,state_cover.hard,state_cover.bare,state_cover.wet])
 mapped_grass=unary_union([p for _,t,p in all_polys if number(t.get("layer"),0)==0 and
@@ -619,6 +645,7 @@ if regional_planting in ("new england","atlantic south"):
 mapped_woods=unary_union([mapped_woods,broad_woods.intersection(VIEW),chesapeake.woodland])
 mapped_scrub=unary_union([mapped_scrub,broad_shrub.intersection(VIEW),chesapeake.scrub])
 if custom and ground_photo.rgb is not None:
+    stage(52,"Tracing pavement and vegetation from imagery")
     # A fine orthophoto can resolve pedestrian surfaces around mapped centerlines.
     # Explicit surveyed or mapped footprints have priority over the reference image.
     corridors=[]
@@ -657,6 +684,7 @@ lawn=green
 lawn_infill=Polygon()
 pavement=sidewalk.difference(lawn)
 if custom:
+    stage(52,"Separating sidewalks, parking and natural ground")
     # Unmapped yards and shores are not evidence of a concrete sidewalk.
     known_paving=unary_union([lot_pavement.surface,*[p for _,t,p in all_polys if t.get("surface") in ("asphalt","paved","concrete","paving_stones","cobblestone","sett")]])
     aisle_corridor=unary_union([line.buffer(width*.5+5.4) for _,tags,line,width,_ in road_query if tags.get("service")=="parking_aisle"])
@@ -703,10 +731,19 @@ if custom:
     shrubs=habitat(state_cover.scrub,mapped_scrub,cape.shrub_beds)
     woodland=from_grid_overlay(difference(habitat(state_cover.forest,mapped_woods),shrubs,grid_size=.025))
     remaining=from_grid_overlay(difference(remaining,polygonal(unary_union([woodland,shrubs])),grid_size=.025))
-    # Surveyed footways and carriageways often have separate digitised edges.
-    # Join sub-metre gaps only where mapped pedestrian hardscape meets the road.
-    if not surveys.paths.is_empty and not remaining.is_empty:
-        seams=polygonal(remaining.intersection(surveys.paths.buffer(.95)).intersection(surface_roads.buffer(1.05)).difference(protected_ground))
+    detail("Checking sidewalks and road crossings")
+    # Restore narrow continuity in existing street walks before the ground slabs are drawn.
+    if not remaining.is_empty:
+        from neighborhood_walks import sidewalk_seams
+        from grade_separation import ground_road_surface
+        walk_roads=ground_road_surface(surface_roads,on_ground,decks)
+        driveway_clear=unary_union([*lot_pavement.driveways,*(geom for (kind,_),geom in surveys.surfaces.items()
+                                        if kind=="Driveway")])
+        curb_support=union_all([walk_surface,*(geom for (kind,_),geom in surveys.surfaces.items()
+                                              if kind=="Sidewalk")],grid_size=.025)
+        seams=remaining.intersection(surveys.paths.buffer(.95)).intersection(surface_roads.buffer(1.05)).difference(protected_ground)
+        joined_walks=sidewalk_seams(walk_roads,curb_support,remaining.difference(protected_ground.union(driveway_clear)))
+        seams=polygonal(union_all([seams,joined_walks],grid_size=.025))
         crossing_strips=[]
         for node,marker in node_tags.items():
             if marker.get("highway")!="crossing" or node not in road_nodes:continue
@@ -720,7 +757,7 @@ if custom:
             reach=width/2+4
             x=(a.y-b.y)*reach/length;z=(b.x-a.x)*reach/length
             crossing_strips.append(LineString([(q.x-x,q.y-z),(q.x+x,q.y+z)]).buffer(1.65,cap_style=2))
-        if crossing_strips:
+        if crossing_strips and not surveys.paths.is_empty:
             # Carry each dropped kerb to the road across short unclassified margins.
             # Stop at surveyed surfaces and retain classified gardens, shore and wet ground.
             links=remaining.intersection(union_all(crossing_strips,grid_size=.025))
@@ -745,18 +782,26 @@ if custom:
                           if t.get("leisure") in ("park","recreation_ground") and not t.get("surface")
                           and t.get("layer","0") in ("","0")],grid_size=.025)
     bare_ground=union_all([p for _,t,p in all_polys
-         if t.get("surface") in ("dirt","earth","ground","sand","gravel","fine_gravel","rubber","woodchips","mulch")
+         if t.get("surface") in ("dirt","earth","ground","sand","gravel","fine_gravel","rubber","woodchips","mulch","compacted","unpaved","clay")
          or t.get("landuse")=="flowerbed" or t.get("leisure")=="garden"
          or t.get("natural") in ("bare_rock","scree","sand","beach")
          or t.get("leisure")=="playground"],grid_size=.025)
+    basins=union_all([p for _,t,p in all_polys if t.get("amenity")=="fountain"
+                      and t.get("layer","0") in ("","0")],grid_size=.025)
     protected_lawn=union_all([protected_ground,mapped_woods,mapped_scrub,chesapeake.overhanging,
-                              bare_ground,surveys.hard,water.buffer(.22)],grid_size=.025)
+                              bare_ground,basins,surveys.hard,water.buffer(.22)],grid_size=.025)
     lawn_infill=lawn_margins(remaining,open_lawns,chesapeake.grass,protected_lawn,ground_photo)
     if not lawn_infill.is_empty:
         remaining=remaining.difference(lawn_infill)
-        for p in pieces(lawn_infill,"Polygon"):
-            flat("Gardens",p,.115,rgb("76994f"),6,True)
+        lawn=union_all([lawn,lawn_infill],grid_size=.025)
         surveys.sources["corroboratedLawnMarginM2"]=round(lawn_infill.area)
+    if not basins.is_empty and not chesapeake.other_impervious.is_empty:
+        apron=fountain_apron(remaining,open_lawns,basins,chesapeake.other_impervious,protected_lawn,ground_photo)
+        if not apron.is_empty:
+            remaining=remaining.difference(apron)
+            for p in pieces(apron,"Polygon"):
+                flat("Mapped paving",p,.115,rgb("96958e"),118,True)
+            surveys.sources["corroboratedFountainPavingM2"]=round(apron.area)
     classified_frontage=frontage_hardscape(remaining,surveys.surfaces.get(("Sidewalk","Concrete"),Polygon()),
                                           chesapeake.other_impervious,ground_photo)
     if not classified_frontage.is_empty:
@@ -790,7 +835,7 @@ survey_surfaces,survey_areas=draw_surfaces(surveys,land,surface_roads,building_u
                                         connected_aprons=matched_aprons if custom else None,
                                         concrete_walks=concrete_walks if custom else None,
                                         broom=bool(custom and custom.get("countryCode")=="US"),
-                                        progress=activity if custom else None)
+                                        progress=detail if custom else None)
 already=survey_surfaces
 for (mode,tint),mapped_surface in lot_pavement.groups.items():
     geom=mapped_surface.intersection(sidewalk).difference(building_union).difference(already)
@@ -813,18 +858,39 @@ if custom:stage(52,"Preparing storefronts and building access")
 stone=["dfc6a3","d3bfaa","c6bbad","dbc8b3","cab599","d4c6b4"]
 brick=["c08468","b77a60","c6967e","c99d82","b58d76"]
 glass=["a2b4b9","abbfc2","a2b6bf","b0bdc4"]
-from roof_forms import build as build_roof,roof_color,roof_finish,FINISH_TONES,CONCRETE,SHAPES,bearing
+from roof_forms import (build as build_roof,roof_color,roof_finish,FINISH_TONES,CONCRETE,SHAPES,bearing,
+                        documented_rise,level_based_top)
 from upper_facades import build as upper_bays, punched_masonry_sash
 from street_carpentry import byerly_upper
 from building_evidence import matched as match_evidence, LOWER_REGENT, QUADRANT, LISTINGS
 from roof_heights import Heights
-from street_fronts import Frontages, delmonico_porch
+from street_fronts import Frontages, delmonico_porch, fit_shop_grade, RETAIL_RECESS_DEPTH, SHOP_THRESHOLD
 from facade_records import FacadeSurvey, address_key, landmark_for, surface as survey_surface
 from shapely.strtree import STRtree
 display_footprints=STRtree([p for _,tag,p in all_polys if tag.get("advertising")=="screen" and tag.get("support")=="wall_mounted"])
 from area_surveys import region as survey_region
 style_city=survey_region(*ORIGIN) if custom else city
 heights=Heights(city,ORIGIN,SCALE,source);frontages=Frontages(street_level,road_query)
+
+def addressed_entry_grade(edge,axis):
+    """Fit a shallow, locally level threshold to a verified pedestrian approach."""
+    a,b=edge
+    span=math.dist(a,b)
+    dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span
+    grades=[]
+    for u in (axis-.42,axis,axis+.42):
+        for depth in (.23,.42,.65):
+            x,z=a[0]+dx*u+dz*depth,a[1]+dz*u-dx*depth
+            point_=Point(x,z)
+            if (building_union.covers(point_) or not any(walk.covers(point_) for walk in
+                    (mapped_walks,pavement,surveys.paths))):
+                return None
+            grades.append(ground.height(x,z)+.14)
+    center=grades[4]
+    if max(grades)-min(grades)>.12:
+        return None
+    # Seat the solid threshold slightly above the walk at its exposed lip.
+    return center+.025
 neighbor_sources={id(poly):(tags_,poly) for _,tags_,poly in buildings}
 neighbor_sources.update({id(arcade_plans[key]):(tags_,poly) for key,tags_,poly in buildings if key in arcade_plans})
 neighbor_tops={}
@@ -856,7 +922,7 @@ from storefronts import collect,paint_atlas
 from shop_sign_parts import mount as mount_sign
 blade_faces=[]
 places,shop_signs,print_context=collect(ROOT,RES,PLAY,buildings,road_query,node_tags,nodes,ways,all_polys,ground,source,arcade_plans)
-from lidar_roofs import RoofSurface,SurveyRoof
+from lidar_roofs import RoofSurface,SurveyRoof,part_height
 roof_samples=RoofSurface(source/"roof-surface.tif",ORIGIN,SCALE) if (left_hand or custom) else None
 evidence_path=source/"building-evidence.json"
 building_evidence=json.loads(evidence_path.read_text(encoding="utf8")) if evidence_path.exists() else {}
@@ -1070,11 +1136,24 @@ for building_index,(key,t,p) in enumerate(buildings):
         parcel_records[key]={k:lot.get(k) for k in ("bbl","bldgclass","yearbuilt","numfloors","retailarea","address")}
         if not t.get("building:levels") and float(lot.get("numfloors") or 0)>0:
             t={**t,"building:levels":lot["numfloors"]}
-    tops=[number(q.get("height"),number(q.get("building:levels"),0)*3.45) for q,_ in contained]
-    tall=number(t.get("height"),number(t.get("building:levels"),0)*3.45)
+    roof_datum=measured_base+ground.datum
+    mapped_top=number(t.get("height"),0)
+    tall=mapped_top or (level_based_top(t,number) if custom else number(t.get("building:levels"),0)*3.45)
     municipal_roof=heights.match(p) if key not in child_heights else None
     surveyed=child_heights[key] if key in child_heights else municipal_roof[0] if municipal_roof else None
-    samples=roof_samples.samples(p,measured_base+ground.datum,surveyed or number(t.get("height"),0) or None,ortho=ground_photo) if roof_samples else None
+    known_roof=(mapped_top or surveyed) if custom else (surveyed or mapped_top)
+    samples=roof_samples.samples(p,roof_datum,known_roof or None,ortho=ground_photo) if roof_samples else None
+    part_heights=[]
+    for q,part in contained:
+        if custom:
+            lo,peak,basis=part_height(q,part,number,roof_samples,roof_datum,ground_photo,mapped_top)
+        else:
+            lo=number(q.get("min_height") or q.get("roof:min_height"),number(q.get("building:min_level"),0)*3.45)
+            peak=number(q.get("height"),number(q.get("building:levels"),0)*3.45)
+            if q.get("roof:min_height") and q.get("roof:height"):peak=max(peak,number(q["roof:height"],0))
+            basis=""
+        part_heights.append((lo,peak,basis))
+    tops=[peak for _,peak,_ in part_heights]
     lidar=None
     if surveyed is None and samples is not None:
         lidar=float(np.percentile(samples[:,2],85))
@@ -1089,8 +1168,10 @@ for building_index,(key,t,p) in enumerate(buildings):
         else:fallback=(7,8.5,10,11.5,14) if style_city!="manhattan" else (13.2,16.4,20,23,27)
         tall=max([h for h in tops if h>2] or [rng.choice(fallback)])
     if simple_outbuilding(t,p):
-        limit=number(t.get("height"),number(t.get("building:levels"),0)*3)
-        tall=limit or (surveyed if surveyed is not None and 1.5<=surveyed<=6 else 0) or (2.8 if t.get("building")!="garages" else 3.5)
+        estimate=level_based_top(t,number,3.) if custom else number(t.get("building:levels"),0)*3
+        measured=surveyed if surveyed is not None and 1.5<=surveyed<=6 else 0
+        tall=(mapped_top or measured or estimate if custom else mapped_top or estimate or measured
+              ) or (2.8 if t.get("building")!="garages" else 3.5)
         col=rgb("87938a") if t.get("building") in ("kiosk","service") else rgb("a59c8b")
         shed=bool(custom and t.get("building") in ("shed","outbuilding"))
         shed_model=None
@@ -1298,12 +1379,9 @@ for building_index,(key,t,p) in enumerate(buildings):
     base=tall
     # Some detailed civic landmarks have a separate OSM vertical stack on a low main hall.
     stack=[]
-    for q,part in contained:
-        bottom=number(q.get("min_height") or q.get("roof:min_height"),number(q.get("building:min_level"),0)*3.45)
-        top=number(q.get("height"),number(q.get("building:levels"),0)*3.45)
-        if q.get("roof:min_height") and q.get("roof:height"):top=max(top,number(q["roof:height"],0))
+    for (q,part),(bottom,top,_) in zip(contained,part_heights):
         if bottom>1 and top>bottom+.08:stack.append((q,part,bottom,top))
-    structural=[(q,pp,h) for (q,pp),h in zip(contained,tops) if 2<h and number(q.get("min_height"),number(q.get("building:min_level"),0)*3.45)<1]
+    structural=[(q,pp,top) for (q,pp),(bottom,top,_) in zip(contained,part_heights) if top>2 and bottom<1]
     civic_stack=landmark=="statehouse" and len(stack)>=3
     if civic_stack:
         base=min(base,min(lo for _,_,lo,_ in stack))
@@ -1340,7 +1418,12 @@ for building_index,(key,t,p) in enumerate(buildings):
     surface_kind={1:14,3:15,10:16}.get(kind,kind) if home else kind
     def eaves(tags,top):
         if tags.get("roof:shape") not in SHAPES:return top
-        return top-min(top*.48,number(tags.get("roof:height"),number(tags.get("roof:levels"),0)*2.65 or min(3.2,top*.23)))
+        rise=documented_rise(tags,number)
+        if custom:
+            tagged_eave=number(tags.get("roof:min_height"),0)
+            if .85<=tagged_eave<top-.1:return tagged_eave
+            if rise:return max(.85,top-rise)
+        return top-min(top*.48,rise or min(3.2,top*.23))
     small_house=bool(custom and home and use!="apartments" and not retail and not landmark and base<=16 and (p.area<430 or use=="terrace" and p.area<1400))
     if small_house and use=="terrace" and not surface:
         kind=3;surface_kind=15
@@ -1378,16 +1461,27 @@ for building_index,(key,t,p) in enumerate(buildings):
     comparable={"flat":"flat","gabled":"gable","hipped":"hip","skillion":"shed"}
     conservative_house_roof=bool(custom and small_house and not original_roof)
     if small_house and roof_samples and not (contained or partial_house_roof) and (not original_roof or original_roof in comparable):
-        known=number(recorded_height,0) or (surveyed if lidar is None else None)
-        home_points=roof_samples.samples(p,measured_base+ground.datum,known,house=True,ortho=roof_image)
+        mapped_roof_top=number(recorded_height,0)
+        known=mapped_roof_top or (surveyed if lidar is None else None)
+        home_points=roof_samples.samples(p,roof_datum,known,house=True,ortho=roof_image)
         if home_points is not None:
             model=HouseRoof(p,home_points,conservative=conservative_house_roof)
             supported=not original_roof or any(part.form==comparable[original_roof] and part.polygon.area>=p.area*.25 for part in model.parts)
             if model.parts and supported:
-                house_roof=model
-                if not known:
-                    tall=base=float(np.percentile(home_points[:,2],96));lidar=tall
-                wall_top=min(part.height(x,z) for part in model.parts for x,z in part.polygon.exterior.coords)
+                # A fitted plane can miss a ridge even if most pixels agree.
+                # Let independent clear returns corroborate a disagreement with
+                # a municipal envelope, while retaining explicit mapped heights.
+                clear_peak=None
+                if known and not mapped_roof_top and abs(known-(model.ridge() or known))>1.25:
+                    clear_points=roof_samples.samples(p,roof_datum,ortho=ground_photo)
+                    if clear_points is not None and len(clear_points)>=24:
+                        clear_peak=float(np.percentile(clear_points[:,2],98))
+                ridge=model.resolve_ridge(mapped_roof_top,known,clear_peak)
+                if ridge is not None:
+                    house_roof=model
+                    tall=base=ridge
+                    if not mapped_roof_top:lidar=tall
+                    wall_top=min(part.height(x,z) for part in model.parts for x,z in part.polygon.exterior.coords)
     # An uncorroborated compact roof can retain a stable shell or regional
     # roof form; interpolating every return often turns vegetation into facets.
     if not conservative_house_roof and not house_roof and samples is not None and not contained and (not t.get("roof:shape") or small_house and not original_roof) and landmark in ("","pavilion"):
@@ -1482,6 +1576,9 @@ for building_index,(key,t,p) in enumerate(buildings):
         heightMetres=round(tall,2),heightSource=fuel_height_source or ("Microsoft imagery height estimate" if t.get("_mlHeight") else "USA Structures" if t.get("_structureHeight") else "mapped" if recorded_height else "Wikidata" if facts.get("height") else "LiDAR roof estimate" if lidar is not None else "municipal roof" if surveyed is not None else "storey estimate" if t.get("building:levels") else "estimated"),
         mappedEntrances=sum(map(len,entrances.values())) if not fuel_shop else len(confirmed_doors))
     record=architecture[key]
+    if custom and part_heights:
+        record["partHeights"]=[dict(baseMetres=round(lo,2),topMetres=round(top,2),source=basis)
+                               for lo,top,basis in part_heights if top>lo]
     if cafe_height is not None:
         record["heightSource"]="inferred single-storey height from published historic inventory"
         record["heightReference"]=service_cafe["source"]
@@ -1916,6 +2013,34 @@ for building_index,(key,t,p) in enumerate(buildings):
             if shape_edge:
                 inset=recess_plan(p,shape_edge,1.24)
                 if inset.geom_type!="Polygon" or inset.area<p.area*.68:shape_edge=None
+    shop_grades={}
+    if (custom and retail and typology=="shop" and not (landmark or small_house or fuel_shop or sampled
+            or house_roof or stack or key in arcade_plans or key in captioned_fronts)
+            and wall_top<3.75 and abs(base-wall_top)<.02):
+        # Only the legacy multi-tenant storefront path needs this correction.
+        # Photos, mapped awnings and special frontage owners keep their fitters.
+        grade_parts=None
+        def sidewalk_at(x,z):
+            approach=Point(x,z)
+            return pavement.covers(approach) or surveys.paths.covers(approach)
+        for edge,doors in entrances.items():
+            if (edges.get(edge)!=(True,False) or edge in observed_faces or edge in face_finishes
+                    or edge in planned_rows or edge in cafe_fronts
+                    or any(mount_edge==edge for mount_edge,*_ in mapped_fabric)):
+                continue
+            signs=[s for s in tenants[key] if tuple(map(tuple,s["edge"]))==edge]
+            if len(signs)<2 or any(not s.get("sourceOsm") or any(s.get(k) for k in
+                    ("mark","signStudy","signReference","observedArt","printPath","headerMounted")) for s in signs):
+                continue
+            if grade_parts is None:
+                grade_parts=[(i,part,eaves(tags,h)) for i,(tags,pp,h) in enumerate(structural)
+                             if h>=base+.1 for part in pieces(pp.intersection(p),"Polygon")]
+            fit=fit_shop_grade(edge,doors,signs,ground.height,sidewalk_at,structure_ground,wall_top,grade_parts)
+            if fit is None:
+                continue
+            shop_grades[edge]=fit
+            record.setdefault("groundedShopFrontages",[]).append(dict(edge=edge,thresholdY=round(fit.datum+SHOP_THRESHOLD,3),
+                eaveY=round(fit.datum+fit.height,3),source="mapped entrance and approach grade inside existing shell"))
     if small_house:
         if shape_edge:
             nav_solids.append(p)
@@ -2158,7 +2283,7 @@ for building_index,(key,t,p) in enumerate(buildings):
     else:
         solid("Buildings",p,.1,wall_top,color,0 if regional_field else surface_kind,roof_tone,
               facade=(edges,retail,floors,bay_width,landmark),roof_mode=finish,wall_layer=wall_layer if regional_field else None,
-              recess_edges=cafe_fronts)
+              recess_edges=cafe_fronts,shop_recesses=shop_grades)
     if landmark=="delmonico":delmonico_porch(p,solid,group,face)
     if custom_house:
         # GSA records a rusticated base and three stories of engaged granite
@@ -2252,6 +2377,13 @@ for building_index,(key,t,p) in enumerate(buildings):
                 observation=observed_faces.get(edge)
                 traits=observation["facts"] if observation else {}
                 display=display_profile(traits,edge_signs,key,edge)
+                shop_grade=shop_grades.get(edge)
+                if shop_grade:
+                    assembly(edge,shop_grade.height,typology,doors,color,
+                             shop_grade.absolute_face(face,ground.height),group,awnings=awnings)
+                    for sign in edge_signs:
+                        sign["y"]+=shop_grade.datum-structure_ground
+                    continue
 
                 def fit_reviewed_trim(backing_depth, emitted_shop_door=None):
                     shop_house=(plan.get("construction")=="shop house" or
@@ -2415,10 +2547,23 @@ for building_index,(key,t,p) in enumerate(buildings):
         dress_covers(edge,{"cloth":[spec]},units,group,reference_face)
         if "awning" in units[0]:record.setdefault("mappedDoorAwnings",[]).append(dict(edge=edge,node=node,awning=units[0]["awning"]))
     if not utility_mason and typology!="warehouse" and not small_house and PLAY.buffer(15).intersects(p) and wall_top>=3.2 and use not in ("shed","garage","garages","service"):
+        inferred_front=None
+        if (frontage_index and plan.get("construction")=="unclassified" and use=="yes" and not floors
+                and PLAY.covers(p.representative_point()) and not (landmark or profile or contained
+                    or reference_models.get(key) or observed_faces or face_finishes or schedule
+                    or key in arcade_plans or single_storey or any(t.get(k)=="no" for k in
+                        ("building:windows","windows")))):
+            inferred_front=frontage_index.addressed_row_front(key,t,p,edges)
+            if inferred_front in reserved_fronts or inferred_front in display_fronts:
+                inferred_front=None
+        if inferred_front:
+            record["inferredAddressedFrontage"]={"edge":inferred_front,
+                "basis":"matched street address on an exposed attached building"}
         frontages.build(shop_outline,soffit if key in arcade_plans else wall_top,kind,color,retail,landmark,edges,bay_width,face,group,tenants[key],entrances,not reference_models.get(key),reserved_fronts,display_fronts,
                          infer_ground_windows=not custom or bool(landmark or floors or confirmed_doors or
                              plan.get('construction') not in (None,'unclassified')),
-                         wall_finish=wall_field)
+                         wall_finish=wall_field,shop_grades=shop_grades,ground=ground.height,
+                         inferred_front=inferred_front,inferred_entry=addressed_entry_grade,absolute_face=absolute_face)
         # Full-height architectural elevations already drawn for these landmarks.
         if landmark not in ("pavilion","criterion","citizens","square","statehouse","hanover") and not custom_house:
             start=min(wall_top,7.6,wall_top*.34) if landmark in ("delmonico","tower","exchange") else 6.2 if landmark=="indigo" else 4.3 if landmark=="express" else 3.68
@@ -2430,7 +2575,7 @@ for building_index,(key,t,p) in enumerate(buildings):
                 if plan.get("construction") in ("factory","powerhouse") and (a,b)==plan["primary"] and not landmark and not reference_models.get(key) and not observed_faces and not contained and PLAY.covers(p.representative_point()) and wall_top>=6:continue
                 edge=(a,b)
                 if custom and not (landmark or profile):
-                    if single_storey or not floors and plan.get("construction")=="unclassified":
+                    if single_storey or not floors and plan.get("construction")=="unclassified" and edge!=inferred_front:
                         continue
                 # Coarse parcel agreement and tenant records inform sash proportions only.
                 tenant_wall=facade_record.get("tenantWall","")
@@ -2442,8 +2587,16 @@ for building_index,(key,t,p) in enumerate(buildings):
                          and punched_masonry_sash(sash_material,plan.get("construction"),floors,math.dist(a,b),
                                                  any(party for _,party in original_edges.values()),evidence,
                                                  bool(historic.get("build_type")),masonry_agreement=bool(masonry_agreement)))
-                count=upper_bays(a,b,start,edge_top,floors,bay_width,surface_kind,color,period,group,face,profile,base-wall_top,storey_pitch,wall_plans.get(edge) if not landmark else None,
-                                 punched=punched,persistent_glass=bool(custom and not landmark),wall_finish=wall_field)
+                edge_floors,edge_pitch=floors,storey_pitch
+                inferred_upper=edge==inferred_front
+                if inferred_upper:
+                    if edge_top-start<1.60:continue
+                    edge_floors=max(2,min(4,round(edge_top/3.15)))
+                    edge_pitch=(edge_top-start)/(edge_floors-1)
+                count=upper_bays(a,b,start,edge_top,edge_floors,bay_width,surface_kind,color,period,group,face,profile,base-wall_top,edge_pitch,wall_plans.get(edge) if not landmark else None,
+                                 punched=punched or inferred_upper,persistent_glass=bool(custom and not landmark),wall_finish=wall_field)
+                if count and inferred_upper:
+                    record["inferredAddressedFrontage"]["upperWindows"]=count
                 if count:
                     if punched:
                         record.setdefault("inferredUpperSash",[]).append(dict(edge=edge,count=count,
@@ -2484,17 +2637,20 @@ for building_index,(key,t,p) in enumerate(buildings):
         mode={"glass":2,"brick":3,"concrete":13,"stone":1}.get(q.get("building:material"),kind)
         solid("Raised building parts",part,lo,top,rgb("d5cdc2") if civic_stack else color,0 if civic_stack else mode,roof_color(part_tags,roof_tone),False,roof_mode=roof_finish(part_tags))
     if not civic_stack:
-        for q,pp,h in structural:
+        for part_index,(q,pp,h) in enumerate(structural):
             if h<base+.1:continue
             for pp2 in pieces(pp.intersection(p),"Polygon"):
                 eave=max(base,eaves(q,h))
                 mode={"glass":2,"brick":3,"concrete":13,"stone":1}.get(q.get("building:material"),kind)
                 if eave>base+.02:
                     part_tags={**inherited_finish,**q}
-                    solid("Tower setbacks",pp2,base,eave,color,mode,roof_color(part_tags,roof_tone),roof_mode=roof_finish(part_tags))
+                    carried={fit.upper_edge:fit for fit in shop_grades.values() if fit.upper_part==part_index}
+                    solid("Tower setbacks",pp2,base,eave,color,mode,roof_color(part_tags,roof_tone),
+                          roof_mode=roof_finish(part_tags),shop_recesses=carried,upper_shop_wall=True)
                     if PLAY.intersects(pp2) and not civic_stack:
                         ring=list(orient(pp2,1).exterior.coords)
                         for a,b in zip(ring,ring[1:]):
+                            if (a,b) in carried:continue
                             if any(LineString(edge).distance(LineString([a,b]).interpolate(.5,normalized=True))<1.2 for edge in visible):
                                 if custom:
                                     stories=number(q.get("building:levels"),0)-number(q.get("building:min_level"),0)
@@ -2543,6 +2699,7 @@ build_piers(arcade_piers,solid)
 print("Street-facing architectural edges:",frontages.edges,"municipal roof matches:",heights.matches)
 junctions=[Point(nodes[n]) for n,ns in road_nodes.items() if len(ns)>1 and VIEW.covers(Point(nodes[n]))]
 junction_cut=unary_union([q.buffer(8.8,quad_segs=4) for q in junctions])
+if custom:stage(73,"Setting up streets and destinations")
 data={"roads":[],"signs":[],"lamps":[],"ramps":[],"halfX":HX,"halfZ":HZ}
 if custom and road_profiles:
     data["roadGradeCrossings"]=grade_crossings
@@ -2568,13 +2725,15 @@ if custom:
 data["drivingSide"]="left" if left_hand else "right"
 fuel_obstacles=[]
 traffic_arrivals=[]
+parking_aisle_surfaces={}
 if custom:
     from parking_sites import build as build_parking
     arrival_roads=surface_roads.difference(unary_union([water,building_union,surveys.hard,mapped_walks]))
     parking=build_parking(all_polys,ways,nodes,node_tags,road_query,traffic_area,mapped_walks.union(transit_cut.buffer(.5)),water,buildings,ORIGIN,SCALE,ground,ground_photo,fuel_sites,left_hand,flat,group,face,parking_evidence,fuel_doors,barrier_rows=mapped_barriers,station_stores=station_stores,catalog=regional_catalog,
                           existing_forecourt_paving=(already,pavement,surface_roads),mapped_forecourts=mapped_forecourts,
                           ownership=canopy_ownership,nav=fuel_obstacles,grass=parking_grass,traffic_arrivals=traffic_arrivals,
-                          traffic_arrival_pavement=arrival_roads,commercial_country=custom.get("countryCode"))
+                          traffic_arrival_pavement=arrival_roads,commercial_country=custom.get("countryCode"),
+                          aisle_surfaces=parking_aisle_surfaces)
     nav_solids.extend(fuel_obstacles)
     data["parkingLayout"]=json.dumps(parking,separators=(",",":"))
     print("Parking sites:",len(parking["lots"]),"parked vehicles:",len(parking["cars"]),"fuel sites:",len(parking["stations"]),flush=True)
@@ -2715,6 +2874,8 @@ fence_panels=[]
 guardrail_spans=[]
 hedge_lines=None
 if custom:
+    stage(74,"Fitting mapped barriers and gates")
+    detail(f"Checking {len(mapped_barriers)} mapped and inferred barrier segments")
     opened_gates=set()
     hedge_lines={}
     for barrier in mapped_barriers:
@@ -2782,7 +2943,8 @@ if custom:
         if PLAY.covers(crossing_strip):
             nav_crossings.append(crossing_strip);data["curbCrossings"].append(approach)
 from furniture_space import FurnitureSpace, movements, encode as furniture_mask
-traffic_surface=movements(surface_roads,lot_pavement,surveys,parking if custom else None)
+traffic_surface=movements(surface_roads,lot_pavement,surveys,parking if custom else None,
+                          aisle_surfaces=parking_aisle_surfaces)
 if custom:
     from grade_separation import ground_road_surface
     from neighborhood_walks import curb_edges
@@ -2936,7 +3098,7 @@ for name,target in ramp_sites:
     if not (roads.buffer(.12).covers(deck) and PLAY.covers(deck) and deck.disjoint(building_union)):continue
     data["ramps"].append({"x":round(pos[0],2),"z":round(pos[1],2),"yaw":math.degrees(math.atan2(v[0],v[1])),"street":name})
 
-stage(76,"Placing street furniture and civic signs")
+stage(76,"Connecting transit entrances")
 if custom:
     street_details(site_parts,ways,node_tags,nodes,PLAY,surveys.paths,water,frontages.solids,road_query,ground,nav_solids,furniture_space)
 from station_passages import routes as plan_passages
@@ -2952,6 +3114,7 @@ for r in transit_plans:
         nodes[r["id"]]=r["point"]
         transit_tags[r["id"]]={"name":r["name"],"ref":r["ref"],"railway":"subway_entrance"}
 if custom and custom.get("countryCode")=="US":
+    stage(76,"Placing park furniture")
     from east_coast_park_assets import bake as park_assets
     park_amenities,claimed_nodes=park_assets(
         node_tags,nodes,ways,all_polys,PLAY,surveys.paths.union(mapped_walks).union(pavement),
@@ -2959,7 +3122,8 @@ if custom and custom.get("countryCode")=="US":
         ground,solid,group,face,nav_solids,catalog=regional_catalog)
     data["parkAmenities"]=park_amenities
     transit_tags={key:tags for key,tags in transit_tags.items() if key not in claimed_nodes}
-data["streetObjects"],data["civicSigns"]=bake_street_objects(ROOT,RES,PLAY,transit_tags,nodes,ways,all_polys,road_query,roads,buildings,ground,group,face,nav_solids,solid,number,landmarks.mask,surveys.paths if custom else None,site_parts if custom else None,transit_labels,furniture_space,canopy_ownership=canopy_ownership)
+stage(76,"Placing street furniture and civic signs")
+data["streetObjects"],data["civicSigns"]=bake_street_objects(ROOT,RES,PLAY,transit_tags,nodes,ways,all_polys,road_query,roads,buildings,ground,group,face,nav_solids,solid,number,landmarks.mask,surveys.paths if custom else None,site_parts if custom else None,transit_labels,furniture_space,canopy_ownership=canopy_ownership,parking=parking if custom else None)
 data["streetObjects"].extend(fence_panels)
 data["streetObjects"].extend(guardrail_spans)
 if custom:
@@ -2984,6 +3148,7 @@ if frederick or manhattan or (custom and custom.get("countryCode")=="US" and -83
         foundation_entry_footprints,parking if custom else None,ground,group,absolute_face,flat,nav_solids)
 planting_activity_surfaces=[]
 if custom:
+    stage(77,"Fitting park facilities and walking approaches")
     from park_trails import seating_bays
     bays=seating_bays(data["streetObjects"],surveys.paths,union_all([building_union,water,surface_roads]),PLAY)
     if bays:
@@ -3010,6 +3175,7 @@ if custom:
         surveys.paths=surveys.paths.union(access_walk)
         surveys.hard=surveys.hard.union(access_surface)
 # Include the finished park approaches as well as mapped and rendered sidewalks.
+if custom:stage(77,"Placing mapped utilities")
 data["mappedUtilities"]=mapped_utilities.bake(
     nodes,node_tags,ways,utility_towers,PLAY,traffic_surface,
     (pedestrian_space,mapped_walks,pavement,surveys.paths),
@@ -3043,6 +3209,7 @@ if custom and not surveys.paths.is_empty:
         at=nearest_points(goal,surveys.paths)[1]
         if goal.distance(at)>40 or not PLAY.covers(at):continue
         data["parkStops"].append(dict(kind=facility["sport"] or facility["kind"],park=True,x=round(at.x,2),z=round(at.y,2)))
+if custom:stage(78,"Finishing storefronts and destination records")
 data["awningClearance"]=awning_space.arrange(shop_signs+blade_faces)
 awning_space.backings(shop_signs+blade_faces,group,face)
 paint_atlas(ROOT,RES,shop_signs,print_context,blade_faces)
@@ -3085,6 +3252,7 @@ for obj in data["streetObjects"]:
         data["places"].append(dict(osm=obj["osm"],name=obj["name"] or obj["kind"].title(),address=obj["address"],x=obj["x"],z=obj["z"]))
 from modern_city import place as place_modern_city
 # Reserve imported scenery before vegetation and pedestrian navigation are baked.
+if custom:stage(78,"Preparing blocks for infill")
 modern_paving=unary_union([hard_cover, lot_pavement.surface, surveys.hard, mapped_walks])
 modern_fronts=unary_union([pavement, mapped_walks, surveys.paths])
 modern_green=unary_union([green, lawn, woodland, shrubs, *parks, *cape.canopy, *[p for _,p in local.parks]])
@@ -3094,6 +3262,7 @@ data["modernCity"],modern_solids,modern_buildings=place_modern_city(
 nav_solids.extend(modern_solids)
 print(f"Modern City: {len(modern_buildings)} infill buildings, {len(modern_solids)-len(modern_buildings)} street furnishings",flush=True)
 from planting import bake as plant
+if custom:stage(79,"Fitting footbridges, rail crossings and creek edges")
 obstacles=unary_union([building_union,*nav_solids])
 tree_locations=[]
 bridge_walks=[]
@@ -3102,7 +3271,8 @@ if custom:
     edge_details=[] if custom.get("countryCode")=="US" else None
     bridge_walks=walking_bridges(
         ways,nodes,PLAY,ground,road_query,group,face,water=water,water_height=water_surfaces.height,
-        edge_rows=edge_details,barriers=access_barriers)
+        edge_rows=edge_details,barriers=access_barriers,sidewalk_decks=bridge_sidewalks,
+        walking_surfaces=(surveys.paths,pavement,mapped_walks),solid_ground=obstacles)
     data["walkingBridgeQuads"]=len(bridge_walks)
     if edge_details is not None:
         from east_coast_town_edges import bake as town_edges
@@ -3114,6 +3284,7 @@ if custom:
         data["townEdges"]=edge_details
         if len(nav_solids)>before_edge_solids:
             obstacles=obstacles.union(union_all(nav_solids[before_edge_solids:]))
+if custom:stage(80,"Preparing tree clearances")
 planting_walks=unary_union([surveys.paths,pavement,mapped_walks,entry_walks,transit_cut,*nav_crossings]) if regional_planting else None
 planting_solids=obstacles
 if regional_planting:
@@ -3129,7 +3300,7 @@ if custom:
                                   for line,(_,width) in zip(survey_roads.lines.geometries,survey_roads.widths)])
     refuges=unary_union([surveys.paths,*(poly for _,tags,poly in all_polys
                           if tags.get("area:highway")=="traffic_island" or tags.get("traffic_calming")=="island")])
-    tree_road_surface=ground_road_surface(unary_union([roads,surface_roads,measured_pavement.intersection(motor_paving)]),
+    tree_road_surface=ground_road_surface(unary_union([roads,traffic_surface,measured_pavement.intersection(motor_paving)]),
                                           on_ground,decks).difference(refuges)
 data["vegetation"]=plant(
     source,city,ORIGIN,SCALE,VIEW,nodes,node_tags,ways,all_polys,surface_roads,
@@ -3141,13 +3312,14 @@ data["vegetation"]=plant(
     local.canopy,foundation_fronts,regional=regional_planting,walks=planting_walks,scrub=shrubs,
     entrance_footprints=foundation_entry_footprints,overhanging=chesapeake.overhanging,hedge_lines=hedge_lines,
     surveyed_canopy=planting_canopy,activity_surfaces=planting_activity_surfaces,reviewed_catalog=regional_catalog,
-    cape_canopy=cape.canopy,motorway=motorway if custom else None,tree_road_surface=tree_road_surface)
+    cape_canopy=cape.canopy,motorway=motorway if custom else None,tree_road_surface=tree_road_surface,
+    progress=stage if custom else None,report_detail=detail if custom else None)
 data["treeLocations"]=tree_locations
 if custom:data["regionalAssetCatalog"]=regional_catalog.receipt()
 data["fineFoliage"]=any(k[0].startswith("Tree canopies") and k[0].endswith(" fine") for k in chunks)
-data['recordedGrassAreaM2']=round(lawn.area)
+data['recordedGrassAreaM2']=round(green.area)
 if custom:
-    data["groundCover"]={"grassAreaM2":round(lawn.area+lawn_infill.area),"sidewalkAreaM2":round(pavement.area),"sandAreaM2":round(coast.area),"pavedLotAreaM2":round(lots.area),"unknownAreaM2":round(remaining.area),"woodlandAreaM2":round(woodland.area),"shrubAreaM2":round(shrubs.area),"tracedGrassAreaM2":round(traced_grass.area),"tracedPathAreaM2":round(traced_paths.area),"massgis":state_cover.available,"fourBandImagery":ground_photo.rgb is not None,"stateStreetMatches":len(state_name_matches)}
+    data["groundCover"]={"grassAreaM2":round(lawn.area),"sidewalkAreaM2":round(pavement.area),"sandAreaM2":round(coast.area),"pavedLotAreaM2":round(lots.area),"unknownAreaM2":round(remaining.area),"woodlandAreaM2":round(woodland.area),"shrubAreaM2":round(shrubs.area),"tracedGrassAreaM2":round(traced_grass.area),"tracedPathAreaM2":round(traced_paths.area),"massgis":state_cover.available,"fourBandImagery":ground_photo.rgb is not None,"stateStreetMatches":len(state_name_matches)}
 from street_weathering import bake as weather_streets
 if custom:
     data["groundCover"]["inferredFrontageWalkM2"]=round(inferred_walks.area)
@@ -3161,6 +3333,7 @@ if custom:
     if (source/"southland-imagery.json").is_file():data["groundCover"]["aerialSource"]="Environment Southland RGB/NIR aerial survey 2023"
     if cape.counts:data["groundCover"]["capeSourceFeatures"]=cape.counts
 if custom:
+    stage(82,"Finishing curbs, drainage and street surfaces")
     from road_dressing import bake as dress_roads, cut_kerb_finishes
     from area_surveys import drainage_points
     at_surface=at_grade_roads.difference(carved_roads)
@@ -3199,7 +3372,7 @@ else:
 print("Vegetation:",data["vegetation"],flush=True)
 data["landmarks"]=[] if custom and custom.get("wholeTown") else landmarks.build(ground,group,face)
 finish_tiles={k[0].split()[2] for k in chunks if k[0].startswith("District finish ")}
-finish_tiles.update(k[0].rpartition(FINISH_TAG)[2] for k in chunks if k[0].endswith((BROOM_SUFFIX,CAST_SUFFIX)))
+finish_tiles.update(k[0].rpartition(FINISH_TAG)[2] for k in chunks if k[0].endswith((BROOM_SUFFIX,CAST_SUFFIX,GRAVEL_SUFFIX)))
 data["finishTiles"]=sorted(finish_tiles)
 # Conservative cells allow native terrain to meet the original surveyed mesh at roads and shorelines.
 if custom:
@@ -3208,6 +3381,7 @@ if custom:
     # A set bit certifies the entire cell inside the modeled carriageway.
     rw,rh=[min(1536,max(2,math.ceil(2*extent))) for extent in (HX,HZ)]
     rx,rz=2*HX/rw,2*HZ/rh
+    stage(83,"Preparing drivable surfaces and ground materials")
     driveable=surface_roads.difference(unary_union([water,building_union,surveys.hard,mapped_walks]))
     inset=driveable.buffer(-math.hypot(rx,rz)*.5)
     mask=shapely.contains_xy(inset,(-HX+(np.arange(rw)+.5)*rx)[None,:],(-HZ+(np.arange(rh)+.5)*rz)[:,None])
@@ -3250,6 +3424,7 @@ if water_levels:
     data["landmarkWaterY"]=next(iter(water_levels.values()))
 data["landmarkInventory"]=landmark_inventory(xml,nodes,ways,PLAY,data["landmarks"])
 if custom and custom.get("countryCode")=="US" and not left_hand:
+    stage(83,"Placing road signs and pedestrian controls")
     from street_infrastructure import overhead, pedestrian_controls, speed_signs
     blocked=unary_union([furniture_space.protected,building_union,water,openings])
     sign_bounds=traffic_area.buffer(-3).intersection(land)

@@ -57,13 +57,33 @@ def _polygonal_area(geometry):
     return union_all([_polygonal_area(part) for part in geometry.geoms])
 
 
+def sidewalk_seams(road, sidewalks, available):
+    """Join short breaks in established curbside walks on unclassified ground."""
+    if road.is_empty or sidewalks.is_empty or available.is_empty:
+        return Polygon()
+    near_road=road.buffer(2.25)
+    # Avoid buffering every off-street path and trace in a whole district.
+    support=sidewalks.intersection(near_road)
+    if support.is_empty:
+        return Polygon()
+    closed=support.buffer(.55).buffer(-.55)
+    cracks=closed.difference(support)
+    # Bring narrow road-facing shoulders back to the mapped carriageway edge.
+    # Stay inside the normal modeled curbside walk reach (1.85 m).
+    shoulder=support.buffer(1.8)
+    road_edge=road.boundary.intersection(shoulder)
+    overlaps=road_edge.buffer(1.8,cap_style="flat").intersection(shoulder)
+    joined=union_all([cracks,overlaps],grid_size=.025).intersection(available).difference(road)
+    return _polygonal_area(joined)
+
+
 def curb_edges(road, sidewalks, crossings, vehicle_access, bounds):
     """Street-facing sidewalk edges with mapped crossing and driveway openings."""
     road = _polygonal_area(road)
     sidewalks = _polygonal_area(sidewalks)
     if road.is_empty or sidewalks.is_empty:
         return []
-    contact = sidewalks.boundary.intersection(road.boundary.buffer(.13)).intersection(bounds)
+    contact = road.boundary.intersection(sidewalks.buffer(.13)).intersection(bounds)
     openings = union_all([*crossings, vehicle_access], grid_size=.025).buffer(.20)
     contact = contact.difference(openings)
     lines = [part for part in getattr(contact, "geoms", (contact,))

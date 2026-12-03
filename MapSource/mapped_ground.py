@@ -6,7 +6,7 @@ from shapely import union_all
 from shapely.geometry import LineString,Polygon
 from shapely.strtree import STRtree
 
-from town_surface_details import BROOM_SUFFIX,broom_projection
+from town_surface_details import BROOM_SUFFIX,GRAVEL_SUFFIX,broom_projection
 
 BROOM_KINDS={"Sidewalk","Walking Path","Driveway","Parking Lot"}
 MATERIALS={"Asphalt":("5e6060",4),"Concrete":("c0bdb3",5),"Brickpaver":("aea294",119),
@@ -112,14 +112,16 @@ class GroundSurfaces:
         self.paths=union_all([g for (k,_),g in self.surfaces.items() if k in ("Walking Path","Sidewalk","Bike Path","Golf Cart Path")],grid_size=.025)
 
 def merge_city_trails(survey,records,roads,water,buildings,view):
-    blocked=union_all([roads,water,buildings,survey.hard],grid_size=.025)
-    # Suppress parallel municipal and OSM traces of the same walking corridor.
-    covered=survey.paths.buffer(2.25)
+    blocked=covered=None
     added=[]
     for line,record in records:
         if record.get("pedestrian_access")!="Y" or record.get("trail_status")!="EXISTING":continue
         mat="Dirt" if record.get("trail_surface")=="SOFT" else "Asphalt"
-        if line.length<=0 or line.intersection(covered).length>.8*line.length:continue
+        if line.length<=0:continue
+        # Suppress parallel municipal and OSM traces of the same walking corridor.
+        if covered is None:covered=survey.paths.buffer(2.25)
+        if line.intersection(covered).length>.8*line.length:continue
+        if blocked is None:blocked=union_all([roads,water,buildings,survey.hard],grid_size=.025)
         strip=line.buffer(.83 if mat=="Dirt" else 1.18).intersection(view).difference(blocked)
         if strip.area<1:continue
         key=("Walking Path",mat)
@@ -135,8 +137,24 @@ def lawn_margins(remaining, public_open, surveyed_grass, protected, cover):
     if remaining.is_empty or cover.rgb is None or (public_open.is_empty and surveyed_grass.is_empty):
         return Polygon()
     scope=union_all([public_open,surveyed_grass.buffer(.85)],grid_size=.025)
+    # Park boundaries can follow a path through a continuous lawn. Require both
+    # a nearby surveyed grass edge and current four-band plant returns beyond it.
+    if not public_open.is_empty and not surveyed_grass.is_empty:
+        fringe=remaining.intersection(public_open.buffer(10))
+        if not fringe.is_empty:
+            seed=surveyed_grass.intersection(fringe.envelope.buffer(8))
+            scope=union_all([scope,fringe.intersection(seed.buffer(8))],grid_size=.025)
     eligible=remaining.intersection(scope).difference(protected)
     return cover.lawn_growth(eligible)
+
+
+def fountain_apron(remaining, public_open, basins, impervious, protected, cover):
+    """Recover exposed hardscape beside mapped park basins using survey and imagery."""
+    if cover.rgb is None or cover.nir is None or public_open.is_empty or remaining.is_empty:
+        return Polygon()
+    corridor=basins.buffer(10).intersection(public_open).intersection(remaining)
+    evidence=corridor.intersection(impervious).difference(protected)
+    return cover.path_surface(evidence,verify_mineral=True).intersection(evidence)
 
 
 def frontage_hardscape(remaining, measured_walk, impervious, cover):
@@ -199,6 +217,10 @@ def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewe
                         flat(LAYERS_3D[kind],p,.12,rgb(asphalt_tone),asphalt_mode,True)
                     shown=pieces(surface.difference(seen),"Polygon")
             for p in shown:
+                if kind=="Parking Lot" and material=="Gravel":
+                    # Bind the documented finish without changing the parking layer or slab.
+                    flat(LAYERS_3D[kind]+GRAVEL_SUFFIX,p,.12,rgb(tone),mode,True)
+                    continue
                 if broom and material=="Concrete" and kind in BROOM_KINDS:
                     uv=broom_projection(p)
                     basis=select_broom_basis(survey.broom_evidence,kind,p) if uv else None

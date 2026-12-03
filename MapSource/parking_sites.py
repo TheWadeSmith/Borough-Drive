@@ -240,6 +240,14 @@ def inferred_lanes(poly,stripe=None):
     if W<8.2:return []
     count=max(1,int((W+1)/16.2))
     return [line for i in range(count) for line in lane_for(poly,v,add(c,right,(i+.5-count/2)*16.2)) if line.length>=9]
+def inferred_aisle_movement(lines, paving, tree_pads):
+    """Clip aisle shoulders to paving and keep mapped edge trees clear of the central route."""
+    occupied = join(line.buffer(2.8) for line in lines).intersection(paving)
+    core = join(line.buffer(PASSENGER_HALF_WIDTH, cap_style="flat") for line in lines)
+    retained = join(pad for pad in tree_pads if not core.intersects(pad) and paving.intersects(pad))
+    return occupied.difference(retained), retained
+
+
 def entry_line(entry):
     return LineString(entry.get("route") or [entry["road"], entry["inside"]])
 
@@ -248,10 +256,13 @@ def local_shapes(index, region):
     return join(index.geometries[index.query(region, predicate="intersects")])
 
 
+PASSENGER_HALF_WIDTH = 1.25
+
+
 def barrier_clear(route, barriers):
     # Check a passenger-car envelope. Curb paint may extend into the shoulder,
     # but a clear surveyed gate must stay usable even if it is narrower than the paint.
-    return barriers is None or not barriers.intersects(route.buffer(1.25, cap_style="flat"))
+    return barriers is None or not barriers.intersects(route.buffer(PASSENGER_HALF_WIDTH, cap_style="flat"))
 
 
 def clear_aisles(lines, barriers, entry):
@@ -732,7 +743,7 @@ def plan_mapped_forecourts(stations,ownership,all_polys,roads,view,water,buildin
     return result
 
 
-def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=(),*,mapped_forecourts=None,ownership=None,nav=None,grass=None,traffic_arrivals=None,traffic_arrival_pavement=None,commercial_country=None):
+def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=(),*,mapped_forecourts=None,ownership=None,nav=None,grass=None,traffic_arrivals=None,traffic_arrival_pavement=None,commercial_country=None,aisle_surfaces=None):
     from town_commercial_sites import east_coast, emit_price, fuel_details, parking_details, scale_for_pump
     town_art=commercial_country=="US" and east_coast(origin)
     fixture_tags={key:t for key,t in node_tags.items() if key in nodes
@@ -1159,6 +1170,12 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
     obstructions=join([forbidden,walks,accessmask])
     def intersects_block(poly):return obstructions.intersects(poly)
     trimmed_grass=None
+    # Match the largest generated trunk radius plus its existing placement
+    # margin. A mapped, at-grade stem is stronger evidence than an inferred aisle.
+    tree_index=STRtree([Point(nodes[key]).buffer(.74) for key,tags in node_tags.items()
+                       if key in nodes and tags.get("natural")=="tree"
+                       and tags.get("layer","0") in ("","0") and tags.get("level","0") in ("","0")
+                       and tags.get("location") not in ("roof","underground","indoor") and tags.get("indoor")!="yes"])
     for key,t,poly in rawlots:
         kind=reading(poly,t,evidence);parking=t.get("parking","surface")
         if parking in ("underground","multi-storey","garage","garage_boxes","rooftop","sheds") or t.get("location")=="underground" or t.get("building") in ("parking","garage","garages") or t.get("layer","0").startswith("-"):
@@ -1186,6 +1203,10 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         stripe=stripe_direction(clean,cover)
         if inferred:local=inferred_lanes(clean,stripe)
         local=clear_aisles(local,lot_barriers,access)
+        tree_pads=Polygon()
+        if inferred and aisle_surfaces is not None:
+            candidates=tree_index.geometries[tree_index.query(clean,predicate="intersects")]
+            aisle_surfaces[key],tree_pads=inferred_aisle_movement(local,clean,candidates)
         nearest=min(((q.distance(poly),tg) for _,tg,q in buildings if q.distance(poly)<25),default=(0,{}),key=lambda a:a[0])[1]
         if kind in ("surface","private","customer"):
             nearby=[tg for _,tg,pp in all_polys if tg.get("shop")=="supermarket" and pp.distance(poly)<25]
@@ -1202,7 +1223,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             surface("Parking curb cuts",cut,.162,(109,110,105))
         line_mask=join(q.buffer(2.65,cap_style="flat") for q in local)
         emergency=entry_line(access).buffer(2.8) if access else Polygon()
-        region=clean.difference(join([line_mask,emergency,local_shapes(service_clearance,clean),lot_barriers.intersection(clean)]))
+        region=clean.difference(join([line_mask,emergency,tree_pads,local_shapes(service_clearance,clean),lot_barriers.intersection(clean)]))
         start=len(stalls)
         for mid,mt,mp in marked:
             if not poly.covers(mp.representative_point()) or mt.get("parking_space") in ("disabled","loading","access_aisle","parent"):continue

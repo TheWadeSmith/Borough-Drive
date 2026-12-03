@@ -27,6 +27,10 @@ Shader "Borough/Natural ground blend"
             float sum=dot(w,float3(1,1,1));
             // A mesh retains its own finish outside the survey and beside hard surfaces.
             w=lerp(_BaseLayer.xyz,w/max(.0001,sum),smoothstep(.15,.75,sum)*step(0,min(uv.x,uv.y))*step(max(uv.x,uv.y),1));
+            // Narrow lawns may be smaller than a blurred mask texel. Keep at
+            // least the boundary mix on the lawn side, including distant mips.
+            if (_BaseLayer.y>.5 && w.y<.5)
+                w=lerp(_BaseLayer.xyz,w,.5/max(.5,1-w.y));
             fixed3 soil=tex2D(_Soil,p*_Soil_ST.xy+_Soil_ST.zw).rgb*_SoilTint.rgb;
             fixed3 grass=tex2D(_Grass,p*_Grass_ST.xy+_Grass_ST.zw).rgb*_GrassTint.rgb;
             fixed3 sand=tex2D(_Sand,p*_Sand_ST.xy+_Sand_ST.zw).rgb*_SandTint.rgb;

@@ -43,6 +43,13 @@ class Section:
     def height(self,x,y):
         return float(np.min(self.planes @ (x,y,1.)))
 
+    def facets(self):
+        for i,plane in enumerate(self.planes):
+            patch=self.polygon
+            for j,other in enumerate(self.planes):
+                if j!=i:patch=patch.intersection(clip_plane(self.polygon.bounds,plane-other))
+            yield from polygon_parts(patch)
+
 def cross_gables(section,points):
     """Fit a secondary ridge on an eave only where returns rise above a main gable."""
     if section.form!="gable" or len(points)<40:return [section]
@@ -230,6 +237,24 @@ class HouseRoof:
             self.partition(left,points[mask],depth+1);self.partition(right,points[~mask],depth+1)
         else:self.parts.append(parent)
 
+    def ridge(self):
+        """The ridge may fall inside the footprint, on the intersection of two roof planes."""
+        return max((section.height(x,y) for section in self.parts
+                   for facet in section.facets() for x,y in facet.exterior.coords),default=None)
+
+    def resolve_ridge(self,mapped,surveyed,corroborated):
+        """Fit a roof inside an explicit envelope or retain corroborated measured planes."""
+        ridge=self.ridge()
+        if ridge is None:return None
+        if mapped:
+            if abs(ridge-mapped)>max(1.25,min(2.,mapped*.12)):return None
+            for section in self.parts:
+                section.planes[:,2]+=mapped-ridge
+            return mapped
+        if surveyed and abs(ridge-surveyed)>max(1.25,min(2.,surveyed*.14)):
+            if corroborated is None or abs(ridge-corroborated)>.85:return None
+        return ridge
+
     def world(self,x,y):
         return (self.cx+x*self.u-y*self.v,self.cz+x*self.v+y*self.u)
 
@@ -282,24 +307,20 @@ class HouseRoof:
         self.build_walls(None,shell,wall,wall_mode,face,trim,roof,roof_mode,shared_brick=wall_layer in BRICK_LAYERS)
         for section in self.parts:
             self.build_walls(section,shell,wall,wall_mode,face,shared_brick=wall_layer in BRICK_LAYERS)
-            for i,plane in enumerate(section.planes):
-                patch=section.polygon
-                for j,other in enumerate(section.planes):
-                    if j!=i:patch=patch.intersection(clip_plane(section.polygon.bounds,plane-other))
-                for piece in polygon_parts(patch):
-                    def roof_triangle(coords):
-                        if roof_image:
-                            lengths=[math.dist(coords[i],coords[(i+1)%3]) for i in range(3)]
-                            i=lengths.index(max(lengths))
-                            if lengths[i]>3.0:
-                                a,b,c=coords[i],coords[(i+1)%3],coords[(i+2)%3]
-                                mid=((a[0]+b[0])/2,(a[1]+b[1])/2)
-                                roof_triangle([a,mid,c]);roof_triangle([mid,b,c]);return
-                        xyz=[(*self.world(x,y),section.height(x,y)) for x,y in coords]
-                        colors=[roof_image.pixel(x,z,roof) for x,z,_ in xyz] if roof_image else None
-                        face(roof_mesh,[(x,h,z) for x,z,h in xyz],coords,roof,roof_mode,[0,1,2],colors)
-                    for tri in shapely.constrained_delaunay_triangles(piece).geoms:
-                        roof_triangle(list(orient(tri,sign=-1.).exterior.coords)[:3])
+            for piece in section.facets():
+                def roof_triangle(coords):
+                    if roof_image:
+                        lengths=[math.dist(coords[i],coords[(i+1)%3]) for i in range(3)]
+                        i=lengths.index(max(lengths))
+                        if lengths[i]>3.0:
+                            a,b,c=coords[i],coords[(i+1)%3],coords[(i+2)%3]
+                            mid=((a[0]+b[0])/2,(a[1]+b[1])/2)
+                            roof_triangle([a,mid,c]);roof_triangle([mid,b,c]);return
+                    xyz=[(*self.world(x,y),section.height(x,y)) for x,y in coords]
+                    colors=[roof_image.pixel(x,z,roof) for x,z,_ in xyz] if roof_image else None
+                    face(roof_mesh,[(x,h,z) for x,z,h in xyz],coords,roof,roof_mode,[0,1,2],colors)
+                for tri in shapely.constrained_delaunay_triangles(piece).geoms:
+                    roof_triangle(list(orient(tri,sign=-1.).exterior.coords)[:3])
 
     def build_walls(self,section,shell,wall,mode,face,trim=None,roof=None,roof_mode=27,*,shared_brick=False):
         # Trace each surveyed edge directly. Intersecting two separately clipped

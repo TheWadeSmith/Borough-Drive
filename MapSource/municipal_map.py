@@ -205,10 +205,11 @@ class Mesh:
                       (b[0],base(*b),b[1]),(b[0],top(*b),b[1])],
                      [0,1,2,2,1,3,2,1,0,3,1,2])
 
-    def walls(self,poly,height,roof):
+    def walls(self,poly,height,roof,raised_base=None):
         for ring in [poly.exterior,*poly.interiors]:
             xy=np.asarray(ring.coords);x,z=xy.T
-            lo=np.column_stack((x,height(x,z)-.15,z));hi=lo.copy();hi[:,1]=roof
+            bottom=np.minimum(height(x,z)-.15,roof-.05) if raised_base is None else np.full_like(x,raised_base)
+            lo=np.column_stack((x,bottom,z));hi=lo.copy();hi[:,1]=roof
             both=np.empty((len(x)*2,3));both[::2],both[1::2]=lo,hi
             a=np.arange(len(x)-1)[:,None]*2
             # Emit both windings for clipped rings and interior courtyards.
@@ -341,7 +342,7 @@ def municipal_tiles(perimeter, core, lon, lat, sx, sz):
     return meta, template, pages
 
 
-def municipal_features(tile, layer, tx, ty, local, mask):
+def municipal_features(tile, layer, tx, ty, local, mask, *, clip=True):
     layer = tile.get(layer, {})
 
     def coords(xy):
@@ -353,7 +354,20 @@ def municipal_features(tile, layer, tx, ty, local, mask):
         if not geometry.is_valid:
             geometry = shapely.make_valid(geometry)
         if geometry.intersects(mask):
-            yield f["properties"], geometry.intersection(mask), f.get("id")
+            yield f["properties"], geometry.intersection(mask) if clip else geometry, f.get("id")
+
+
+def outer_building_span(properties,outline,height):
+    """OpenMapTiles render heights are metres above the original building grade."""
+    def metres(value,default):
+        try:value=float(value)
+        except (TypeError,ValueError):return default
+        return value if math.isfinite(value) else default
+    point=outline.representative_point()
+    grade=float(height(np.asarray(point.x),np.asarray(point.y)))
+    top=max(2.,metres(properties.get("render_height"),5.) or 5.)
+    bottom=metres(properties.get("render_min_height"),0.)
+    return top,grade+top,grade+bottom if 0.<bottom<top-.05 else None
 
 
 def outer_road_plan(config, path, geo, perimeter, core, height, core_tracks, core_osm=None, saved=None):
@@ -560,6 +574,34 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
     municipal_places={}
     municipal_candidates={}
     trace_grass_area=trace_path_area=0.0
+    from walking_bridges import build as build_footbridges, road_sidewalks
+    from bake_walks import clipped_deck_faces
+    # Solve once on the uncut way. Clip the same raised deck into both pages
+    # so streaming and navigation agree at their common edge.
+    bridge_faces=[];rail_faces=[]
+    road_keys,rim_openings=road_sidewalks(road_ways,road_nodes,road_tracks)
+    matches={}
+    for key,road_key in road_keys.items():
+        road=road_tracks[road_key]
+        matches[key]=SimpleNamespace(line=road.line,footprint=road.footprint,width=road.width,
+                                     height=lambda x,z,k=road_key:road_at(k,x,z))
+    water_index=shapely.STRtree([s.footprint for s in shared_water.surfaces])
+    def surface_level(x,z):
+        index=water_index.query(Point(x,z),predicate="dwithin",distance=.001)
+        return max(shared_water.surfaces[i].height(x,z) for i in index) if len(index) else grade_height(x,z)
+    def collect_bridge(_,vertices,uv,color,mode,indices,**kwargs):
+        bridge_faces.append((vertices,indices))
+    def collect_rail(_,vertices,uv,color,mode,indices,**kwargs):
+        rail_faces.append((vertices,indices))
+    bridge_nav=build_footbridges(road_ways,road_nodes,outer,SimpleNamespace(height=grade_height),
+                                 boundary_roads,lambda label,*args:label,collect_bridge,
+                                 water=shared_water.water,water_height=surface_level,sidewalk_decks=matches,edge_rows=[],barriers=barrier_index,rail_face=collect_rail)
+    public_faces={id(vertices) for vertices,_ in bridge_nav}
+    face_index=shapely.STRtree([Polygon([(x,z) for x,_,z in v]) for v,_ in bridge_faces])
+    # A rail panel can be vertical. Give its entire tiny collider to the page
+    # containing its center instead of flattening it through a 2D deck clip.
+    rail_centers=shapely.STRtree([Point(np.mean([p[0] for p in v]),np.mean([p[2] for p in v])) for v,_ in rail_faces])
+    placed_rails=set()
     for idx,(tx,ty,mask,_) in enumerate(pages):
         stage(65+int(29*idx/max(1,len(pages))),f"{name} \u00b7 rendering section {idx+1} of {len(pages)}")
         try:
@@ -568,6 +610,15 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             raise ValueError(f"{name} section {idx+1} of {len(pages)} could not be downloaded. Retry Whole City to reuse the completed downloads. {error}") from error
         groups=[Mesh() for _ in range(10)];roads=[]
         concrete_ranges=[];fallback_pavement=[];deck_guards=[]
+        for i in rail_centers.query(mask,predicate="intersects"):
+            if i not in placed_rails:
+                groups[WALL].add(*rail_faces[i])
+                placed_rails.add(i)
+        for index_ in face_index.query(mask,predicate="intersects"):
+            vertices,indices=bridge_faces[index_]
+            kind=PAVING if id(vertices) in public_faces else ROAD
+            for triangle in clipped_deck_faces(vertices,indices,mask):
+                groups[kind].add(triangle,[0,1,2])
         paint_roads=[];road_ends={};nominal_walks=[];roadside_walks=[];walk_axes=[]
         shells=[];architecture={};road_query=[];road_surfaces=[];protected=[];land_use=[]
 
@@ -680,6 +731,8 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                     if fitted:
                         deck_height=lambda x,z,road_key=key:road_at(road_key,x,z)
                         deck_guards.extend((barrier,deck_height) for barrier in fitted)
+                    if key in rim_openings:
+                        rim=rim.difference(rim_openings[key])
                     for edge in parts(rim.difference(replaced.buffer(.001,cap_style="flat")) if fitted else rim,"LineString"):
                         groups[WALL].road_edge(edge.segmentize(3),
                             lambda x,z:road_at(key,x,z)-BRIDGE_SOFFIT_DEPTH,edge_top)
@@ -770,14 +823,16 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                         cuts.append(hit.buffer(8.8,quad_segs=4))
             for marks,dashed in dividers(line,width,lanes,tags,left_hand,shapely.union_all(cuts),surface):
                 graded(PALE_PAINT if dashed or left_hand else YELLOW_PAINT,marks,paint_offset,road_y)
-        for props,g in features("building"):
-            for poly in parts(g,"Polygon"):
-                if poly.area<2 or landmarks.owns(poly):continue
-                point=poly.representative_point();roof=float(height(np.array(point.x),np.array(point.y)))+max(2,float(props.get("render_height") or 5))
-                key=len(shells);shells.append((key,props,poly))
-                architecture[key]={"heightMetres":max(2,float(props.get("render_height") or 5))}
-                groups[WALL].walls(poly,height,roof);groups[ROOF].surface(poly,lambda x,z:np.full_like(x,roof))
-                draw_poly(poly,"#405052")
+        for props,outline,_ in municipal_features(tile,"building",tx,ty,local,mask,clip=False):
+            for footprint in parts(outline,"Polygon"):
+                top,roof,raised_base=outer_building_span(props,footprint,height)
+                for poly in parts(footprint.intersection(mask),"Polygon"):
+                    if poly.area<2 or landmarks.owns(poly):continue
+                    key=len(shells);shells.append((key,props,poly))
+                    architecture[key]={"heightMetres":top}
+                    groups[WALL].walls(poly,height,roof,raised_base)
+                    groups[ROOF].surface(poly,lambda x,z:np.full_like(x,roof))
+                    draw_poly(poly,"#405052")
         # A photograph supplies boundaries only. Render traced ground with the same materials as mapped land.
         def area_union(geometries):
             polygons=[p for geom in geometries for p in parts(geom,"Polygon")]

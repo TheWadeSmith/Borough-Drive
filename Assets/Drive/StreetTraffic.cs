@@ -130,7 +130,10 @@ public sealed partial class StreetTraffic : MonoBehaviour
         public StreetLine passStreet;
         public int firstSegment,lastSegment;
         public bool wantsOut,forwardPass;
-        public bool rejoining,officerOutside;public bool responding; public Vector3 responseGoal; public Quaternion responseHeading; public bool netPose;
+        public bool rejoining,officerOutside,responding,responseBacking,responseHasPath,netPose;
+        public Vector3 responseGoal;
+        public Quaternion responseHeading;
+        public float responseSpeed,responseClearSpeed;
         public Vector3 netPosition;
         public bool impactRecovery,netImpact,followingImpact;
         public float nextImpactSearch,impactPoseUntil,impactSupportUntil,impactSupportY;
@@ -313,6 +316,37 @@ public sealed partial class StreetTraffic : MonoBehaviour
         return new Vector3(p.x,y-.025f,p.y);
     }
     Quaternion Rotation(Vehicle c)=>Quaternion.LookRotation(Position(c,1.7f)-Position(c,-1.7f),Vector3.up);
+    static float TurnSpeedFactor(float alignment)=>Mathf.Lerp(.48f,1,Mathf.InverseLerp(.55f,.98f,alignment));
+    static float ApproachTrafficSpeed(float speed,float target,bool urgent)=>
+        Mathf.MoveTowards(speed,target,(speed>target?6.8f:urgent?4.8f:1.9f)*Time.fixedDeltaTime);
+    float ClearSpeedAhead(int id,Vehicle car,Vector3 pos,Vector3 forward,bool onRoute){
+        float watch=11+car.speed*1.6f;
+        // A pursuit waypoint can turn away before the end of the straight sensing corridor.
+        if(!onRoute)watch=Mathf.Min(watch,Mathf.Max(2f,Planar(car.responseGoal-pos).magnitude));
+        var half=car.hull.size*.5f;
+        var nose=pos+car.body.rotation*(car.hull.center+Vector3.forward*(half.z-.25f));
+        int count=Physics.BoxCastNonAlloc(nose,new Vector3(half.x+.08f,half.y*.72f,.18f),forward,hits,car.body.rotation,watch,Physics.AllLayers,QueryTriggerInteraction.Collide);
+        Collider obstructing=null;float nearest=float.PositiveInfinity;
+        bool inLane=onRoute&&(Position(car,0)-pos).sqrMagnitude<1.5f*1.5f;
+        for(int h=0;h<count;h++){
+            var hit=hits[h];
+            if(hit.rigidbody==car.body||hit.normal.y>.65f||!TrafficContact(hit.collider))continue;
+            if(inLane&&hit.distance>0&&!OnPath(car,hit.point,hit.distance))continue;
+            // Two cars meeting at a merge can each see the other ahead. The lower slot goes first.
+            int other=TrafficSlot(hit.collider);
+            if(other>id&&cars[other].ahead==id&&cars[other].speed<.5f)continue;
+            if(hit.distance<nearest){nearest=hit.distance;obstructing=hit.collider;}
+        }
+        car.ahead=obstructing?TrafficSlot(obstructing):-1;
+        bool canPass=obstructing&&IsBypassObstacle(obstructing);
+        float standOff=canPass?7f:1.3f;
+        float target=count==hits.Length?0:float.PositiveInfinity;
+        if(obstructing)target=Mathf.Min(target,Mathf.Sqrt(8*Mathf.Max(0,nearest-standOff)));
+        if(car.speed<.6f&&nearest<standOff+.8f&&canPass){
+            if(car.blocker!=obstructing||car.blockedSince<0){car.blocker=obstructing;car.blockedSince=Time.time;}
+        }else{car.blocker=null;car.blockedSince=-1;}
+        return target;
+    }
     float Desired(int id){
         var car=cars[id];
         if(car.wantsOut||ShouldWaitAtDoor(id)){car.blocker=null;car.blockedSince=-1;return 0;}
@@ -327,30 +361,8 @@ public sealed partial class StreetTraffic : MonoBehaviour
         if(lane.IsTrip)target=TripSpeed(car,lane,target);
         if(car.wear.FlatMask!=0)target=Mathf.Min(target,panicking?4.6f:2.2f);
         var future=Position(car,8)-pos;
-        target*=Mathf.Lerp(.48f,1,Mathf.InverseLerp(.55f,.98f,Vector3.Dot(forward,future.normalized)));
-        float watch=11+car.speed*1.6f;
-        var half=car.hull.size*.5f;
-        var nose=pos+car.body.rotation*(car.hull.center+Vector3.forward*(half.z-.25f));
-        int count=Physics.BoxCastNonAlloc(nose,new Vector3(half.x+.08f,half.y*.72f,.18f),forward,hits,car.body.rotation,watch,Physics.AllLayers,QueryTriggerInteraction.Collide);
-        Collider obstructing=null;float nearest=float.PositiveInfinity;
-        bool inLane=(Position(car,0)-pos).sqrMagnitude<1.5f*1.5f;
-        for(int h=0;h<count;h++){
-            var hit=hits[h];
-            if(hit.rigidbody==car.body||hit.normal.y>.65f||!TrafficContact(hit.collider))continue;
-            if(inLane&&hit.distance>0&&!OnPath(car,hit.point,hit.distance))continue;
-            // Two cars meeting at a merge can each see the other ahead. The lower slot goes first.
-            int other=TrafficSlot(hit.collider);
-            if(other>id&&cars[other].ahead==id&&cars[other].speed<.5f)continue;
-            if(hit.distance<nearest){nearest=hit.distance;obstructing=hit.collider;}
-        }
-        car.ahead=obstructing?TrafficSlot(obstructing):-1;
-        bool canPass=obstructing&&IsBypassObstacle(obstructing);
-        float standOff=canPass?7f:1.3f;
-        if(count==hits.Length)target=0;
-        if(obstructing)target=Mathf.Min(target,Mathf.Sqrt(8*Mathf.Max(0,nearest-standOff)));
-        if(car.speed<.6f&&nearest<standOff+.8f&&canPass){
-            if(car.blocker!=obstructing||car.blockedSince<0){car.blocker=obstructing;car.blockedSince=Time.time;}
-        }else{car.blocker=null;car.blockedSince=-1;}
+        target*=TurnSpeedFactor(Vector3.Dot(forward,future.normalized));
+        target=Mathf.Min(target,ClearSpeedAhead(id,car,pos,forward,true));
         // Look across intersecting routes before their bodies enter our lane. Stable priority prevents mutual yielding.
         for(int j=0;j<id;j++){
             var other=cars[j];if(other.parked.valid||!other.body.gameObject.activeSelf)continue;if((other.body.position-pos).sqrMagnitude>24*24)continue;
@@ -493,12 +505,12 @@ public sealed partial class StreetTraffic : MonoBehaviour
         var route=routes[c.route];
         Vector2 at=route.At(c.distance),before=at-route.At(c.distance-2);
         Vector2 after=route.At(c.distance+Mathf.Clamp(5+c.speed*1.25f,7,16))-at;
-        float turn=Vector2.SignedAngle(before,after);
+        float turn=c.responding?-Mathf.DeltaAngle(c.body.rotation.eulerAngles.y,c.responseHeading.eulerAngles.y):Vector2.SignedAngle(before,after);
         bool pulse=Mathf.Repeat(signalTime,.84f)<.42f;
         bool left=turn>18,right=turn< -18;
         bool headlights=session.Extras&&session.Extras.Night;
         bool reverse=(!c.body.isKinematic&&Vector3.Dot(c.body.linearVelocity,c.body.rotation*Vector3.forward)<-.28f)||
-            now<c.reverseUntil||c.impactRecovery&&c.impactPath!=null&&c.impactPath.reversing;
+            now<c.reverseUntil||c.responding&&c.responseBacking&&c.speed>.28f||c.impactRecovery&&c.impactPath!=null&&c.impactPath.reversing;
         var lamps=headlights?VehicleLampState.Head:VehicleLampState.Off;
         if(braking)lamps|=VehicleLampState.Brake;
         if(reverse)lamps|=VehicleLampState.Reverse;
@@ -543,7 +555,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
             }
             if(!Watching&&c.followingImpact){
                 c.followingImpact=c.netImpact=false;
-                if(CivilianImpact(i,c))BeginImpactRecovery(c);
+                if(TrafficImpact(i,c))BeginImpactRecovery(c);
             }
             UpdateBodyMode(c);
             if(Watching&&c.followingImpact&&FollowImpactPose(c)){UpdateLamps(c);continue;}
@@ -563,9 +575,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
                 c.rejoining=false;
             }
             if(!Watching&&c.responding&&!c.parked.valid){
-                var step=Vector3.MoveTowards(c.body.position,c.responseGoal,c.speed*Time.fixedDeltaTime);
-                step.y=session.Map.ground.Height(step.x,step.z)-.025f;
-                MoveTraffic(c,step,c.responseHeading,c.speed<=0);UpdateLamps(c);continue;
+                DrivePatrol(i,c);UpdateLamps(c);continue;
             }
             if(!Watching&&c.wantsOut&&SpeedAt(i)<.85f&&!IsRidden(i)){Abandon(i,c);continue;}
             if(c.parked.valid){ParkedMotion(c);continue;}
@@ -581,7 +591,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
                     c.target=Desired(i);c.nextSense=Time.fixedTime+.12f;
                     if(Mathf.Abs(c.panicOffset)<.3f&&CanBypassAtTripStation(c))TryBypass(c);
                 }
-                c.speed=Mathf.MoveTowards(c.speed,c.target,(c.speed>c.target?6.8f:Time.time<c.panicUntil?4.8f:1.9f)*Time.fixedDeltaTime);
+                c.speed=ApproachTrafficSpeed(c.speed,c.target,Time.time<c.panicUntil);
             }
             if(!Watching||Time.unscaledTime-c.received<.22f){
                 float step=c.speed*Time.fixedDeltaTime;

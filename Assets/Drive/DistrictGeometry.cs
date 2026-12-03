@@ -17,6 +17,7 @@ public static class DistrictGeometry
             "Sidewalks (survey) / broomconcrete" or "Surveyed paths / broomconcrete" or
             "Driveways / broomconcrete" or "Surveyed parking / broomconcrete" => "broomconcrete",
             "Granite curbs / castconcrete" => "castconcrete",
+            "Surveyed parking / gravel" => "gravel",
             _ => null
         };
     }

@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from urllib.request import Request,urlopen
 import numpy as np
 from PIL import Image
-from shapely import contains_xy
+from shapely import contains_xy, disjoint_subset_union_all
 from shapely.geometry import box,Polygon
 from shapely.ops import unary_union
 
@@ -142,9 +142,11 @@ class Cover:
             if not polygon.is_valid:polygon=polygon.buffer(0)
             if polygon.area>=dx*dz:
                 patches.append(polygon.simplify(spacing*.23,preserve_topology=True))
-        return unary_union(patches) if patches else Polygon()
+        # Aerial contours are mostly separate islands. Dissolve only the
+        # connected subsets so isolated vegetation patches skip the global overlay.
+        return disjoint_subset_union_all(patches) if patches else Polygon()
 
-    def path_surface(self, corridor, *, max_spacing=2):
+    def path_surface(self, corridor, *, max_spacing=2, verify_mineral=False):
         """Follow visible neutral, non-vegetated pavement around a mapped pedestrian alignment."""
         if self.rgb is None or corridor.is_empty or max(self.dx,self.dz)>max_spacing:return Polygon()
         x0,z0,x1,z1=corridor.bounds
@@ -153,6 +155,11 @@ class Cover:
         if k<=i or l<=j:return Polygon()
         rgb=self.rgb[j:l,i:k]
         neutral=(rgb.max(axis=2)-rgb.min(axis=2)<39)&(rgb.mean(axis=2)>55)&(~self.green[j:l,i:k])
+        if verify_mineral:
+            # Shaded turf can be neutral in RGB while still reflecting near infrared.
+            if self.nir is None:return Polygon()
+            red=rgb[:,:,0];nir=self.nir[j:l,i:k]
+            neutral &= (nir>0)&(nir-red<.23*(nir+red+1))
         allowed=contains_xy(corridor,(self.x+(np.arange(i,k)+.5)*self.dx)[None,:],
                             (self.z-(np.arange(j,l)+.5)*self.dz)[:,None])
         boxes=[]

@@ -1,4 +1,4 @@
-"""Bake OSM street objects by feature type, before processing architectural façades."""
+"""Bake OSM street objects by feature type, before processing architectural faÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â§ades."""
 import collections
 import math
 import numpy as np
@@ -84,7 +84,7 @@ def owns_footprint(t,category):
     if category in ("mural","plaque","relief","fence marker") and t.get("building") not in (None,"no","roof"):return False
     return t.get("building") in (None,"no","yes","shelter","roof","carport","hut","shed","statue","monument","memorial","gazebo","pavilion")
 
-def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,ground,group,face,nav,solid,number,landmark_mask=None,park_paths=None,site_parts=None,transit_labels=(),clearance=None,*,canopy_ownership=None):
+def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,ground,group,face,nav,solid,number,landmark_mask=None,park_paths=None,site_parts=None,transit_labels=(),clearance=None,*,canopy_ownership=None,parking=None):
     stone=(155,149,135);bronze=(86,84,68);metal=(62,74,74);pale=(193,191,174);wood=(128,92,62)
     entries=[];labels=list(transit_labels);counts=collections.Counter();pinned=collections.defaultdict(list)
     road_tree=STRtree([r[2] for r in roads]);solid_tree=STRtree([p for _,_,p in buildings])
@@ -117,6 +117,9 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         kind=category(t)
         if kind=="bicycle rack" and k in replaced_racks:continue
         if kind:candidates.append(("node/"+k,t,Point(nodes[k]),kind))
+    covered_parking=STRtree([p for _,t,p in polygons if t.get("amenity")=="parking"
+        and t.get("parking","surface")=="surface" and t.get("covered")=="yes"])
+    stall_tree=None
     park_roof_types=("picnic shelter","gazebo")
     roof_types=("shelter","canopy",*park_roof_types)
     # Resolve park roof ownership before covered furniture decisions. Prefer
@@ -449,6 +452,52 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                         box(x,(post_top+.10)/2,z,.15,post_top-.10,.15,metal,True)
                         nav.append(foot)
             ranges["profile"]="stock mapped fuel canopy"
+        elif (kind=="canopy" and shape.geom_type=="Polygon" and t.get("power")=="generator"
+              and (t.get("generator:method")=="photovoltaic" or t.get("generator:type")=="solar_photovoltaic_panel")
+              and len(covered_parking.query(shape,predicate="covered_by"))):
+            from shapely import get_coordinates,union_all
+            from solar_carports import emit as emit_solar_carport
+            # Covered service aisles pass under this roof. Public streets and buildings
+            # still exclude an overhead installation, and every road excludes its posts.
+            if not area.covers(shape) or len(solid_tree.query(shape,predicate="intersects")):
+                continue
+            if any(tags.get("highway")!="service" and line.distance(shape)<width*.5
+                   for _,tags,line,width,_ in (roads[i] for i in road_tree.query(shape.buffer(32)))):
+                continue
+            if stall_tree is None:
+                from parking_sites import rect as parking_rectangle
+                stalls=[]
+                for stall in (parking or {}).get("stalls",()):
+                    yaw=math.radians(stall["yaw"])
+                    stalls.append(parking_rectangle((stall["x"],stall["z"]),(math.sin(yaw),math.cos(yaw)),
+                                                   stall["width"],stall["length"]))
+                stall_tree=STRtree(stalls)
+            blocked=[road_area.intersection(shape),*(stall_tree.geometries[i] for i in stall_tree.query(shape))]
+            if clearance:
+                blocked.extend(s for s in clearance.occupied if s.intersects(shape))
+                blocked.extend((clearance.protected.intersection(shape),clearance.sidewalks.intersection(shape)))
+            if park_paths is not None:blocked.append(park_paths.intersection(shape))
+            def local_abs(p):
+                x,y,z=p
+                return ((x-q.x)*nz-(z-q.y)*nx,y-ground.height(x,z),(x-q.x)*nx+(z-q.y)*nz)
+            def solar_face(pts,col,normal,coll):
+                x,y,z=normal
+                polygon([local_abs(v) for v in pts],col,(x*nz-z*nx,y,x*nx+z*nz),coll)
+            def solar_member(a,b,r,coll):
+                tube(local_abs(a),local_abs(b),r,(99,108,111),solid=coll,sides=4)
+            grade=ground.height(q.x,q.y)
+            thickness=.16
+            top=number(t.get("height"),None) if t.get("height") else None
+            bottom=number(t.get("min_height"),None) if t.get("min_height") else None
+            crest=max((ground.height(x,z) for x,z in get_coordinates(ground.patches(shape))),default=grade)
+            if bottom is None:bottom=top-thickness if top is not None else crest-grade+3.8
+            if top is not None:thickness=top-bottom
+            # Allow for the underside rafter and raised parking surface at the highest point.
+            if (grade+bottom-crest<3 or not .04<=thickness<=1 or not emit_solar_carport(
+                    shape,union_all(blocked),ground.height,grade+bottom,thickness,solar_face,solar_member,nav)):
+                continue
+            if clearance:clearance.occupied.extend(nav[nav_start:])
+            ranges["profile"]="photovoltaic parking canopy"
         elif kind in park_roof_types:
             if not at_grade_shelter(t):
                 continue

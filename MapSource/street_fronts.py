@@ -1,10 +1,101 @@
 """Street-facing entrances, window reveals and documented landmark frontage details."""
 import opening_clearance as clearance
 import math
-from shapely.geometry import Point, LineString
+from dataclasses import dataclass
+from shapely.geometry import Point, LineString, Polygon
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 from wall_surfaces import wall_local_uv
+
+
+RETAIL_RECESS_DEPTH = 1.10
+SHOP_THRESHOLD = .19
+
+
+@dataclass(frozen=True)
+class ShopGrade:
+    datum: float
+    height: float
+    recess_head: float
+    upper_part: int | None
+    upper_edge: tuple | None
+    roof_cut: Polygon
+
+    def absolute_face(self, face, ground):
+        def emit(mesh, points, uv, color, mode, indices):
+            # Only the foot of the skirt follows terrain. Keep sash and threshold level.
+            placed = [(x, min(self.datum+y,ground(x,z)-.10) if y<=.11 else self.datum+y,z)
+                      for x,y,z in points]
+            face(mesh,placed,uv,color,mode,indices,world_space=True)
+        return emit
+
+
+def fit_shop_grade(edge, doors, signs, ground, walk, datum, shell, upper_parts):
+    """Fit stock shop geometry between the entrance approach and the existing eave."""
+    span=math.dist(*edge)
+    if len(doors)!=1 or not 4.5<=span<=32:
+        return None
+    (x,z),(ex,ez)=edge
+    dx,dz=(ex-x)/span,(ez-z)/span
+    def point(u,d):
+        return x+dx*u+dz*d,z+dz*u-dx*d
+
+    # Use the same walk lift as the native mapped/surveyed sidewalks. Look
+    # across the entrance width and its approach, not at the building center.
+    door=doors[0]
+    if not 1.0<=door<=span-1.0:
+        return None
+    approach=[]
+    for u in (door-.78,door,door+.78):
+        samples=[ground(*p)+.12 for p in (point(u,d) for d in (.15,.55,1.25)) if walk(*p)]
+        if not samples:
+            return None
+        approach.extend(samples)
+    threshold=max(approach)+.04
+    if threshold-min(approach)>.16:
+        return None
+    level=threshold-SHOP_THRESHOLD
+    if level-datum<.50:
+        return None
+
+    # Check the entire ground-floor run and the depth used by the awnings.
+    # The 1.2 m interval also samples the worst target slope near the ground grid seams.
+    intervals=math.ceil(span/1.2)
+    grades=[ground(*point(span*i/intervals,d))+.12
+            for i in range(intervals+1) for d in (0.,-.35,1.05)]
+    if max(grades)-min(grades)>.30 or level+.48-max(grades)<.19:
+        return None
+    if level+2.73-max(grades)<2.28:
+        return None
+
+    recess_head=level+3.68-datum
+    cut=Polygon([*edge,point(span,-RETAIL_RECESS_DEPTH),point(0,-RETAIL_RECESS_DEPTH)])
+    owner=None
+    upper_edge=None
+    eave=shell
+    if recess_head>shell-.18:
+        # A single upper part must carry this entire exact facing wall and
+        # cover the recessed pocket. A divided or ambiguous wall keeps its stock owner.
+        overlapping=[(i,p,h) for i,p,h in upper_parts if p.intersection(cut).area>.01]
+        if len(overlapping)!=1:
+            return None
+        owner,part,eave=overlapping[0]
+        if not part.buffer(.015).covers(cut):
+            return None
+        ring=list(orient(part,1).exterior.coords)
+        upper_edge=next(((a,b) for a,b in zip(ring,ring[1:])
+                         if math.dist(a,edge[0])<.015 and math.dist(b,edge[1])<.015),None)
+        if upper_edge is None:
+            return None
+
+    height=datum+eave-level
+    for sign in signs:
+        # Match the stock awning lift, with space for the complete sign board.
+        half=(sign.get("h") or .75)/2
+        center=max(sign["y"]-datum,3.42-.18+half+.081)
+        if center+half+.08>height:
+            return None
+    return ShopGrade(level,height,recess_head,owner,upper_edge,cut)
 
 
 class Frontages:
@@ -36,7 +127,8 @@ class Frontages:
                 if not len(self.solids.query(LineString([outside,dest]),predicate="intersects")):return True,False
         return False,party
 
-    def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=(),*,infer_ground_windows=True,wall_finish=None):
+    def build(self,poly,height,kind,color,retail,landmark,edges,bay_width,face,group,tenants,entrances,allow_fallback=True,reserved=(),display_fronts=(),*,infer_ground_windows=True,wall_finish=None,
+              shop_grades=None,ground=None,inferred_front=None,inferred_entry=None,absolute_face=None):
         ring=list(orient(poly,1).exterior.coords)
         if landmark in ("citizens","square","acnb","jeweler"):
             ring=list(orient(poly.simplify(.17,preserve_topology=True),1).exterior.coords)
@@ -55,13 +147,15 @@ class Frontages:
             dx,dz=(b[0]-a[0])/length,(b[1]-a[1])/length
             nx,nz=dz,-dx
             self.edges+=1
+            fit=shop_grades.get((a,b)) if shop_grades else None
+            emit=fit.absolute_face(face,ground) if fit else face
             g=group("Architectural relief",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
             def vertex(u,y,d):return (a[0]+dx*u+nx*d,y,a[1]+dz*u+nz*d)
             def panel(points,col,material=0,uvs=None,mesh=None):
                 # A clockwise elevation faces the street. Triangulate convex panels only.
                 verts=[vertex(*pt) for pt in points]
-                face(g if mesh is None else mesh,verts,uvs if uvs is not None else [(u,y) for u,y,d in points],col,material,[v for i in range(1,len(verts)-1) for v in (0,i,i+1)])
-            def box(l,r,lo,hi,d,col,back=.008,material=0,*,field=None):
+                emit(g if mesh is None else mesh,verts,uvs if uvs is not None else [(u,y) for u,y,d in points],col,material,[v for i in range(1,len(verts)-1) for v in (0,i,i+1)])
+            def box(l,r,lo,hi,d,col,back=.008,material=0,*,field=None,mesh=None):
                 if hi<=lo or r<=l:return
                 front=[(l,lo,d),(l,hi,d),(r,hi,d),(r,lo,d)]
                 top=[(l,hi,d),(l,hi,back),(r,hi,back),(r,hi,d)]
@@ -75,14 +169,14 @@ class Frontages:
                         uv=wall_local_uv(points,(a,b),d,unfold=direction)
                         panel(points,tint,mode,uv,mesh)
                     return
-                panel(front,col,material)
+                panel(front,col,material,mesh=mesh)
                 shade=tuple(round(v*.78) for v in col)
                 wrap=material if material>=64 else 0
                 inset=abs(d-back) if wrap else 0
-                panel(top,col,wrap,[(l,hi),(l,hi+inset),(r,hi+inset),(r,hi)])
-                panel(left,shade,wrap,[(l-inset,lo),(l-inset,hi),(l,hi),(l,lo)])
-                panel(right,shade,wrap,[(r,lo),(r,hi),(r+inset,hi),(r+inset,lo)])
-                panel(bottom,shade,wrap,[(l,lo-inset),(l,lo),(r,lo),(r,lo-inset)])
+                panel(top,col,wrap,[(l,hi),(l,hi+inset),(r,hi+inset),(r,hi)],mesh=mesh)
+                panel(left,shade,wrap,[(l-inset,lo),(l-inset,hi),(l,hi),(l,lo)],mesh=mesh)
+                panel(right,shade,wrap,[(r,lo),(r,hi),(r+inset,hi),(r+inset,lo)],mesh=mesh)
+                panel(bottom,shade,wrap,[(l,lo-inset),(l,lo),(r,lo),(r,lo-inset)],mesh=mesh)
             def arch(center,half,lo,spring,d,col,material=0):
                 points=[(center-half,lo,d)]
                 for i in range(13):
@@ -197,11 +291,12 @@ class Frontages:
                 hotel=landmark in ("indigo","express")
                 indigo=landmark=="indigo"
                 hanover=landmark=="hanover"
-                top=min(height-.18,6.2 if indigo else 5.35 if hanover else 4.3 if hotel else 3.68)
+                top=min((fit.height if fit else height)-.18,
+                        6.2 if indigo else 5.35 if hanover else 4.3 if hotel else 3.68)
                 signs=[s for s in tenants if tuple(s["edge"][0])==a and tuple(s["edge"][1])==b]
                 def glass(points):
                     tile=group("Storefront glazing",((a[0]+b[0])*.5,(a[1]+b[1])*.5),False)
-                    face(tile,[vertex(*pt) for pt in points],[(u,y) for u,y,d in points],(165,195,196),0,[0,1,2,0,2,3])
+                    emit(tile,[vertex(*pt) for pt in points],[(u,y) for u,y,d in points],(165,195,196),0,[0,1,2,0,2,3])
                 def display(l,r,lo,hi):
                     if r-l<.14 or hi-lo<.2:return
                     interior=(147,115,81) if hotel else (115,109,93)
@@ -226,13 +321,20 @@ class Frontages:
                     glass([(l,lo,-.12),(l,hi,-.12),(r,hi,-.12),(r,lo,-.12)])
                     box(l,r,hi-.065,hi,-.10,metal,back=-.18)
                 def along(sign):return (sign["x"]-a[0])*dx+(sign["z"]-a[1])*dz
+                openings_supported=infer_ground_windows or (a,b)==inferred_front
                 portals=sorted(entrances.get((a,b),[]))
-                if not entrances and allow_fallback and infer_ground_windows:
+                if not entrances and allow_fallback and openings_supported:
                     portals=sorted(along(s) for s in signs)
                     if hotel and signs:portals=[length*(.70 if indigo else .73)]
-                    if not tenants and (a,b)==primary:portals=[length*.5]
+                    if not tenants and (a,b)==(inferred_front or primary):
+                        portals=[length*.5]
                     fitted=[clearance.fit_entry((a,b),u,min(.94 if retail else .65,length*.18)+.08) for u in portals]
                     portals=sorted({u for u in fitted if u is not None})
+                local_sills={}
+                if (a,b)==inferred_front and not entrances and inferred_entry is not None:
+                    local_sills={u:grade for u in portals
+                                 if (grade:=inferred_entry((a,b),u)) is not None}
+                    portals=list(local_sills)
                 # Place one lobby or shop door at each tenant's own position. Lay out
                 # the window bays in the remaining spans so a mullion cannot bisect a door.
                 bays=[]
@@ -273,9 +375,23 @@ class Frontages:
                         wall_box(l,l+pier,.10,top-.16,.08,wall_tint,cladding)
                         wall_box(r-pier,r,.10,top-.16,.08,wall_tint,cladding)
                         l+=pier;r-=pier
-                        if door:
+                        if door and local_sills:
+                            from street_carpentry import Elevation
+                            kit=Elevation((a,b),group,absolute_face)
+                            sill=local_sills[portals[0]]
+                            kit.detail_layer="Inferred entrance threshold"
+                            kit.collision=True
+                            kit.closed_blocks=True
+                            kit.block(l,r,sill-.20,sill,-.36,.24,(plinth,0))
+                            kit.collision=False
+                            kit.detail_layer="Architectural relief"
+                            kit.block(l,r,sill,sill+2.18,-.35,-.25,(metal,0))
+                            kit.block(l+.035,r-.035,sill+.025,sill+2.10,-.25,-.19,((85,69,53),0))
+                            kit.block(l+.09,r-.09,sill+1.05,sill+1.85,-.19,-.15,((52,70,70),23))
+                        elif door:
                             # Walkable-grade sill and a shaded door behind the facade plane.
-                            box(l,r,.10,.19,.10,plinth,back=-.35)
+                            threshold=group("Shop entrance thresholds",((a[0]+b[0])*.5,(a[1]+b[1])*.5),True) if fit else None
+                            box(l,r,.10,SHOP_THRESHOLD,.10,plinth,back=-.35,mesh=threshold)
                             box(l,r,.19,2.55,-.25,metal,back=-.35)
                             if retail or hotel:
                                 sash(l+.05,r-.05,.39,2.45,-.205)
@@ -287,7 +403,7 @@ class Frontages:
                                 sash(l+.15,r-.15,1.30,2.30,-.15)
                             sash(l,r,2.58,top-.29,-.21)
                         else:
-                            if not infer_ground_windows:
+                            if not openings_supported:
                                 wall_box(l,r,.10,top-.16,.055,wall_tint,cladding)
                                 continue
                             sill=.48 if retail or hotel else 1.03

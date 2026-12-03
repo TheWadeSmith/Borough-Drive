@@ -17,7 +17,12 @@ def acquire(geo, load, activity):
         return None,None
     bbox=f"{s:.7f},{w:.7f},{n:.7f},{e:.7f}"
     classes="|".join(sorted(ROAD_TYPES))
-    query=f'[out:xml][timeout:25];(way["highway"~"^({classes})$"]({bbox});rel["type"="restriction"]({bbox});way["barrier"~"^(guard_rail|jersey_barrier|barrier_block|fence|wall)$"]({bbox}););(._;>>;);out body;'
+    walk_types="footway|path|pedestrian|steps|cycleway"
+    # Include real bridge portals and their immediately connected walking ways.
+    # One aggregate request keeps page boundaries from becoming false abutments.
+    walk_query=(f'way["bridge"]["highway"~"^({walk_types})$"]({bbox})->.walkbridges;'
+                f'node(w.walkbridges)->.walknodes;way(bn.walknodes)["highway"~"^({walk_types})$"]->.walkjoins;')
+    query=f'[out:xml][timeout:25];{walk_query}(.walkbridges;.walkjoins;way["highway"~"^({classes})$"]({bbox});rel["type"="restriction"]({bbox});way["barrier"~"^(guard_rail|jersey_barrier|barrier_block|fence|wall)$"]({bbox}););(._;>>;);out body;'
     for service in ("https://overpass-api.de/api/interpreter","https://overpass.private.coffee/api/interpreter"):
         url=service+"?"+urlencode({"data":query})
         try:

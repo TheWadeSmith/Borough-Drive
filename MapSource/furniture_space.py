@@ -14,13 +14,17 @@ STREET_FITTINGS = frozenset(("telephone booth","telephone kiosk","mailbox","benc
     "bus stop","newsstand","ticket kiosk","flagpole","picnic table","trail sign","shelter","picnic shelter"))
 
 
-def movements(roads, pavement, surveys, parking=None):
+def movements(roads, pavement, surveys, parking=None, *, aisle_surfaces=None):
     areas=[roads,*pavement.driveways]
     areas.extend(poly for (kind,_),poly in surveys.surfaces.items() if kind=="Driveway")
     parking=parking or {}
+    aisle_surfaces=aisle_surfaces or {}
     for lot in parking.get("lots",[]):
-        for points in lot.get("aisles",[]):
-            if len(points)>=2:areas.append(LineString(points).buffer(2.8))
+        if lot.get("id") in aisle_surfaces:
+            areas.append(aisle_surfaces[lot["id"]])
+        else:
+            for points in lot.get("aisles",[]):
+                if len(points)>=2:areas.append(LineString(points).buffer(2.8))
         entry=lot.get("entry")
         if entry:areas.append(LineString(entry.get("route") or [entry["road"],entry["inside"]]).buffer(2.55))
     for site in parking.get("stations",[]):

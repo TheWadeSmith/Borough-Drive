@@ -10,7 +10,7 @@ public sealed partial class DriverCareer
         // Recovery: seconds spent trying to move without getting anywhere, and what has been tried.
         // noCloser: seconds without getting 2 m closer to the current goal, across recovery attempts.
         public float repath,stalled,reverseUntil,noCloser,bestGap=float.MaxValue;public Vector3 lastMoved,lastGoal;public int recoveries;
-        public bool detouring,reenter,roadEnd;public Vector3 detour;
+        public bool detouring,reenter,roadEnd,recoveringImpact;public Vector3 detour;
     }
     readonly Dictionary<string,Patrol> patrols=new();
     AudioSource voice,effects;int audioPriority;
@@ -181,13 +181,19 @@ public sealed partial class DriverCareer
     }
     void Move(Patrol p,ref Vector3 pos,ref float yaw,Vector3 dest,float speed,float dt){
         pos=p.root.position;yaw=p.root.eulerAngles.y;p.repath-=dt;
+        bool recovering=session.Traffic.RecoveringPatrol(p.slot);
+        if(recovering!=p.recoveringImpact){
+            // Plan from the displaced body. A pursuit street need not have a civilian circuit.
+            p.path=null;p.recoveringImpact=recovering;
+        }
+        if(recovering){p.reverseUntil=0;p.stalled=p.noCloser=0;p.lastMoved=pos;}
         float gap=CareerStreets.Flat(dest-pos).magnitude;
         if((pos-p.lastMoved).sqrMagnitude>4||gap<14||speed<=0){p.lastMoved=pos;p.stalled=0;}else p.stalled+=dt;
         if((dest-p.lastGoal).sqrMagnitude>100){p.lastGoal=dest;p.bestGap=gap;p.noCloser=0;}
         if(gap<p.bestGap-2||gap<14){p.bestGap=Mathf.Min(p.bestGap,gap);p.noCloser=0;}else p.noCloser+=dt;
         if(Time.time<p.reverseUntil){
             // Back straight out of whatever holds the nose before trying again.
-            session.Traffic.GuidePatrol(p.slot,pos-p.root.forward*3,yaw,4);return;
+            session.Traffic.GuidePatrol(p.slot,pos-p.root.forward*3,yaw,-4);return;
         }
         if(p.stalled>3)Recover(p,pos,dest);
         if(p.detouring&&CareerStreets.Flat(p.detour-pos).sqrMagnitude<18*18){p.detouring=false;p.repath=0;}
@@ -200,7 +206,22 @@ public sealed partial class DriverCareer
         Vector3 next=pos;
         if(p.path!=null){
             while(p.next<p.path.Count&&CareerStreets.Flat(p.path[p.next]-pos).sqrMagnitude<5)p.next++;
-            if(p.next<p.path.Count)next=p.path[p.next];
+            if(p.next<p.path.Count){
+                next=p.path[p.next];
+                // Brake on approach and aim into the outgoing road as we reach the junction.
+                var approach=CareerStreets.Flat(next-pos);
+                if(p.next+1==p.path.Count)
+                    speed=Mathf.Min(speed,Mathf.Sqrt(8f*Mathf.Max(0,approach.magnitude-.5f)));
+                else if(approach.sqrMagnitude>.01f){
+                    var exit=CareerStreets.Flat(p.path[p.next+1]-next);
+                    if(exit.sqrMagnitude>.01f){
+                        float gapToTurn=approach.magnitude;
+                        float turnLimit=Mathf.Lerp(3.2f,speed,Mathf.Clamp01(Vector2.Dot(approach.normalized,exit.normalized)));
+                        speed=Mathf.Min(speed,Mathf.Sqrt(turnLimit*turnLimit+2*4f*Mathf.Max(0,gapToTurn-4f)));
+                        next=Vector3.MoveTowards(next,p.path[p.next+1],Mathf.Max(0,4f-gapToTurn));
+                    }
+                }
+            }
         }
         p.roadEnd=p.path!=null&&p.next>=p.path.Count&&gap>=14;
         if(p.roadEnd){p.stalled=0;p.lastMoved=pos;}
@@ -208,7 +229,7 @@ public sealed partial class DriverCareer
         if(delta.sqrMagnitude>.2f)yaw=Mathf.Atan2(delta.x,delta.z)*Mathf.Rad2Deg;
         if(EntersVehicleSpace(pos,pos+delta.normalized,session.Car.transform.position)||
             session.Link.Together&&EntersVehicleSpace(pos,pos+delta.normalized,session.Link.LastVehicle.position))speed=0;
-        session.Traffic.GuidePatrol(p.slot,next,yaw,delta.sqrMagnitude>.2f?speed:0);
+        session.Traffic.GuidePatrol(p.slot,next,yaw,delta.sqrMagnitude>.2f?speed:0,p.path!=null);
     }
     static List<Vector3> Join(List<Vector3> a,List<Vector3> b){if(a==null||b==null)return a??b;a.AddRange(b);return a;}
     // A unit that cannot progress reverses, then approaches from beyond the goal, then hands over to a fresh unit.

@@ -18,6 +18,21 @@ sealed class AreaBuildJob : MonoBehaviour
     DistrictSession session;
     string directory;
     bool cancelled;
+    double sampledAt,cpuSeconds;
+    public string WorkerCpu {get;private set;}
+    public bool WorkerRunning=>worker!=null&&!cancelled;
+    public string JobPhase{
+        get{
+            if(Progress.Failed)return "Build stopped";
+            if(Progress.Finished)return "Saved and ready";
+            if(cancelled)return "Cancelling";
+            if(Progress.AwaitingSave)return "Waiting for you to pause";
+            if(verification!=null)return verification.IsCompleted&&session.Loading?
+                "Waiting for district travel":"Verifying the saved package";
+            if(WorkerRunning)return "Area worker running";
+            return "Preparing the area worker";
+        }
+    }
     public AreaBuildProgress Progress {get;private set;}
     public DriveLocation Result {get;private set;}
     public string Name {get;private set;}
@@ -119,6 +134,7 @@ sealed class AreaBuildJob : MonoBehaviour
             started=worker.Start();
             if(!started)throw new IOException("Could not start the area builder.");
             worker.BeginOutputReadLine();worker.BeginErrorReadLine();
+            ResetWorkerCpu();
         }catch(Exception error){
             if(started){
                 cancelled=true;Message=error.Message;
@@ -152,8 +168,29 @@ sealed class AreaBuildJob : MonoBehaviour
         catch(System.ComponentModel.Win32Exception error){Debug.LogWarning("Could not stop area worker · "+error.Message);return false;}
     }
 
+    void ResetWorkerCpu(){
+        sampledAt=-1;cpuSeconds=0;WorkerCpu=null;
+    }
+    void SampleWorkerCpu(){
+        double now=Stopwatch.GetTimestamp()/(double)Stopwatch.Frequency;
+        double span=now-sampledAt;
+        if(sampledAt>=0&&span<2)return;
+        try{
+            worker.Refresh();
+            double total=worker.TotalProcessorTime.TotalSeconds;
+            if(sampledAt>=0&&total>=cpuSeconds){
+                double spent=total-cpuSeconds;
+                string activity=spent/span>=.025?"Active":"Low activity";
+                WorkerCpu=FormattableString.Invariant($"{activity} · {spent:0.00} CPU s / {span:0.0} s");
+            }else WorkerCpu=null;
+            sampledAt=now;cpuSeconds=total;
+        }catch(Exception e) when(e is InvalidOperationException||e is System.ComponentModel.Win32Exception||e is NotSupportedException){
+            WorkerCpu="Sample unavailable";sampledAt=now;cpuSeconds=double.PositiveInfinity;
+        }
+    }
     void DisposeWorker(){
         worker?.Dispose();worker=null;
+        ResetWorkerCpu();
         while(output.TryDequeue(out _)){}
     }
 
@@ -175,7 +212,7 @@ sealed class AreaBuildJob : MonoBehaviour
                 }
                 var (start,note,request,reuseKey)=ready.GetAwaiter().GetResult();
                 RequestJson=request;
-                if(note!=null)Progress.Receive("BD_ACTIVITY\t"+note);
+                if(note!=null)Progress.Note(note);
                 if(replacement==null&&RequestReuseSources&&LocationCatalog.FindSavedRequest(reuseKey) is DriveLocation cached){
                     Complete(cached,"Opened the matching saved area.",false);
                     return;
@@ -184,7 +221,7 @@ sealed class AreaBuildJob : MonoBehaviour
                 return;
             }
             if(worker!=null){
-                if(!worker.HasExited)return;
+                if(!worker.HasExited){SampleWorkerCpu();return;}
                 worker.WaitForExit();
                 int code=worker.ExitCode;
                 DrainOutput();
@@ -238,12 +275,12 @@ sealed class AreaBuildJob : MonoBehaviour
     }
 
     void Complete(DriveLocation result,string message,bool learn){
-        Result=result;Message=message;Unread=true;Progress.End(true,message,learn);
+        Result=result;Message=AreaBuildProgress.SafeText(message);Unread=true;Progress.End(true,Message,learn);
         Clean(directory);directory=null;replacement=null;
     }
 
     void Fail(string message){
-        Message=message;Unread=true;Progress.End(false,message);
+        Message=AreaBuildProgress.SafeText(message);Unread=true;Progress.End(false,Message);
         Clean(directory);directory=null;replacement=null;
     }
 

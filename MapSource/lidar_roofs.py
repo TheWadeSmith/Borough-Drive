@@ -97,6 +97,36 @@ class RoofSurface:
         return np.column_stack((x,z,values[good]))
 
 
+def part_height(tags,poly,number,surface,datum,ortho,parent_top):
+    """Resolve one mapped part, with all vertical dimensions on the parent's datum."""
+    from roof_forms import SHAPES,documented_rise,level_based_top
+    min_level=number(tags.get("building:min_level"),0)
+    roof_only=tags.get("building:part")=="roof"
+    minimum=tags.get("min_height") or (tags.get("roof:min_height") if roof_only else None)
+    bottom=number(minimum,min_level*3.45)
+    mapped=number(tags.get("height"),0)
+    if mapped>bottom:return bottom,mapped,"mapped height"
+    rise=documented_rise(tags,number)
+    if roof_only and bottom>0 and rise>0:
+        return bottom,bottom+rise,"mapped eave and roof rise"
+    levels=number(tags.get("building:levels"),0)
+    if surface is not None and levels>min_level and poly.area>=20:
+        # Use only returns inside this part. A parent envelope or a generic floor
+        # pitch cannot distinguish the sibling roof steps.
+        samples=surface.samples(poly,datum,ortho=ortho)
+        if samples is not None and len(samples)>=12:
+            low,high,peak=np.percentile(samples[:,2],[15,85,95])
+            pitched=tags.get("roof:shape") in SHAPES
+            top=float(peak if pitched else high)
+            wall_rise=rise or min(3.2,top*.23) if pitched else 0.
+            storey=(top-wall_rise-bottom)/(levels-min_level)
+            if (2.05<=storey<=(7. if levels-min_level<=1 else 5.5)
+                    and (pitched or high-low<=1.7)
+                    and (not parent_top or top<=parent_top+.6)):
+                return bottom,top,"LiDAR inside mapped building part"
+    return bottom,level_based_top(tags,number),"mapped storeys; height inferred"
+
+
 class SurveyRoof:
     """A footprint-clipped, low-pass surface. Boundary vertices use in-footprint returns only."""
     def __init__(self,poly,samples,top):

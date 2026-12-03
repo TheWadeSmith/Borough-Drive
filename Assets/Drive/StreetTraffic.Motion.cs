@@ -64,11 +64,48 @@ public sealed partial class StreetTraffic
         car.wear.SetState(0);SetOccupant(car,session.Crowd.EjectedOutfit(slot,Position(car,0)));Enable(car,true);
         return slot;
     }
-    internal void GuidePatrol(int slot,Vector3 goal,float yaw,float speed){
+    internal bool RecoveringPatrol(int slot)=>slot>=0&&slot<Count&&cars[slot].impactRecovery;
+    internal void GuidePatrol(int slot,Vector3 goal,float yaw,float speed,bool hasPath=false){
         if(!PatrolAvailable(slot))return;
-        var c=cars[slot];c.responding=true;c.rejoining=false;
+        var c=cars[slot];
+        if(!c.responding){c.responseBacking=false;c.nextSense=0;c.responseClearSpeed=0;}
+        c.responding=true;c.rejoining=false;
         c.responseGoal=goal;c.responseHeading=Quaternion.Euler(0,yaw,0);
-        c.speed=c.target=speed;
+        c.responseSpeed=speed;c.responseHasPath=hasPath;
+    }
+    void DrivePatrol(int id,Vehicle c){
+        var body=c.body;var at=body.position;
+        var forward=Planar(body.rotation*Vector3.forward).normalized;
+        if(Time.fixedTime>=c.nextSense){
+            c.responseClearSpeed=ClearSpeedAhead(id,c,at,forward,false);
+            c.nextSense=Time.fixedTime+.12f;
+        }
+        float travel=Planar(c.responseGoal-at).magnitude;
+        bool back=c.responseSpeed<0;
+        float target=Mathf.Abs(c.responseSpeed)*Mathf.Lerp(.38f,1,c.wear.Condition/100);
+        if(c.wear.FlatMask!=0)target=Mathf.Min(target,2.2f);
+        if(back){if(!RoomBehind(c))target=0;}
+        else{
+            float alignment=Vector3.Dot(forward,c.responseHeading*Vector3.forward);
+            target=Mathf.Min(target*TurnSpeedFactor(alignment),c.responseClearSpeed);
+        }
+        if(c.responseBacking!=back){
+            if(c.speed<.15f)c.responseBacking=back;
+            else target=0;
+        }
+        c.target=target;c.speed=ApproachTrafficSpeed(c.speed,target,true);
+        float dt=Time.fixedDeltaTime;
+        var aim=target>0?c.responseHeading:body.rotation;
+        // Limit curvature in distant kinematic simulation just as the local body limits angular velocity.
+        float turnRate=Mathf.Min(1.7f,c.speed/3.2f);
+        var nextHeading=Quaternion.RotateTowards(body.rotation,aim,turnRate*Mathf.Rad2Deg*dt);
+        var roll=Planar(nextHeading*Vector3.forward).normalized*(c.responseBacking?-1f:1f);
+        var step=at+roll*(c.speed*dt);
+        if(target>0&&travel<c.speed*dt)step=at+roll*travel;
+        if(body.isKinematic){
+            step.y=ImpactFloor(step,out var deck)?deck.point.y-.025f:session.Map.ground.Height(step.x,step.z)-.025f;
+        }
+        MoveTraffic(c,step,body.isKinematic?nextHeading:aim,c.speed<.05f);
     }
     internal void ReleasePatrol(int slot){
         if(slot<0||slot>=Count||!cars[slot].responding)return;
@@ -85,7 +122,7 @@ public sealed partial class StreetTraffic
                 if(cost<best){best=cost;c.route=i;c.distance=(j+t)*r.step;}
             }
         }
-        c.rejoining=true;c.cleared=c.served=-1;c.nextSense=0;c.stoppedAt=c.blockedSince=-1;c.bypassSide=0;
+        c.rejoining=!c.impactRecovery;c.cleared=c.served=-1;c.nextSense=0;c.stoppedAt=c.blockedSince=-1;c.bypassSide=0;
     }
     internal void CareerYield(Vector3 patrol,float heading){
         Vector3 forward=Quaternion.Euler(0,heading,0)*Vector3.forward;
@@ -98,12 +135,12 @@ public sealed partial class StreetTraffic
     public void Contact(int id,float speed){
         if(id<0||id>=Count)return;
         var c=cars[id];
-        bool civilian=CivilianImpact(id,c);
-        if(Watching&&civilian)return; // The host owns the displaced body and the route handoff.
+        bool recover=TrafficImpact(id,c);
+        if(Watching&&recover)return; // The host owns the displaced body and the route handoff.
         float until=Time.fixedTime+Mathf.Clamp(speed*.095f,.32f,1.6f);
-        c.recoverUntil=civilian?Mathf.Max(c.recoverUntil,until):until;
+        c.recoverUntil=recover?Mathf.Max(c.recoverUntil,until):until;
         c.bypassSide=0;c.blocker=null;c.blockedSince=-1;
-        if(civilian)BeginImpactRecovery(c);
+        if(recover)BeginImpactRecovery(c);
     }
     const float ImpactSearchRadius=15f,ImpactRetry=.55f,ImpactSpeed=3.6f,ImpactBrake=6f;
     const byte ImpactPose=2;
@@ -132,7 +169,7 @@ public sealed partial class StreetTraffic
         }
     }
 
-    bool CivilianImpact(int id,Vehicle c)=>!c.parked.valid&&!c.responding&&c.wear.Model!=8&&
+    bool TrafficImpact(int id,Vehicle c)=>!c.parked.valid&&!c.officerOutside&&
         !c.wear.Burning&&c.wear.Condition>0&&!IsRidden(id);
 
     void BeginImpactRecovery(Vehicle c){
@@ -328,6 +365,23 @@ public sealed partial class StreetTraffic
         c.impactRecovery=false;c.impactPath=null;
         c.impactPoseUntil=Time.fixedTime+.5f;
     }
+    bool PatrolRoadClear(Vehicle c,Vector3 at){
+        // Only hand steering back on physically supported pavement. Check the first two metres of
+        // the pursuit turn with the same minimum radius as DrivePatrol and sweep the full hull.
+        var heading=c.body.rotation;
+        if(!CorridorClear(c,at,heading,checkRoadCells:false))return false;
+        if(!c.responseHasPath)return c.responseSpeed==0; // A stopped officer has no commanded path.
+        for(int i=0;i<4;i++){
+            heading=Quaternion.RotateTowards(heading,c.responseHeading,.5f/3.2f*Mathf.Rad2Deg);
+            var next=at+Planar(heading*Vector3.forward).normalized*.5f;
+            if(!RoadSurface(next,out var floor))return false;
+            next.y=floor.point.y-.025f;
+            if(Mathf.Abs(next.y-at.y)>.4f||!ImpactClear(c,at,next-at,heading)||
+                !CorridorClear(c,next,heading,checkRoadCells:false))return false;
+            at=next;
+        }
+        return true;
+    }
     bool RecoverImpact(int id,Vehicle c){
         float speed=ImpactGroundSpeed(c);
         // The replicated route speed has a 30 m/s ceiling. The body keeps its real velocity.
@@ -339,6 +393,10 @@ public sealed partial class StreetTraffic
         if(!c.wantsOut&&!ShouldWaitAtDoor(id)&&ImpactFloor(at,out _)){
             if(c.impactPath==null&&Time.fixedTime>=c.nextImpactSearch){
                 c.nextImpactSearch=Time.fixedTime+ImpactRetry;
+                if(c.responding&&speed<.45f&&PatrolRoadClear(c,at)){
+                    // Subsequent movement follows the actual career graph from this body pose.
+                    CompleteImpact(c,c.route,c.distance);return false;
+                }
                 var approach=FindForwardImpactPath(c,at,forward);
                 if(approach!=null&&approach.length==0){CompleteImpact(c,approach.route,approach.station);return false;}
                 c.impactPath=approach;
@@ -449,7 +507,8 @@ public sealed partial class StreetTraffic
             c.body.isKinematic=true;c.body.collisionDetectionMode=CollisionDetectionMode.Discrete;
         }else if(near&&c.body.isKinematic){
             c.body.isKinematic=false;c.body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
-            c.body.linearVelocity=c.body.rotation*Vector3.forward*c.speed;
+            bool backing=c.responding?c.responseBacking:Watching&&c.netPose&&(c.lampState&VehicleLampState.Reverse)!=0;
+            c.body.linearVelocity=c.body.rotation*Vector3.forward*(backing?-c.speed:c.speed);
         }
     }
     void MoveTraffic(Vehicle c,Vector3 target,Quaternion heading,bool stopped=false){
@@ -464,15 +523,18 @@ public sealed partial class StreetTraffic
         var velocity=body.linearVelocity;
         float height=session.Map.ground.Height(at.x,at.z)+Lift(c);
         if(c.bypassSide!=0&&RoadSurface(at,out var surface))height=surface.point.y-.025f;
-        else if(!c.parked.valid&&!c.responding&&c.wear.Model!=8&&c.wear.Condition>0&&
-            routes[c.route].elevations?.Length==routes[c.route].points.Length&&ImpactFloor(at,out var deck))
+        else if(!c.parked.valid&&c.wear.Condition>0&&
+            (c.responding||routes[c.route].elevations?.Length==routes[c.route].points.Length)&&ImpactFloor(at,out var deck))
             height=deck.point.y-.025f;
         velocity.y=Mathf.Clamp((height-at.y)*9,-5,5);
         body.linearVelocity=velocity;
         if(Time.fixedTime<c.recoverUntil)return;
         var delta=Vector3.ProjectOnPlane(target-at,Vector3.up);
         Vector3 desired=Vector3.ClampMagnitude(delta*(snapshot?7:2),snapshot?18:6);
-        if(!snapshot&&!stopped&&delta.sqrMagnitude<=4)desired+=heading*Vector3.forward*c.speed;
+        if(!snapshot&&!stopped&&delta.sqrMagnitude<=4){
+            var rolling=c.responding?body.rotation*Vector3.forward*(c.responseBacking?-1f:1f):heading*Vector3.forward;
+            desired+=rolling*c.speed;
+        }
         Vector3 horizontal=Vector3.ProjectOnPlane(velocity,Vector3.up);
         Vector3 next=Vector3.MoveTowards(horizontal,desired,(stopped?2.6f:6.8f)*dt);
         body.linearVelocity=new Vector3(next.x,velocity.y,next.z);

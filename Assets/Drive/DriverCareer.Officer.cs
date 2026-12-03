@@ -26,6 +26,8 @@ public sealed partial class DriverCareer
     Vector3 OnGround(Vector3 p){p.y=session.Map.ground.Height(p.x,p.z);return p;}
     void OfficerOut(CareerCase c,Patrol u,Vector3 toward,string caption){
         if(c.officerOut||u==null)return;
+        session.Traffic.GuidePatrol(u.slot,u.root.position,u.root.eulerAngles.y,0);
+        if(session.Traffic.SpeedAt(u.slot)>.8f||session.Traffic.RecoveringPatrol(u.slot))return;
         float side=Vector3.Dot(u.root.right,toward-u.root.position)>0?1.5f:-1.5f;
         c.officerOutfitPlusOne=session.Traffic.DriverOutfit(u.slot)+1;
         c.officerOut=true;c.cruiserWreck=false;c.officerWounds=0;c.officerAt=OnGround(u.root.TransformPoint(new Vector3(side,0,.2f)));c.stationary=0;OfficerFor(c.target).approach=0;
