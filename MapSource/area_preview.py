@@ -1,34 +1,60 @@
-"""Render a north-up confirmation map from the same street extract used by the bake."""
+"""Render a north-up confirmation map with street context for resizing."""
 import gzip
 import json
 import math
 from pathlib import Path
 import sys
 from PIL import Image,ImageDraw,ImageFont
-from shapely.geometry import Polygon,Point,box
+from shapely.geometry import Point,Polygon,box
 from shapely import transform
 from area_downloads import ServiceError,cache_entry,cached,save_cache,street_data,osm_document
 from create_location import edited_boundary,street_request
 from map_icons import ATLAS_KEYS,category
 
-def render(request):
-    c=json.loads(request.read_text(encoding="utf-8-sig"))
-    bounds,url=street_request(c)
+def streets(config):
+    bounds,url=street_request(config)
     entry=cache_entry(url);saved=cached(entry,2)
     if saved:
-        try:doc=osm_document(gzip.decompress(saved[0]))
-        except (ValueError,OSError,EOFError,ServiceError):saved=None
-    if not saved:
-        data,info=street_data(url,bounds,lambda msg:None)
-        doc=osm_document(gzip.decompress(data));save_cache(entry,data,info)
+        try:return osm_document(gzip.decompress(saved[0]))
+        except (ValueError,OSError,EOFError,ServiceError):pass
+    data,info=street_data(url,bounds,lambda msg:None)
+    doc=osm_document(gzip.decompress(data))
+    save_cache(entry,data,info)
+    return doc
+
+def render(request, view=None):
+    c=json.loads(request.read_text(encoding="utf-8-sig"))
+    town=c.get("wholeTown")
     sx=111320*math.cos(math.radians(c["latitude"]));sz=111070
     xy=lambda lon,lat:((lon-c["longitude"])*sx,(lat-c["latitude"])*sz)
     w,h=c["width"]/2,c["depth"]/2
     core=box(-w,-h,w,h)
     prepared=edited_boundary(c)
-    bounds=core
-    editable=[(-w,-h),(0,-h),(w,-h),(w,0),(w,h),(0,h),(-w,h),(-w,0)]
-    if c.get("wholeTown"):
+    extract=c
+    if not town:
+        # Keep world coordinates tied to the original request even when more map is loaded.
+        left,bottom,right,top=view if view is not None else core.bounds
+        padx,padz=max(180,(right-left)/3),max(180,(top-bottom)/3)
+        window=(left-padx,bottom-padz,right+padx,top+padz)
+        cx,cy=(left+right)/2,(bottom+top)/2
+        lat=c["latitude"]+cy/sz
+        extract=dict(c, latitude=lat, longitude=c["longitude"]+cx/sx,
+                     width=(window[2]-window[0])*111320*math.cos(math.radians(lat))/sx,
+                     depth=window[3]-window[1])
+    try:
+        doc=streets(extract)
+    except (ServiceError,ValueError):
+        if town or view is not None:raise
+        # The ordinary bake extract includes a 115 m context margin.
+        doc=streets(c)
+        window=(-w-115,-h-115,w+115,h+115)
+    def corners(bounds):
+        left,bottom,right,top=bounds
+        return [(left,bottom),(right,bottom),(right,top),(left,top)]
+
+    rectangular=not town and (prepared is None or prepared.equals(box(*prepared.bounds)))
+    editable=corners(core.bounds)
+    if town:
         from municipal_map import boundary, parts
         geo=boundary(c)[1]
         official=transform(geo,lambda coords:(coords-[c["longitude"],c["latitude"]])*[sx,sz])
@@ -40,16 +66,19 @@ def render(request):
             simplified=primary.simplify(tolerance,preserve_topology=True)
             tolerance*=1.5
         editable=list(simplified.exterior.coords)[:-1]
-        bounds=official
+        polygons=list(parts(official,"Polygon"))
+        limits=official.bounds
+        window=limits
     else:
-        official=core
+        polygons=[box(*window)]
+        limits=core.bounds
     default_points=editable
-    if prepared is not None:editable=list(prepared.exterior.coords)[:-1]
-    polygons=list(getattr(bounds,"geoms",[bounds]))
+    if prepared is not None:
+        editable=corners(prepared.bounds) if rectangular else list(prepared.exterior.coords)[:-1]
     rings=[list(r.coords) for p in polygons for r in (p.exterior,*p.interiors)]
-    xs,ys=zip(*(v for g in rings for v in g))
-    scale=min(690/max(1,max(xs)-min(xs)),352/max(1,max(ys)-min(ys)))
-    cx=(max(xs)+min(xs))/2;cy=(max(ys)+min(ys))/2
+    left,bottom,right,top=window
+    scale=min(690/max(1,right-left),352/max(1,top-bottom))
+    cx=(right+left)/2;cy=(top+bottom)/2
     screen=lambda v:(round(390+(v[0]-cx)*scale),round(206-(v[1]-cy)*scale))
     img=Image.new("RGB",(780,412),"#253437");draw=ImageDraw.Draw(img)
     nodes={};candidates=[]
@@ -69,7 +98,6 @@ def render(request):
         if len(pts)<2:continue
         if category(tags):
             if len(pts)>3 and pts[0]==pts[-1]:
-                from shapely.geometry import Polygon
                 site=Polygon(pts).representative_point()
                 if not site.is_empty:add_pin(tags,(round(site.x),round(site.y)))
             else:add_pin(tags,pts[len(pts)//2])
@@ -84,7 +112,7 @@ def render(request):
         if t.get("name") and not local:
             a,b=max(zip(pts,pts[1:]),key=lambda pair:math.dist(*pair))
             labels.append((math.dist(a,b),t["name"],((a[0]+b[0])//2,(a[1]+b[1])//2)))
-    # Only the confirmed footprint receives pins. The surrounding streets give context.
+    # Map pins in the resize window stay useful as the footprint moves.
     mask=Image.new("1",img.size);mask_draw=ImageDraw.Draw(mask)
     for polygon in polygons:
         mask_draw.polygon([screen(v) for v in polygon.exterior.coords],fill=1)
@@ -118,13 +146,14 @@ def render(request):
         if overlaps(draw.textbbox((x,y),name,font=font,anchor="mm",stroke_width=2)):continue
         draw.text((x,y),name,font=font,anchor="mm",fill="white",stroke_width=2,stroke_fill="#293637")
         placed.append((x,y));names.add(name)
-    for g in rings:draw.line([screen(v) for v in g],fill="#46656b",width=2)
-    if c.get("wholeTown"):
+    if town:
+        for g in rings:draw.line([screen(v) for v in g],fill="#46656b",width=2)
         for polygon in parts(official.intersection(core),"Polygon"):
             draw.line([screen(v) for v in polygon.exterior.coords],fill="#edd38f",width=2)
-    x,y=screen((0,0))
-    if all((x-a)**2+(y-b)**2>12**2 for _,_,a,b in pins):
-        draw.ellipse((x-4,y-4,x+4,y+4),fill="#ffcd69")
+    if not rectangular:
+        x,y=screen((0,0))
+        if all((x-a)**2+(y-b)**2>12**2 for _,_,a,b in pins):
+            draw.ellipse((x-4,y-4,x+4,y+4),fill="#ffcd69")
     if pins:
         atlas_path=Path(__file__).resolve().parents[1]/"Assets/Resources/MapPlaceIcons.png"
         with Image.open(atlas_path) as atlas:
@@ -137,10 +166,12 @@ def render(request):
     request.with_name("preview-boundary.json").write_text(json.dumps(dict(
         scale=scale, centerX=cx,centerZ=cy, points=[dict(x=x,y=z) for x,z in editable],
         defaults=[dict(x=x,y=z) for x,z in default_points],
-        minX=min(xs),maxX=max(xs),minZ=min(ys),maxZ=max(ys))),encoding="utf8")
+        minX=limits[0],minZ=limits[1],maxX=limits[2],maxZ=limits[3],
+        viewMinX=left,viewMinZ=bottom,viewMaxX=right,viewMaxZ=top,
+        rectangular=rectangular)),encoding="utf8")
 
 if __name__=="__main__":
-    try:render(Path(sys.argv[1]))
+    try:render(Path(sys.argv[1]),tuple(map(float,sys.argv[2:])) if len(sys.argv)>2 else None)
     except Exception as exc:
         Path(sys.argv[1]).with_name("preview-error.txt").write_text(str(exc)[:450],encoding="utf8")
         sys.exit(1)

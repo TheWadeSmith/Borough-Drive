@@ -179,6 +179,11 @@ public sealed class ParkedFleetResources:MonoBehaviour {
         if(!damagedSites.Contains(id))damagedSites.Add(id);
         prioritySite=id;return wear;
     }
+    internal bool TryImpactProxy(Transform target,out int id)=>
+        siteIds.TryGetValue(target,out id)&&ImpactProxy(id);
+    internal Transform ImpactProxy(int id)=>(uint)id<(uint)records.Length&&records[id].model>=0&&
+        records[id].phase!=Phase.Gone?records[id].body:null;
+    internal int LiveSlot(int id)=>records[id].slot<0?-1:StreetTraffic.Capacity+records[id].slot;
     // ---- lot cars: the host's side of the swap between a proxy and a live traffic slot ----
     internal bool IsLive(int id)=>records[id].phase==Phase.Live;
     internal bool Left(int id)=>records[id].left;

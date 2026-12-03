@@ -9,7 +9,7 @@ from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 from shapely.ops import nearest_points
 from street_carpentry import Elevation
-from town_landscape import TIMBER, fence_panel
+from town_landscape import TIMBER, fence_panel, fence_tube
 
 @lru_cache(maxsize=1)
 def sites():return json.loads((Path(__file__).parent/"RegionalKits/SiteStructures/meshes.json").read_text(encoding="utf8"))
@@ -187,14 +187,17 @@ def fit_gate(fixtures, key, center, fence, half_width, obstructions, roads, path
             kit.detail_layer = "Yard gate"
             kit.collision = True
             gate_height = min(2.05,max(.61,height))
-            material = "worniron" if style=="iron" else "metal" if style=="mesh" else None
+            material = "worniron" if style=="iron" else "metal" if style in ("chain_link","mesh","wire") else None
             fence_panel(kit,style,gate_height,posts=False,material=material)
             for post in (hinge,latch):
                 frame = Elevation((post.coords[0],(post.x+dx,post.y+dz)),fixtures.group,fixtures.face)
                 frame.detail_layer = kit.detail_layer
                 frame.collision = True
                 frame.closed_blocks = True
-                frame.block(-.060,.060,.08,gate_height+.07,-.060,.060,material or TIMBER)
+                if style=="chain_link":
+                    fence_tube(frame,(0,-.015),(0,gate_height+.07),.057,material)
+                else:
+                    frame.block(-.060,.060,.08,gate_height+.07,-.060,.060,material or TIMBER)
             # Add hinge knuckles entirely inside the checked leaf envelope.
             kit.collision=False
             kit.detail_layer="Yard gate joinery"

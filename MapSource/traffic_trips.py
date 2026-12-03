@@ -9,13 +9,13 @@ from shapely.geometry import LineString, MultiPoint, Point
 from shapely.strtree import STRtree
 from shapely.ops import nearest_points, unary_union
 
-from carriageways import measured_width, surface_level, travel_direction
+from carriageways import (PARALLEL_PARKING_WIDTH, curb_layout, curb_orientation, measured_width,
+                          surface_level, travel_direction)
 from traffic_routes import HIGHWAYS, RESTRICTED_ACCESS, road_spans
 
 TRIP_LIMIT = 24
 CURB_HALF_WIDTH = 1.30
 CURB_HALF_LENGTH = 2.80
-PARKING_BAND = 2.25
 MIN_TRAVEL_LANE = 2.75
 CURB_SETBACKS = (0., .15, .20, .25, .30, .35)
 LOCAL_ROADS = {"primary", "secondary", "tertiary", "residential", "unclassified",
@@ -45,51 +45,58 @@ def vehicle_gate_open(tags):
             and any(tags.get(k) in ("yes","designated","permissive") for k in TRIP_ACCESS))
 
 
-def curb_parking_permitted(tags, side):
+def known_oneway(tags):
+    return (tags.get("oneway", "").lower() in ("", "yes", "true", "1", "no", "false", "0", "-1", "reverse")
+            and not any(key.startswith(("oneway:conditional", "oneway:vehicle", "oneway:motor_vehicle", "oneway:motorcar"))
+                        for key in tags))
+
+
+def curb_parking_permitted(tags, side, *, metered=False):
     side = "left" if side<0 else "right"
     sides = (side,"both")
-    lane_keys = tuple(key for name in sides for key in (f"parking:{name}",f"parking:lane:{name}"))
-    lane_values = [tags[key].strip().lower() for key in lane_keys if key in tags]
-    if not lane_values or any(value not in PARKING_LANES for value in lane_values):
+    layout=curb_layout(tags,side)
+    orientation=curb_orientation(tags,side)
+    if orientation not in ("","parallel"):
         return False
-    orientation_keys = [key for name in sides for key in (
-        f"parking:{name}:orientation",f"parking:lane:{name}:orientation")]
-    orientation_keys.extend(("parking:orientation","orientation"))
-    if any(tags.get(key,"").strip().lower() not in ("","parallel") for key in orientation_keys):
+    if layout not in PARKING_LANES and not (layout=="yes" and orientation=="parallel" or metered and layout in ("","yes")):
         return False
-    access_keys = ["parking:access", "parking:lane:access", "parking:condition:access"]
+    access_keys = ["parking", "parking:access", "parking:lane:access", "parking:condition:access"]
     condition_keys = ["parking:condition"]
+    access_keys.extend(f"parking:{vehicle}" for vehicle in TRIP_ACCESS)
     for name in sides:
         access_keys.extend((f"parking:{name}:access",f"parking:lane:{name}:access",f"parking:condition:{name}:access"))
         condition_keys.extend((f"parking:condition:{name}",f"parking:{name}:condition"))
+        access_keys.extend(f"{prefix}:{vehicle}" for prefix in (f"parking:{name}",f"parking:lane:{name}")
+                           for vehicle in TRIP_ACCESS)
     if any(tags.get(key,"").strip().lower() not in ALLOWED_PARKING_ACCESS for key in access_keys):
         return False
     if any(tags.get(key,"").strip().lower() not in ALLOWED_PARKING_CONDITIONS for key in condition_keys):
         return False
     # Unknown timed restrictions cannot certify a public bay for an ambient trip.
     return not any(key.startswith("parking:") and ("conditional" in key or "restriction" in key)
-                   and ("left" not in key and "right" not in key or side in key) for key in tags)
+                   and (not {"left", "right"}.intersection(key.split(":")) or side in key.split(":"))
+                   for key in tags)
 
 
-def physical_parking_width(tags, side):
+def physical_parking_width(tags, side, *, metered=False):
     side = "left" if side<0 else "right"
     sides = (side,"both")
     prefixes = tuple(key for name in sides for key in (f"parking:{name}",f"parking:lane:{name}"))
-    layout = {tags[key].strip().lower() for key in prefixes if tags.get(key)}
+    value = curb_layout(tags,side)
+    layout = {value} if value else set()
     absent = {"no","none","separate","no_parking","no_stopping","no_standing"}
     angled = {"diagonal","angled","perpendicular"}
-    orientation = {tags[key+":orientation"].strip().lower() for key in prefixes if tags.get(key+":orientation")}
-    if not orientation:
-        orientation = {tags[key].strip().lower() for key in ("parking:orientation","orientation") if tags.get(key)}
+    orientation = {curb_orientation(tags,side)}-{""}
+    if layout=={"yes"} and (orientation=={"parallel"} or metered):layout={"parallel"}
     if not layout or layout<=absent:
-        return None if orientation or any(key+":width" in tags for key in prefixes) else 0
+        return 0
     if layout&absent or layout-(PARKING_LANES|angled):
         return None
     for level in (prefixes[:2],prefixes[2:],("parking",)):
         values = [measured_width(tags[key+":width"]) for key in level if key+":width" in tags]
         if values:
             return values[0] if values[0] and all(v==values[0] for v in values) else None
-    return PARKING_BAND if not layout&angled and orientation<={"parallel"} else None
+    return PARALLEL_PARKING_WIDTH if not layout&angled and orientation<={"parallel"} else None
 
 
 def travel_lanes(tags, width, lanes, direction, left):
@@ -202,9 +209,7 @@ def route_graph(query, ways, nodes, play, left_hand, blocked_nodes):
     for way, tags, _, width, lanes in query:
         if (tags.get("highway") not in LOCAL_ROADS or tags.get("highway") in HIGHWAYS
                 or not surface_level(tags) or not permits_vehicle(tags)
-                or tags.get("oneway", "").lower() not in ("", "yes", "true", "1", "no", "false", "0", "-1", "reverse")
-                or any(k in tags for k in ("oneway:conditional", "oneway:motorcar",
-                                            "oneway:motor_vehicle", "oneway:vehicle"))):
+                or not known_oneway(tags)):
             continue
         direction = travel_direction(tags)
         refs = ways[way][1]
@@ -473,7 +478,10 @@ def bake_trips(query, ways, nodes, play, roads, controls, places, bays, parked, 
                      and not vehicle_gate_open(tags)}
     incoming, by_way = route_graph(query,ways,nodes,play,left_hand,blocked_nodes)
     permits = turn_filter(restrictions,ways)
+    from parking_sites import CURB_CAR_LENGTH, CURB_CAR_WIDTH, TRAFFIC_SIDE_CLEARANCE, orient, rect
     solid = STRtree([Point(c["x"],c["z"]) for c in parked])
+    curb_cars = STRtree([rect((c["x"],c["z"]),orient(c["yaw"]),CURB_CAR_WIDTH,CURB_CAR_LENGTH)
+                        for c in parked if c.get("role")=="curb"])
     occupied = lambda point: len(solid.query(point,predicate="dwithin",distance=5))>0
     valid = roads.buffer(-.78)
     arrival_roads = roads if arrival_roads is None else arrival_roads
@@ -503,7 +511,10 @@ def bake_trips(query, ways, nodes, play, roads, controls, places, bays, parked, 
             if not play.covers(sampled) or not valid.covers(sampled):
                 continue
             sweep = curb_vehicle_sweep(sampled,max(0,sampled.length-12),bay["direction"])
-            if not arrival_roads.covers(sweep) or barriers is not None and len(barriers.query(sweep,predicate="intersects")):
+            if (not arrival_roads.covers(sweep)
+                    or barriers is not None and barriers.query(sweep,predicate="intersects").size
+                    or curb_cars.query(sweep,predicate="intersects").size
+                    or curb_cars.query(sampled,predicate="dwithin",distance=TRAFFIC_SIDE_CLEARANCE).size):
                 continue
             elevations = route_elevations(points,step,path,ends,turns,nodes,height_at)
             if elevations is None:

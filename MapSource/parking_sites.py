@@ -1,12 +1,13 @@
 """Meter-space footprints, maneuvering aisles and stationary fleet placements."""
 import hashlib,math,json
+from collections import defaultdict
 from pathlib import Path
 from functools import lru_cache
 
 import numpy as np
 from shapely.geometry import Point,LineString,Polygon,MultiPolygon,MultiPoint
 from shapely.ops import unary_union,nearest_points,substring
-from shapely import affinity, covers, get_coordinate_dimension, get_coordinates, get_parts, get_precision, intersects
+from shapely import affinity, covers, get_coordinate_dimension, get_coordinates, get_parts, get_precision, intersects, prepare
 from shapely.errors import GEOSException
 from shapely.strtree import STRtree
 from parking_sources import collect
@@ -59,9 +60,7 @@ def orient(deg):
     rad=math.radians(deg);return math.sin(rad),math.cos(rad)
 def labels(tags):return str(tags.get("amenity",""))+" "+str(tags.get("landuse",""))+" "+str(tags.get("shop",""))
 def fuel_under_roofs(all_polys,nodes,tags,*,ownership=None):
-    def public_fuel(t):
-        return (t.get("amenity") == "fuel" and t.get("access") not in ("private", "no")
-                and not any(k in t for k in ("disused:amenity", "demolished:amenity", "abandoned:amenity")))
+    from site_replacements import public_fuel
 
     sites=[(str(k),q,Point(nodes[k])) for k,q in tags.items() if k in nodes and public_fuel(q)]
     for key,t,p in all_polys:
@@ -86,8 +85,10 @@ def fuel_under_roofs(all_polys,nodes,tags,*,ownership=None):
             isroof=(tag.get("building") in ("roof","canopy") or tag.get("building:part")=="roof"
                     or (own_shape and (tag.get("building") == "pavilion" or profile_for(key, t))))
             if not isroof and not (tag.get("building")=="yes" and poly.covers(p) and any(4<q.distance(poly)<60 for q in shops) and not tag.get("building:levels") and axes(poly)[1]/axes(poly)[2]>2):continue
-            matches.append((-1 if own_shape and isroof else 0 if poly.covers(p) else poly.distance(p)+1,str(k),poly,isroof,tag))
-        roof=min(matches,key=lambda a:a[:2]) if matches else None
+            rank = (-1 if own_shape and isroof else 0 if poly.covers(p) else poly.distance(p)+1,
+                    not isroof, str(k))
+            matches.append((rank,k,poly,isroof,tag))
+        roof=min(matches,key=lambda a:a[0]) if matches else None
         if roof is not None and ownership is not None:
             ownership.match(key,roof[1],roof[4],roof[2])
         result.append((key,t,p,None if not roof else roof[2],"mapped roof" if roof and roof[3] else "mapped footprint over fuel point, with separate shop" if roof else None))
@@ -199,9 +200,9 @@ def finish_native_canopy(roof,soffit,thickness,flat,group,face):
         flat("Surveyed fuel fascia lip",lip,lambda x,z:soffit+reveal,(163,164,156),0,False,False,True)
 
 
-def ground_fit(ground,c,v):
+def ground_fit(height_at,c,v):
     rt=(v[1],-v[0])
-    h=lambda p:ground.height(*p)
+    h=lambda p:height_at(*p)
     longitudinal=(h(add(c,v,1.35))-h(add(c,v,-1.35)))/2.70
     lateral=(h(add(c,rt,.78))-h(add(c,rt,-.78)))/1.56
     return longitudinal,lateral
@@ -810,7 +811,212 @@ def plan_mapped_forecourts(stations,ownership,all_polys,roads,view,water,buildin
     return result
 
 
-def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=(),*,mapped_forecourts=None,ownership=None,nav=None,grass=None,traffic_arrivals=None,traffic_arrival_pavement=None,commercial_country=None,aisle_surfaces=None):
+PARKED_CAR_LIMIT = 600
+CURB_CAR_WIDTH = 2.34
+CURB_CAR_LENGTH = 5.70
+CURB_EDGE_INSET = 1.20
+TRAFFIC_SIDE_CLEARANCE = 1.20
+
+
+def cap_parked_cars(cars, priority):
+    """Keep special placements, then allocate the remaining slots by ambient demand."""
+    if len(cars) <= PARKED_CAR_LIMIT:
+        return cars
+    special = [car for car in cars if car["id"] in priority][:PARKED_CAR_LIMIT]
+    ordinary, curb = [], []
+    for car in cars:
+        if car["id"] not in priority:
+            (curb if car["role"] == "curb" else ordinary).append(car)
+    room = PARKED_CAR_LIMIT - len(special)
+    curb_count = round(room * len(curb) / (len(curb) + len(ordinary))) if room else 0
+    if room >= 2 and curb and ordinary:
+        curb_count = max(1, min(room - 1, curb_count))
+
+    def sample(rows, count):
+        if len(rows) <= count:
+            return rows
+        # Spread shortages across sites and across each site's stalls.
+        groups = defaultdict(list)
+        for car in sorted(rows, key=lambda car: ascii_id(car["id"], "fleet-cap")):
+            groups[car["site"]].append(car)
+        ordered = sorted(groups, key=lambda site: (ascii_id(site, "fleet-cap"), site))
+        rank = {car["id"]: (i, j) for j, site in enumerate(ordered) for i, car in enumerate(groups[site])}
+        ranked = sorted(rows, key=lambda car: rank[car["id"]])
+        return ranked[:count]
+
+    return special + sample(ordinary, room - curb_count) + sample(curb, curb_count)
+
+
+def parked_car(center, forward, seed, role, site, height_at):
+    pitch, roll = ground_fit(height_at, center, forward)
+    if max(abs(pitch), abs(roll)) > .16:
+        return None
+    return dict(id=str(seed), x=round(center[0], 3), z=round(center[1], 3),
+                y=round(height_at(*center) + (-.025 if role == "curb" else .16), 3), yaw=round(angle(forward), 2),
+                pitch=round(-math.degrees(math.atan(pitch)), 2),
+                roll=round(math.degrees(math.atan(roll)), 2),
+                model=int(seed//101%(3 if role == "curb" else 6)), paint=int(seed//727%9), role=role, site=site)
+
+
+def curb_obstacles(ways, nodes, node_tags):
+    from carriageways import measured_width, surface_level
+    for key, tags in node_tags.items():
+        if key not in nodes or not surface_level(tags):
+            continue
+        if tags.get("emergency") == "fire_hydrant" or tags.get("amenity") == "fire_hydrant":
+            yield Point(nodes[key]).buffer(5)
+        elif (tags.get("highway") in ("crossing", "bus_stop", "stop", "give_way")
+              or tags.get("public_transport") == "stop_position"
+              or tags.get("parking_space") in ("disabled", "loading", "access_aisle")):
+            yield Point(nodes[key]).buffer(4)
+    for tags, refs in ways.values():
+        if not surface_level(tags):
+            continue
+        highway = tags.get("highway")
+        if highway not in ("service", "pedestrian", "footway", "path", "steps", "cycleway"):
+            continue
+        points = [nodes[key] for key in refs if key in nodes]
+        if len(points) < 2:
+            continue
+        minimum = 2.9 if highway == "service" else 2.0 if tags.get("footway") == "crossing" else 0.95
+        yield LineString(points).buffer(max(minimum, (measured_width(tags.get("width")) or 0) / 2),
+                                        cap_style="round" if highway == "service" else "flat")
+
+
+def traffic_path_index(routes):
+    parts = []
+    for route in routes:
+        points = [(p["x"], p["y"]) for p in route["points"]]
+        if points and not route.get("open"):
+            points.append(points[0])
+        parts.extend(LineString(points[i:i+25]) for i in range(0, len(points)-1, 24))
+    return STRtree(parts)
+
+
+def curb_bays(roads, view, pavement, blocked, barriers, meters, left, *, profiles=None,
+              traffic_paths=None, arrivals=None, junctions=None, road_surfaces=None,
+              mapped_pavement=None, reserve_ambient_lanes=False, us_markings=False):
+    """Yield public parallel spaces on each road's own surface in OSM way order."""
+    from carriageways import ambient_lane_offset, surface_level, travel_direction
+    from street_markings import painted_lane_divisions
+    from traffic_trips import (LOCAL_ROADS, MIN_TRAVEL_LANE, curb_candidate,
+                               curb_parking_permitted, permits_vehicle, physical_parking_width,
+                               known_oneway)
+    at_grade = [row for row in roads if surface_level(row[1])]
+    road_clearances = STRtree([line.buffer(width / 2 + 1.55) for _, _, line, width, _ in at_grade])
+    road_keys = [row[0] for row in at_grade]
+    prepare(view)
+    prepare(pavement)
+    prepare(blocked)
+    if junctions is not None:
+        prepare(junctions)
+    meter_index = STRtree(meters)
+    for key, tags, line, width, lanes in roads:
+        if (tags.get("highway") not in LOCAL_ROADS or tags["highway"].endswith("_link")
+                or tags.get("junction") in ("roundabout", "circular")
+                or not surface_level(tags) or not known_oneway(tags) or not permits_vehicle(tags)
+                or line.length < 19):
+            continue
+        parkable_sides = []
+        for side in (-1, 1):
+            if curb_parking_permitted(tags, side):
+                parkable_sides.append((side, False))
+            elif meters and curb_parking_permitted(tags, side, metered=True):
+                parkable_sides.append((side, True))
+        if not parkable_sides:
+            continue
+        profile = profiles.get(key) if profiles is not None else None
+        if profile is not None and profile.kind != "ground":
+            continue
+        road = road_surfaces.get(key) if road_surfaces is not None else None
+        corridor = line.buffer(width / 2)
+        own_pavement = road.footprint if road is not None else corridor
+        # Mapped carriageway polygons replace the reconstructed strip in surveyed sections.
+        if mapped_pavement is not None and not mapped_pavement.is_empty:
+            own_pavement = own_pavement.union(corridor.intersection(mapped_pavement))
+        prepare(own_pavement)
+        snapped_start = road.line.project(Point(line.coords[0])) if road is not None else 0
+        direction = travel_direction(tags)
+        lane_count = max(lanes, 1 if direction else 2)
+        dividers = painted_lane_divisions(width, lanes, tags, left, us=us_markings)
+        for side, can_use_meter in parkable_sides:
+            forward_sign = direction or side * (-1 if left else 1)
+            if not permits_vehicle(tags, forward_sign):
+                continue
+            opposite = physical_parking_width(tags, -side)
+            own_width = physical_parking_width(tags, side, metered=can_use_meter)
+            parked_band = CURB_EDGE_INSET + CURB_CAR_WIDTH / 2
+            if opposite is None or own_width is None or 0 < own_width < parked_band:
+                continue
+            remaining = width - max(parked_band, own_width) - (max(parked_band, opposite) if opposite else 0)
+            if remaining < MIN_TRAVEL_LANE * lane_count:
+                continue
+            if dividers and width/2 - parked_band - max(-side * offset for offset in dividers) < MIN_TRAVEL_LANE:
+                continue
+            if reserve_ambient_lanes:
+                # Whole Town can add distributed circuits after the core is packed.
+                lane_offset = ambient_lane_offset(width, lanes, bool(direction), left)
+                if width / 2 - parked_band < lane_offset * forward_sign * side + TRAFFIC_SIDE_CLEARANCE:
+                    continue
+            if can_use_meter:
+                nearby = meter_index.geometries[meter_index.query(line, predicate="dwithin", distance=width/2+1.9)]
+                stations = [(round((snapped_start+line.project(meter))*1000), line.project(meter), meter)
+                            for meter in nearby]
+                stations.sort(key=lambda row: (row[0], row[2].x, row[2].y))
+            else:
+                first = max(0, math.ceil(snapped_start / 7))
+                last = math.floor((snapped_start + line.length) / 7)
+                stations = ((index, 7*index-snapped_start, None) for index in range(first, last+1))
+            for index, distance, meter in stations:
+                if min(distance, line.length - distance) < 9:
+                    continue
+                middle = coord(line.interpolate(distance))
+                tangent = line_dir(line, distance)
+                outward = (tangent[1] * side, -tangent[0] * side)
+                center = add(middle, outward, width / 2 - CURB_EDGE_INSET)
+                forward = (tangent[0] * forward_sign, tangent[1] * forward_sign)
+                if meter is not None:
+                    lateral = (meter.x-middle[0])*outward[0]+(meter.y-middle[1])*outward[1]
+                    if lateral <= width/2-2 or meter.distance(Point(center)) > 3.1:
+                        continue
+                footprint = rect(center, forward, CURB_CAR_WIDTH, CURB_CAR_LENGTH)
+                if not view.covers(footprint) or (junctions is not None and junctions.intersects(footprint)):
+                    continue
+                if any(road_keys[i] != key for i in road_clearances.query(footprint, predicate="intersects")):
+                    continue
+                if arrivals is not None and not can_use_meter:
+                    arrival = curb_candidate(key, index, side, center, middle, tangent, tags, width, lanes,
+                                             left, view, pavement, blocked, barriers)
+                    if arrival is not None:
+                        arrivals.append(arrival)
+                if (not own_pavement.covers(footprint) or not pavement.covers(footprint)
+                        or blocked.intersects(footprint) or barriers.query(footprint, predicate="intersects").size
+                        or traffic_paths is not None and traffic_paths.query(footprint, predicate="dwithin", distance=TRAFFIC_SIDE_CLEARANCE).size):
+                    continue
+                local_profile = profile
+                if profile is not None and not profile.footprint.covers(footprint):
+                    if profile.footprint.intersects(footprint):
+                        continue
+                    local_profile = None
+                yield key, side, index, center, forward, local_profile
+
+
+def generate_curb_cars(roads, view, pavement, blocked, barriers, meters, left, car, *,
+                       profiles=None, traffic_paths=None, arrivals=None, junctions=None, road_surfaces=None,
+                       mapped_pavement=None, reserve_ambient_lanes=False, us_markings=False):
+    for key, side, index, center, forward, profile in curb_bays(
+            roads, view, pavement, blocked, barriers, meters, left, profiles=profiles,
+            traffic_paths=traffic_paths, arrivals=arrivals, junctions=junctions, road_surfaces=road_surfaces,
+            mapped_pavement=mapped_pavement, reserve_ambient_lanes=reserve_ambient_lanes, us_markings=us_markings):
+        # The queued road profile is the same field used to render the road bed.
+        height_at = profile.height if profile is not None else None
+        car(center, forward, (key, side, index), "curb", str(key),
+            47 if ascii_id(key) % 3 else 18, height_at=height_at)
+
+
+def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin,scale,ground,cover,stations,left,flat,group,face,evidence=None,store_doors=None,barrier_rows=(),station_stores=None,catalog=None,existing_forecourt_paving=(),*,mapped_forecourts=None,ownership=None,nav=None,grass=None,traffic_arrivals=None,traffic_arrival_pavement=None,commercial_country=None,aisle_surfaces=None,visible_reference=None,
+          road_profiles=None,curb_junctions=None,driving_routes=(),road_surfaces=None,
+          curb_exclusions=None,mapped_road_pavement=None,reserve_ambient_lanes=False,us_markings=False):
     from town_commercial_sites import east_coast, emit_price, fuel_details, parking_details, scale_for_pump
     town_art=commercial_country=="US" and east_coast(origin)
     fixture_tags={key:t for key,t in node_tags.items() if key in nodes
@@ -821,6 +1027,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
     evidence=evidence if evidence is not None else collect(origin,scale,view)
     lots=[];cars=[];stations_out=[];garages=[];used=OccupiedShapes();stalls=[];keep=OccupiedShapes()
     lot_lamps=[]
+    priority=set()
     roof_shapes={roof.wkb for _,_,_,roof,_ in stations if roof is not None}
     shells=join(p for _,t,p in buildings if t.get("building") not in ("roof","canopy")
                 and (mapped_forecourts is not None or p.wkb not in roof_shapes))
@@ -837,8 +1044,8 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
     directed_aisles=[]
     circulation=[]
     nearby_service_area=view.buffer(65)
-    from carriageways import measured_width
-    from traffic_trips import barrier_shapes, curb_candidate, trip_barriers
+    from carriageways import measured_width, surface_level
+    from traffic_trips import barrier_shapes, trip_barriers
     for k,(tag,refs) in ways.items():
         if (tag.get("highway")!="service" or tag.get("layer","0") not in ("","0")
                 or tag.get("bridge","no")!="no" or tag.get("tunnel","no")!="no"
@@ -861,7 +1068,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         circulation.append(line.buffer(half,cap_style="flat"))
     service_clearance=STRtree(circulation)
     barrier_index=barrier_shapes(barrier_rows)
-    arrival_barriers=trip_barriers(barrier_rows,nodes,node_tags) if traffic_arrivals is not None else None
+    curb_barriers=trip_barriers(barrier_rows,nodes,node_tags)
     access_solids=join([shells,water])
     public_roads=[a for a in roads if a[1].get("highway") not in ("service","pedestrian","footway","cycleway","steps","path","track")]
     road_pavement=[line.buffer(w/2) for _,_,line,w,_ in public_roads]
@@ -871,12 +1078,16 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
     if grass is None:grass=cover.vegetation() if cover.rgb is not None else Polygon()
     def surface(layer,geom,h,tint):
         for p in polygons(geom):flat(layer,p,h,tint,0 if layer=="Parking stall paint" else 4,False)
-    def car(c,v,key,role,lot,occupancy):
+    def car(c,v,key,role,lot,occupancy,*,height_at=None):
         seed=ascii_id(*key)
-        if seed%100>=occupancy or len(cars)>=600:return
-        shape=rect(c,v,2.18,5.0);g1,g2=ground_fit(ground,c,v)
-        if max(abs(g1),abs(g2))>.16 or used.intersects(shape.buffer(.16)):return
-        used.append(shape);cars.append(dict(id=str(seed),x=round(c[0],3),z=round(c[1],3),y=round(ground.height(*c)+.16,3),yaw=round(angle(v),2),pitch=round(-math.degrees(math.atan(g1)),2),roll=round(math.degrees(math.atan(g2)),2),model=int(seed//101%6),paint=int(seed//727%9),role=role,site=lot))
+        if seed%100>=occupancy:return
+        shape=rect(c,v,2.18,5.0)
+        if used.intersects(shape.buffer(.16)):return
+        record=parked_car(c,v,seed,role,lot,height_at or ground.height)
+        if record is None:return
+        used.append(shape)
+        cars.append(record)
+        if role in ("fuel","store"):priority.add(record["id"])
     rawlots=[(str(k),t,p) for k,t,p in all_polys if t.get("amenity")=="parking" and view.covers(p.representative_point())]
     for i,(p,t) in enumerate(evidence["lots"]):
         if p.geom_type=="Polygon" and not any(p.intersection(q).area>min(q.area,p.area)*.3 for _,_,q in rawlots) and not p.intersects(shells):rawlots.append(("city-"+str(t.get("OBJECTID",i)),{},p))
@@ -1270,7 +1481,10 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         local=[q for q in aisles if q.intersection(clean).length>6]
         local=[part for q in local for part in paths(q.intersection(clean))]
         inferred=not local
-        stripe=stripe_direction(clean,cover)
+        stripe=stripe_image=None
+        if visible_reference is not None:
+            stripe,stripe_image=visible_reference.measure(clean,"parking stripe direction",lambda image:stripe_direction(clean,image))
+        if stripe is None:stripe=stripe_direction(clean,cover)
         if inferred:local=inferred_lanes(clean,stripe)
         local=clear_aisles(local,lot_barriers,access)
         tree_pads=Polygon()
@@ -1319,7 +1533,6 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                     slot(key,c,v,2.56,5.05,kind,f"{row}.{sign}",i,region,"aerial stripe direction; inferred stall center" if stripe else "inferred stall; mapped aisle" if not inferred else "inferred row in usable pavement",prob)
         # Reserve adjoining maneuvering room at the end of the longest marked
         # row. The player can open a door and walk out even at high occupancy.
-        from collections import defaultdict
         row_groups=defaultdict(list)
         for stall in stalls[start:]:
             row_groups[stall["id"].rsplit("/",1)[0]].append(stall)
@@ -1331,6 +1544,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             reserved={(round(g["x"],1),round(g["z"],1)) for g in pair}
             cars[:]=[c for c in cars if c["site"]!=key or (round(c["x"],1),round(c["z"],1)) not in reserved]
         lot=dict(id=key,name=name,kind=kind,source="municipal pavement inventory" if key.startswith("city-") else "OSM parking polygon",layout="mapped aisles" if not inferred else "inferred aisles",boundary=pts(clean.exterior),aisles=[pts(q) for q in local],entry=access,stalls=len(stalls)-start)
+        if stripe_image is not None:lot["stripeDirectionSource"]="Maryland iMAP RGB orthophotography"
         if town_art:
             marks_here=[mark for mark in access_marked if mark[2].intersects(poly)]
             permitted=(MarkedLotArea(poly,marking_blockers,marking_exclusions,lot_barriers,emergency)
@@ -1344,35 +1558,6 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             if extras:
                 lot["townFixtures"]=extras
         lots.append(lot)
-    # Keep driveways, fire access, crosswalks, junctions and regulatory exclusions clear.
-    blocked=join([obstructions,*[q.buffer(2.8) for q in services],*[entry_line(lot["entry"]).buffer(3) for lot in lots if lot["entry"]],*[q.buffer(2.9) for _,q,_ in drive],*[Point(nodes[k]).buffer(4) for k,t in node_tags.items() if k in nodes and t.get("entrance")],*[entry_line(e).buffer(3.7) for st in stations_out for e in st.get("entries",[])]])
-    for k,t,line,w,lanes in public_roads:
-        if w<6.1 or line.length<19 or t.get("highway") in ("motorway","trunk","primary") or t.get("junction")=="roundabout":continue
-        for side_name,sgn in (("left",-1),("right",1)):
-            values=[t.get("parking:"+side_name),t.get("parking:both"),t.get("parking:lane:"+side_name),t.get("parking:lane:both")]
-            if any(t.get(f"parking:{which}:restriction") for which in (side_name,"both")) or any(v in ("no","none","no_stopping","no_parking","no_standing","separate") for v in values):continue
-            legal=[str(t.get("parking:condition:"+side_name,"")),str(t.get("parking:condition:both",""))]
-            if any(v in ("no_parking","no_stopping","no_standing","loading","disabled","bus","delivery") for v in legal):continue
-            if any("conditional" in tag and tag.startswith("parking:") and (side_name in tag or "both" in tag) for tag in t):continue
-            tagged=any(v in ("lane","street_side","on_street","parallel","marked") for v in values)
-            for i,d in enumerate(range(10,int(line.length)-9,7)):
-                mid=coord(line.interpolate(d));v=line_dir(line,d);normal=(v[1]*sgn,-v[0]*sgn);c=add(mid,normal,w/2-1.29)
-                if not view.covers(Point(c)) or not (tagged or any(pt.distance(Point(c))<3.1 for pt,props in evidence["meters"])):continue
-                if not left and sgn<0 or left and sgn>0:v=(-v[0],-v[1])
-                if t.get("oneway") in ("yes","1","true"):v=line_dir(line,d)
-                if t.get("oneway")=="-1":v=tuple(-i for i in line_dir(line,d))
-                footprint=rect(c,v,2.34,5.7)
-                stock_clear=not blocked.intersects(footprint) and pavement.covers(footprint)
-                validate_trip=traffic_arrivals is not None and traffic_arrival_pavement is not None and tagged
-                if not stock_clear and not validate_trip:continue
-                if any(other.distance(Point(c))<ow*.5+4.4 for other_key,_,other,ow,_ in public_roads if other_key!=k):continue
-                if validate_trip:
-                    arrival=curb_candidate(k,i,sgn,c,mid,line_dir(line,d),t,w,lanes,left,view,
-                                           traffic_arrival_pavement,blocked,arrival_barriers)
-                    if arrival is not None:
-                        traffic_arrivals.append(arrival)
-                if not stock_clear:continue
-                car(c,v,(k,sgn,i),"curb",str(k),47 if ascii_id(k)%3 else 18)
     for key,line,t in drive:
         if line.length<9 or line.length>65 or t.get("access")=="no" or t.get("service")!="driveway":continue
         near=[q for _,tg,q in buildings if tg.get("building") in ("residential","detached","house","semidetached_house","apartments","garage") and q.distance(line)<5]
@@ -1381,6 +1566,29 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             c=coord(line.interpolate(d));v=line_dir(line,d);shape=rect(c,v,2.32,5.25)
             if not view.covers(shape) or intersects_block(shape) or pavement.distance(shape)<1.7 or grass.intersection(shape).area>2.5:continue
             car(c,v,(key,"drive"),"driveway",key,45);break
+    blocked=join([obstructions,*curb_obstacles(ways,nodes,node_tags),
+                  *[entry_line(lot["entry"]).buffer(3) for lot in lots if lot["entry"]],
+                  *[Point(nodes[k]).buffer(4) for k,t in node_tags.items() if k in nodes and t.get("entrance")],
+                  *[entry_line(e).buffer(3.7) for st in stations_out for e in st.get("entries",[])]])
+    if curb_exclusions is not None:
+        blocked=blocked.union(curb_exclusions)
+    meters=[p for p,_ in evidence["meters"] if p.geom_type=="Point"]
+    meters.extend(Point(nodes[key]) for key,t in node_tags.items()
+                  if key in nodes and t.get("amenity")=="parking_meter" and surface_level(t)
+                  and t.get("access") not in ("no","private","permit"))
+    generate_curb_cars(public_roads,view,
+                       pavement if traffic_arrival_pavement is None else traffic_arrival_pavement,
+                       blocked,curb_barriers,meters,left,car,profiles=road_profiles,
+                       traffic_paths=traffic_path_index(driving_routes),
+                       arrivals=traffic_arrivals if traffic_arrival_pavement is not None else None,
+                       junctions=curb_junctions,road_surfaces=road_surfaces,
+                       mapped_pavement=mapped_road_pavement,reserve_ambient_lanes=reserve_ambient_lanes,us_markings=us_markings)
+    selected=cap_parked_cars(cars,priority)
+    if selected is not cars:
+        cars=selected
+        used=OccupiedShapes()
+        for record in cars:
+            used.append(rect((record["x"],record["z"]),orient(record["yaw"]),2.18,5.0))
     from world_sites import mesh_part
     scooters=[]
     for key,t,poly in all_polys:
@@ -1389,7 +1597,7 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         for i in range(min(30,int(length/1.12))):
             at=add(centre,axis,(i+.5)*1.12-length/2);pad=rect(at,side,.94,1.9)
             if not poly.covers(pad) or obstructions.intersects(pad) or pavement.intersects(pad) or used.intersects(pad) or ascii_id(key,i)%100>56:continue
-            if max(map(abs,ground_fit(ground,at,side)))>.055:continue
+            if max(map(abs,ground_fit(ground.height,at,side)))>.055:continue
             mesh_part("scooter",at,side,ground.height(*at)+.13,group,face)
             used.append(pad);scooters.append(dict(site=key,point=at,heading=angle(side),source="mapped motorcycle parking; inferred occupancy"))
     return dict(version=2,scooters=scooters,lots=lots,stalls=stalls,cars=cars,stations=stations_out,

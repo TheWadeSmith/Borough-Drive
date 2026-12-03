@@ -31,6 +31,7 @@ public sealed partial class DriveTitle
     AreaBuildJob Job=>areaJob?areaJob:areaJob=AreaBuildJob.For(session);
     bool JobBusy=>areaJob&&areaJob.Busy;
     DriveHud overlayHud;
+    internal enum AreaView { Create, Saved, BuildingPhotos }
     string areaTravelNotice;
     internal bool AreaOverlayOpen=>overlayHud&&creating;
     static string SurveyPhotoFolder=>Environment.GetEnvironmentVariable("BOROUGH_SURVEY_PHOTOS")??Path.Combine(Application.persistentDataPath,"Survey Photos");
@@ -39,6 +40,7 @@ public sealed partial class DriveTitle
     string width="640",depth="640",population="60",feedback="",finishedPath;
     static readonly int[] sizes={360,640,1000,1500};
     const int WholeCityCoreSize=2400;
+    const int MinAreaSide=240;
     const int MaxAreaSide=5000;
     static readonly int[] presetWidths={73,135,98,100,175};
     static readonly string[] sizeLabels={"Block","Neighborhood","District","Large","Whole town / city"};
@@ -103,8 +105,8 @@ public sealed partial class DriveTitle
         const string request="Sources/location.json";
         if(zip.GetEntry(request)==null)return;
         var old=JsonUtility.FromJson<Request>(System.Text.Encoding.UTF8.GetString(GeneratedArea.Read(zip,request,65536)));
-        if(old==null||old.width<=0||old.depth<=0||Math.Abs(config.latitude-old.latitude)>1e-9||
-            Math.Abs(config.longitude-old.longitude)>1e-9)return;
+        if(old==null||old.width!=config.width||old.depth!=config.depth||old.wholeTown!=config.wholeTown||
+            Math.Abs(config.latitude-old.latitude)>1e-9||Math.Abs(config.longitude-old.longitude)>1e-9)return;
         var photos=GeneratedArea.Read(zip,"Sources/facade-photos.json",24*1024*1024);
         var map=JsonUtility.FromJson<DistrictData>(System.Text.Encoding.UTF8.GetString(GeneratedArea.Read(zip,"Streets.json",GeneratedArea.StreetDataLimit)));
         var dir=Directory.CreateDirectory(Path.Combine(job,"Source"));
@@ -129,8 +131,8 @@ public sealed partial class DriveTitle
             !double.TryParse(longitude,NumberStyles.Float,CultureInfo.InvariantCulture,out var lon)||
             !(lat>=-80&&lat<=80&&lon>=-180&&lon<=180)){feedback="Enter latitude and longitude in decimal degrees.";return;}
         const int maxSide=MaxAreaSide;
-        if(!int.TryParse(width,out var sx)||!int.TryParse(depth,out var sz)||sx<240||sx>maxSide||sz<240||sz>maxSide){
-            feedback=$"Each side must measure 240 to {maxSide:N0} metres.";return;
+        if(!int.TryParse(width,out var sx)||!int.TryParse(depth,out var sz)||sx<MinAreaSide||sx>maxSide||sz<MinAreaSide||sz>maxSide){
+            feedback=$"Each side must measure {MinAreaSide} to {maxSide:N0} metres.";return;
         }
         if(!int.TryParse(population,out var pop)||pop<1||pop>100){feedback="Choose 1 to 100 pedestrians per zone.";return;}
         string slug=Regex.Replace(areaName.Trim().ToLowerInvariant(),"[^a-z0-9]+","-").Trim('-');
@@ -138,27 +140,43 @@ public sealed partial class DriveTitle
         string id="area-"+slug+"-"+Guid.NewGuid().ToString("N").Substring(0,10);
         string country=manualCenter
             ?recalledRequest!=null&&Math.Abs(recalledRequest.latitude-lat)<1e-9&&Math.Abs(recalledRequest.longitude-lon)<1e-9?recalledRequest.countryCode:null
-            :chosen?.countryCode;
+            :chosen!=null&&Math.Abs(chosen.lat-lat)<1e-9&&Math.Abs(chosen.lon-lon)<1e-9?chosen.countryCode:null;
         var config=new Request{countryCode=country,id=editing?.id??id,quickBuild=quickBuild,wholeTown=wholeTown,localPhotosOnly=localPhotosOnly,municipality=municipality,name=areaName.Trim(),region=string.IsNullOrWhiteSpace(regionName)?"Custom district":regionName.Trim(),latitude=lat,longitude=lon,width=sx,depth=sz,perZone=pop};
         config.boundary=reviewing&&outlineEdited?editedOutline:SameOutlineFrame(outlineFrame,config)?areaOutline:null;
-        if(!BoundaryReady){StartPreview(config);return;}
-        RememberOutline(config);
-        ClearPreview();
+        if(!BoundaryReady){feedback="";StartPreview(config);return;}
+        ApplyResizedRectangle(config);
         try{
             SubmitAreaRequest(config,editing,ReuseSources,CacheRoot);
+            RememberOutline(config);
+            if(rectangleChanged){
+                latitude=config.latitude.ToString("R",CultureInfo.InvariantCulture);
+                longitude=config.longitude.ToString("R",CultureInfo.InvariantCulture);
+                width=config.width.ToString();depth=config.depth.ToString();
+                if(manualCenter)recalledRequest=config;
+            }
+            ClearPreview();
         }catch(Exception error){feedback=error.Message;}
     }
     void SubmitAreaRequest(Request request,DriveLocation target,bool reuse,string cacheRoot){
+        if(clearingCache!=null&&!clearingCache.IsCompleted)
+            throw new InvalidOperationException("Wait for the cache to finish clearing.");
         string tools=ToolFolder();
         string requestKey=AreaRequestKey(request,tools);
         string oldArchive=target?.area?.path;
+        string surveyFolder=SurveyPhotoFolder;
+        byte[] photoSnapshot=null;
         Job.StartBuild(tools,JsonUtility.ToJson(request),target,request.name,request.quickBuild,request.width,request.depth,request.wholeTown,
-            request.localPhotosOnly,reuse,cacheRoot,SurveyPhotoFolder,identity=>{
+            request.localPhotosOnly,reuse,cacheRoot,surveyFolder,identity=>{
+                var snapshot=BuildingPhotoLinks.Snapshot(surveyFolder);
+                photoSnapshot=snapshot.Document;
                 var selected=request.Copy();
                 selected.catalogIdentity=identity;
-                selected.reuseKey=AreaRequestWithCatalog(requestKey,identity);
+                selected.reuseKey=AreaRequestWithCatalog(requestKey,snapshot.Stamp.Length==0?identity:identity+"\n"+snapshot.Stamp);
                 return (JsonUtility.ToJson(selected),selected.reuseKey);
-            },oldArchive==null?null:dir=>KeepRegisteredFacades(oldArchive,request,dir));
+            },dir=>{
+                File.WriteAllBytes(Path.Combine(dir,BuildingPhotoLinks.Manifest),photoSnapshot);
+                if(oldArchive!=null)KeepRegisteredFacades(oldArchive,request,dir);
+            });
         ShowAreaActivity();
     }
     void EditFailedArea(){
@@ -204,21 +222,29 @@ public sealed partial class DriveTitle
         float w=Screen.width/scale,h=Screen.height/scale,x=(w-611)*.5f;
         var matrix=GUI.matrix;GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
         BeginForm();DrawBuilder(x,w,h);EndForm();
+        if(buildingPhotos)Label(new Rect(x,h-38,640,26),BoroughPad.Active?
+            "D-pad / stick   Move     "+BoroughPad.South+"   Select     "+BoroughPad.East+"   Back":
+            "Tab / arrow keys   Move     Enter   Select     Esc   Back",16,Cream);
         if(!string.IsNullOrEmpty(areaTravelNotice))
             Label(new Rect(x,h-42,611,28),areaTravelNotice,17,Amber);
         GUI.matrix=matrix;
     }
-    internal void InitializeAreaOverlay(DistrictSession owner,DriveHud hud,bool saved){
+    internal void InitializeAreaOverlay(DistrictSession owner,DriveHud hud,AreaView view){
         session=owner;overlayHud=hud;mapId=owner.MapId;
         condensed=Resources.Load<Font>("Display");regular=Resources.Load<Font>("Interface");
         creating=true;
-        if(saved)OpenLibrary();
+        if(view==AreaView.BuildingPhotos)OpenBuildingPhotos(owner.Location,true);
+        else if(view==AreaView.Saved)OpenLibrary();
         else if(Job.Progress!=null&&(Job.Busy||Job.Unread))ShowAreaActivity();
         else OpenBuilder();
     }
     void UpdateBuilder(){
+        if(buildingPhotos){UpdateBuildingPhotos();return;}
+        if(!cacheSettings&&!reviewing&&buildProgress==null&&Keyboard.current?.f6Key.wasPressedThisFrame==true){
+            OpenBuildingPhotos(library&&savedAreas.Count>0?savedAreas[savedIndex]:editing);return;
+        }
         if(cacheSettings){
-            if(Keyboard.current?.escapeKey.wasPressedThisFrame==true)cacheSettings=false;
+            if(clearingCache==null&&Keyboard.current?.escapeKey.wasPressedThisFrame==true)cacheSettings=false;
             return;
         }
         if(reviewing){UpdatePreview();return;}
@@ -249,7 +275,7 @@ public sealed partial class DriveTitle
         }
         if(Keyboard.current?.escapeKey.wasPressedThisFrame==true)BackFromBuilder();
     }
-    void CloseBuilder(){ClearPreview();places.Dispose();}
+    void CloseBuilder(){CloseBuildingPhotos();ClearPreview();places.Dispose();}
     void BackFromBuilder(){
         CloseBuilder();creating=false;
         if(overlayHud)Destroy(gameObject);
@@ -272,6 +298,10 @@ public sealed partial class DriveTitle
         fieldStyle.normal.background=fieldStyle.hover.background=fieldStyle.focused.background=fieldStyle.active.background=null;
         fieldStyle.normal.textColor=fieldStyle.focused.textColor=fieldStyle.hover.textColor=fieldStyle.active.textColor=Cream;bodyStyle.normal.textColor=GlassPanel.Paper;
         float y=(h-584)*.5f;
+        if(buildingPhotos){
+            Card(new Rect(x-22,y-10,668,600));
+            DrawBuildingPhotos(x,y);return;
+        }
         if(library){DrawLibrary(x,y);return;}
         Card(new Rect(x-22,y-10,668,600));
         if(cacheSettings){DrawAreaCache(x,y);return;}
@@ -282,7 +312,10 @@ public sealed partial class DriveTitle
         Label(new Rect(x,y+8,610,52),editing==null?"CREATE AREA":"RERENDER AREA",45,Cream,true);
         var manageRect=new Rect(x+452,y+19,158,33);
         if(!JobBusy&&FormButton(manageRect,"Saved areas",buttonStyle))OpenLibrary();
-        GUI.Label(new Rect(x,y+60,615,33),"Find a street, landmark or neighborhood, or enter its coordinates.",bodyStyle);
+        GUI.Label(new Rect(x,y+60,420,33),"Find a place or enter its coordinates.",bodyStyle);
+        if(!JobBusy&&FormButton(new Rect(x+433,y+60,177,33),BoroughPad.Active?"Building Photos":"Building Photos  F6",buttonStyle)){
+            OpenBuildingPhotos(editing);return;
+        }
         bool editable=!JobBusy&&finishedPath==null;GUI.enabled=editable;
         void Field(string caption,ref string value,float left,float top,float sw,int length){
             Label(new Rect(left,top,sw,25),caption,17,Cream,true);
@@ -357,13 +390,8 @@ public sealed partial class DriveTitle
         if(editable&&(!showMatches||manualCenter)&&string.IsNullOrEmpty(msg)){
             var detail=new Rect(x,y+425,quickBuild?611:199,42);
             if(FormButton(detail,quickBuild?"Detail  ·  Standard":"Detail  ·  Survey",buttonStyle))quickBuild=!quickBuild;
-            if(!quickBuild){
-                if(FormButton(new Rect(x+205,y+425,234,42),localPhotosOnly?"Photos  ·  Local only":"Photos  ·  Local + online",buttonStyle))localPhotosOnly=!localPhotosOnly;
-                if(FormButton(new Rect(x+445,y+425,166,42),"Photo folder",buttonStyle)){
-                    try{Directory.CreateDirectory(SurveyPhotoFolder);Process.Start(new ProcessStartInfo("explorer.exe","\""+SurveyPhotoFolder+"\""){UseShellExecute=true});}
-                    catch(Exception ex){feedback=ex.Message;}
-                }
-            }
+            if(!quickBuild&&FormButton(new Rect(x+205,y+425,406,42),localPhotosOnly?"Photos  ·  Local only":"Photos  ·  Local + online",buttonStyle))
+                localPhotosOnly=!localPhotosOnly;
         }
         if(!showMatches||!editable)GUI.Label(new Rect(x,y+415,610,65),msg,bodyStyle);
         if(!manualCenter&&editable)Label(new Rect(x,y+548,332,22),"Place search · Photon / OpenStreetMap and Frederick County GIS",13,GlassPanel.Seafoam);

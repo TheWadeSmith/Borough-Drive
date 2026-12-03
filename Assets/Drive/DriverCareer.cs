@@ -572,7 +572,7 @@ public sealed partial class DriverCareer : MonoBehaviour
         bool locked=CheatsLocked;if(locked==cheatLockApplied)return;cheatLockApplied=locked;
         var car=session.Car;
         if(locked){
-            car.SuperSpeed=car.SuperHandling=false;car.SetImmunity(false);session.Foot.DismissAircraft();
+            car.SuperSpeed=car.SuperHandling=car.SuperImpact=false;car.SetImmunity(false);session.Foot.DismissAircraft();
             if(car.ModelType!=CareerEconomy.CareerCarModel){sandboxModel=car.ModelType;car.SetModel(CareerEconomy.CareerCarModel,false);}
         }else if(sandboxModel>=0){car.SetModel(sandboxModel,false);sandboxModel=-1;}
         car.SetStockTuning(locked);

@@ -38,6 +38,25 @@ public static class DistrictGeometry
     };
     // Multiples of both the 24-byte vertex record and the four-byte index.
     const int TileReadBytes=192*1024;
+    internal static Material CreateFinishMaterial(string key,string materialKey,System.Func<string,Texture2D> atlas){
+        var shader=Shader.Find("Standard");
+        if(!shader)throw new InvalidDataException("Missing district finish shader");
+        var color=atlas("Finishes/"+key+"-color");
+        string relief=ReliefSource(key);
+        var normal=atlas("Finishes/"+relief+"-normal");
+        var surface=atlas("Finishes/"+relief+"-surface");
+        var skin=new Material(shader){name="District "+materialKey};
+        void Bind(string property,Texture2D texture){
+            texture.wrapMode=TextureWrapMode.Repeat;
+            texture.filterMode=FilterMode.Trilinear;
+            skin.SetTexture(property,texture);
+            skin.SetTextureScale(property,Vector2.one/1.92f);
+        }
+        Bind("_MainTex",color);Bind("_BumpMap",normal);Bind("_MetallicGlossMap",surface);
+        skin.EnableKeyword("_NORMALMAP");skin.EnableKeyword("_METALLICGLOSSMAP");
+        skin.SetFloat("_GlossMapScale",1f);
+        return skin;
+    }
     static void ReadBlock(BinaryReader file,byte[] payload,int length){
         int read=0;
         while(read<length){
@@ -226,21 +245,9 @@ public static class DistrictGeometry
                 bool plantingBed=key=="mulch" && title.StartsWith("District finish mulch planting bed [",System.StringComparison.Ordinal);
                 string materialKey=gravelParking?"gravel-parking":plantingBed?"mulch-planting-bed":key;
                 if(!districtFinishes.TryGetValue(materialKey,out var skin)){
-                    var shader=Shader.Find("Standard");
-                    if(!shader)throw new InvalidDataException("Missing district finish shader");
-                    skin=new Material(shader){name="District "+materialKey};
-                    foreach(var pair in new[]{("_MainTex","color"),("_BumpMap","normal"),("_MetallicGlossMap","surface")}){
-                        var tileKey=pair.Item2=="color" ? key : ReliefSource(key);
-                        var texture=atlas("Finishes/"+tileKey+"-"+pair.Item2);
-                        texture.wrapMode=TextureWrapMode.Repeat;
-                        texture.filterMode=FilterMode.Trilinear;
-                        skin.SetTexture(pair.Item1,texture);
-                        skin.SetTextureScale(pair.Item1,Vector2.one/1.92f);
-                    }
-                    skin.EnableKeyword("_NORMALMAP");skin.EnableKeyword("_METALLICGLOSSMAP");
-                    skin.SetFloat("_GlossMapScale", gravelParking ? 0.40f : 1f);
+                    skin=CreateFinishMaterial(key,materialKey,atlas);
                     // A broad dry gravel slab needs a lower diffuse response in direct sun.
-                    if(gravelParking)skin.color=new Color(.62f,.65f,.71f,1f);
+                    if(gravelParking){skin.color=new Color(.62f,.65f,.71f,1f);skin.SetFloat("_GlossMapScale",.40f);}
                     // Keep existing planting-bed art neutral in full sun.
                     else if(plantingBed){
                         skin.color=new Color(.67f,.72f,.76f,1f);

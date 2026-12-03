@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 public sealed partial class StreetTraffic
@@ -64,7 +65,7 @@ public sealed partial class StreetTraffic
         car.wear.SetState(0);SetOccupant(car,session.Crowd.EjectedOutfit(slot,Position(car,0)));Enable(car,true);
         return slot;
     }
-    internal bool RecoveringPatrol(int slot)=>slot>=0&&slot<Count&&cars[slot].impactRecovery;
+    internal bool RecoveringPatrol(int slot)=>slot>=0&&slot<Count&&(cars[slot].impactRecovery||cars[slot].body&&cars[slot].InSuperImpact);
     internal void GuidePatrol(int slot,Vector3 goal,float yaw,float speed,bool hasPath=false){
         if(!PatrolAvailable(slot))return;
         var c=cars[slot];
@@ -126,7 +127,7 @@ public sealed partial class StreetTraffic
     }
     internal void CareerYield(Vector3 patrol,float heading){
         Vector3 forward=Quaternion.Euler(0,heading,0)*Vector3.forward;
-        for(int i=0;i<Count;i++){var car=cars[i];if(!car.body.gameObject.activeSelf||car.parked.valid)continue;
+        for(int i=0;i<Count;i++){var car=cars[i];if(!car.Active||car.parked.valid)continue;
             var d=car.body.position-patrol;float ahead=Vector3.Dot(d,forward);
             if(ahead<=0||ahead>16||Mathf.Abs(Vector3.Dot(d,Vector3.Cross(Vector3.up,forward)))>3)continue;
             car.target=Mathf.Min(car.target,2);car.brakeUntil=Time.time+.8f;
@@ -135,13 +136,53 @@ public sealed partial class StreetTraffic
     public void Contact(int id,float speed){
         if(id<0||id>=Count)return;
         var c=cars[id];
+        if(c.InSuperImpact)return;
         bool recover=TrafficImpact(id,c);
         if(Watching&&recover)return; // The host owns the displaced body and the route handoff.
         float until=Time.fixedTime+Mathf.Clamp(speed*.095f,.32f,1.6f);
         c.recoverUntil=recover?Mathf.Max(c.recoverUntil,until):until;
-        c.bypassSide=0;c.blocker=null;c.blockedSince=-1;
+        c.bypassSide=0;c.shoulderBypass=c.shoulderReturn=false;c.blocker=null;c.blockedSince=-1;
         if(recover)BeginImpactRecovery(c);
     }
+    void LaunchTraffic(int id,Vector3 away,float loss,Vector3 contact){
+        var c=cars[id];var body=c.body;
+        if(!c.Active||c.InSuperImpact||Time.fixedTime<c.superImpactPoseUntil||IsRidden(id))return;
+        c.superImpactStarted=Time.fixedTime;c.superImpactContactUntil=0;
+        c.speed=c.parked.valid?0:Mathf.Min(c.speed,29.5f);
+        c.recoverUntil=0;
+        c.bypassSide=0;c.shoulderBypass=c.shoulderReturn=false;
+        c.gliding=c.rejoining=false;
+        body.isKinematic=false;body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+        body.useGravity=true;
+        int strength=DriveCar.SuperImpactStrength(loss);
+        var launch=DriveCar.SuperImpactVelocity(away,strength);
+        if(strength>0){
+            body.constraints=RigidbodyConstraints.None;
+            body.angularVelocity=DriveCar.SuperImpactSpin(body,contact,launch);
+        }
+        body.linearVelocity=launch;
+    }
+
+    bool FollowSuperImpactPose(Vehicle c){
+        var body=c.body;
+        var goal=c.parked.valid||c.netPose?c.netPosition:Position(c,0);
+        var rotation=c.netSuperImpact?c.netSuperImpactRotation:
+            c.parked.valid||c.netPose?Quaternion.Euler(0,c.netYaw,0):Rotation(c);
+        if(!c.netSuperImpact&&(goal-body.position).sqrMagnitude<.36f&&Quaternion.Angle(body.rotation,rotation)<3f){
+            body.rotation=rotation;body.constraints=TrafficBodyConstraints;
+            c.followingSuperImpact=false;return false;
+        }
+        if(!body.isKinematic){
+            body.collisionDetectionMode=CollisionDetectionMode.ContinuousSpeculative;
+            body.isKinematic=true;
+        }
+        body.constraints=RigidbodyConstraints.None;
+        float dt=Time.fixedDeltaTime;
+        body.MovePosition(Vector3.MoveTowards(body.position,goal,36f*dt));
+        body.MoveRotation(Quaternion.RotateTowards(body.rotation,rotation,360f*dt));
+        return true;
+    }
+
     const float ImpactSearchRadius=15f,ImpactRetry=.55f,ImpactSpeed=3.6f,ImpactBrake=6f;
     const byte ImpactPose=2;
     const float GuestImpactBrake=14f;
@@ -184,10 +225,55 @@ public sealed partial class StreetTraffic
         }
     }
 
+    void LandSuperImpact(int id,Vehicle c){
+        if(c.body.constraints==RigidbodyConstraints.None){
+            c.superImpactRighting=true;
+            c.superImpactContactUntil=Time.fixedTime+.08f;
+            return;
+        }
+        CompleteSuperImpactLanding(id,c);
+    }
+
+    bool RightSuperImpact(int id,Vehicle c){
+        var body=c.body;
+        var upright=Quaternion.Euler(0,body.rotation.eulerAngles.y,0);
+        body.angularVelocity=Vector3.zero;
+        float angle=Quaternion.Angle(body.rotation,upright);
+        float step=240f*Time.fixedDeltaTime;
+        if(angle>step||Time.fixedTime>c.superImpactContactUntil){
+            body.MoveRotation(Quaternion.RotateTowards(body.rotation,upright,step));
+            return true;
+        }
+        body.rotation=upright;
+        body.constraints=TrafficBodyConstraints;
+        c.superImpactRighting=false;
+        CompleteSuperImpactLanding(id,c);
+        return false;
+    }
+
+    void CompleteSuperImpactLanding(int id,Vehicle c){
+        c.body.useGravity=false;
+        c.superImpactPoseUntil=Time.fixedTime+.36f;
+        if(c.parked.valid){
+            c.parked.position=c.body.position;c.parked.yaw=c.body.rotation.eulerAngles.y;
+        }else if(TrafficImpact(id,c)){
+            c.recoverUntil=Time.fixedTime;BeginImpactRecovery(c);
+        }
+    }
+
     internal void RecordImpactSupport(int id,Collision hit){
-        if(id<0||id>=Count||hit.rigidbody)return;
+        if(id<0||id>=Count)return;
         var c=cars[id];
-        if(!c.impactRecovery&&!c.followingImpact)return;
+        if(c.body.useGravity){
+            if(Time.fixedTime<c.superImpactStarted+.24f||c.body.linearVelocity.y>.7f)return;
+            for(int i=0;i<hit.contactCount;i++){
+                var contact=hit.GetContact(i);
+                if(contact.thisCollider!=c.hull||contact.normal.y<.6f||contact.separation>.01f)continue;
+                LandSuperImpact(id,c);
+                break;
+            }
+        }
+        if(hit.rigidbody||!c.impactRecovery&&!c.followingImpact)return;
         var surface=hit.collider;
         if(!surface||surface.isTrigger)return;
 
@@ -522,7 +608,8 @@ public sealed partial class StreetTraffic
         var at=body.position;
         var velocity=body.linearVelocity;
         float height=session.Map.ground.Height(at.x,at.z)+Lift(c);
-        if(c.bypassSide!=0&&RoadSurface(at,out var surface))height=surface.point.y-.025f;
+        if(c.shoulderBypass&&ShoulderSupport(at,out var shoulder,out _))height=shoulder;
+        else if(c.bypassSide!=0&&RoadSurface(at,out var surface))height=surface.point.y-.025f;
         else if(!c.parked.valid&&c.wear.Condition>0&&
             (c.responding||routes[c.route].elevations?.Length==routes[c.route].points.Length)&&ImpactFloor(at,out var deck))
             height=deck.point.y-.025f;
@@ -548,6 +635,7 @@ public sealed partial class StreetTraffic
     const float StuckBeforeReverse=2.5f,ReverseTime=1.3f,ReverseSpeed=1.8f,GlideSpeed=2.2f;const int ReverseAttempts=3;
     bool Stranded(Vehicle c){
         float now=Time.time;
+        if(c.shoulderBypass&&c.shoulderReturn&&c.shoulderWait>=0&&Time.fixedTime-c.shoulderWait>30)return true;
         return c.blockedSince>=0&&now-c.blockedSince>24||c.stuckSince>=0&&now-c.stuckSince>20||c.heldSince>=0&&now-c.heldSince>90;
     }
     // A car simulated as a physical body can catch a curb, a pole or another car in a tight turn.
@@ -707,7 +795,7 @@ public sealed partial class StreetTraffic
             range+=Vector2.Distance(points[c.lastSegment],points[c.lastSegment+1]);
         return true;
     }
-    bool InTravelLane(Vehicle c,Vector3 point,bool wholeOneWay=false){
+    bool InTravelLane(Vehicle c,Vector3 point,bool wholeOneWay=false,float curbApron=0){
         var at=new Vector2(point.x,point.z);
         var points=c.passStreet.points;float best=float.PositiveInfinity,side=0;bool withWay=false;
         for(int i=c.firstSegment;i<=c.lastSegment;i++){
@@ -722,21 +810,22 @@ public sealed partial class StreetTraffic
             side=(delta.x*axis.y-delta.y*axis.x)*(session.Map.drivingSide=="left"?-1:1);
         }
         bool inDirection=wholeOneWay&&c.passStreet.oneway!=0?withWay==(c.passStreet.oneway==1):side>=0;
-        return inDirection&&best<=c.roadHalfWidth*c.roadHalfWidth;
+        float width=c.roadHalfWidth+curbApron;
+        return inDirection&&best<=width*width;
     }
-    bool ApproachingTraffic(Vehicle c,float side,float travel,float horizon){
+    bool ApproachingTraffic(Vehicle c,float side,float travel,float horizon,bool returning=false){
         var player=session.Car.Body;var peer=session.Link.Peer;
         for(float t=.5f;t<=horizon;t+=.5f){
-            var us=BypassPoint(c,Mathf.Min(c.bypassLength,travel+t*2.3f),side);
+            var us=BypassPoint(c,Mathf.Clamp(travel+(returning?-1:1)*t*2.3f,0,c.bypassLength),side);
             if(!player.isKinematic&&player.linearVelocity.sqrMagnitude>.25f&&(us-player.position-player.linearVelocity*t).sqrMagnitude<25)return true;
             if(peer&&peer.Velocity.sqrMagnitude>.25f&&(us-peer.transform.position-peer.Velocity*t).sqrMagnitude<25)return true;
         }
         for(int i=0;i<Count;i++){
             var other=cars[i];
-            if(other==c||other.parked.valid||!other.body.gameObject.activeSelf||other.speed<.5f)continue;
+            if(other==c||other.parked.valid||!other.Active||other.speed<.5f)continue;
             if((other.body.position-c.body.position).sqrMagnitude>Mathf.Pow(9+other.speed*horizon+c.bypassLength,2))continue;
             for(float t=.5f;t<=horizon;t+=.5f){
-                var us=BypassPoint(c,Mathf.Min(c.bypassLength,travel+t*2.3f),side);
+                var us=BypassPoint(c,Mathf.Clamp(travel+(returning?-1:1)*t*2.3f,0,c.bypassLength),side);
                 var them=other.impactRecovery?other.body.position+other.body.linearVelocity*t:
                     other.responding||other.bypassSide!=0?other.body.position+other.body.transform.forward*(other.speed*t):Position(other,other.speed*t);
                 if(Mathf.Abs(us.y-them.y)<2&&(us-them).sqrMagnitude<25)return true;
@@ -750,8 +839,10 @@ public sealed partial class StreetTraffic
         return false;
     }
     void TryBypass(Vehicle c){
-        if(!c.blocker||c.blockedSince<0||Time.time<c.blockedSince+2||Time.time<c.nextBypass)return;
+        if(!c.blocker||c.signalHold||c.junctionYield||c.blockedSince<0||Time.time<c.blockedSince+2||Time.time<c.nextBypass)return;
         c.nextBypass=Time.time+2+c.wear.Slot%5*.16f;c.bypassStart=c.distance;
+        bool independent=CivilianRouteReady(c.wear.Slot,c)&&PersistentObstruction(c.blocker);
+        if(independent&&Time.time-c.blockedSince>=6&&ChooseRoadTurn(c,true))return;
         if(!FindTravelLane(c))return;
         var bounds=c.blocker.bounds;var ahead=c.body.transform.forward;
         float end=Vector3.Dot(bounds.center-c.body.position,ahead)+Vector3.Dot(bounds.extents,new Vector3(Mathf.Abs(ahead.x),Mathf.Abs(ahead.y),Mathf.Abs(ahead.z)));
@@ -769,6 +860,11 @@ public sealed partial class StreetTraffic
                 c.bypassSide=side;c.nextBypass=0;c.bypassTravel=0;c.speed=c.target=0;c.blockedSince=-1;return;
             }
         }
+        if(independent&&Time.time-c.blockedSince>=7){
+            bool forward=c.forwardPass;float length=c.bypassLength;
+            if(TryShoulderBypass(c,end))return;
+            c.forwardPass=forward;c.bypassLength=length;
+        }
         // Request room to reverse only when a same-direction passing position exists.
         if(Time.time-c.blockedSince>5){
             foreach(float side in BypassSides){
@@ -783,7 +879,7 @@ public sealed partial class StreetTraffic
             Vehicle closest=null;float nearest=10;
             for(int i=0;i<Count;i++){
                 var other=cars[i];
-                if(other==front||other==first||!other.body.gameObject.activeSelf||other.parked.valid||other.speed>1.5f||
+                if(other==front||other==first||!other.Active||other.parked.valid||other.speed>1.5f||
                     other.bypassSide!=0||other.wantsOut||other.wear.Condition<=0||IsRidden(i))continue;
                 Vector3 local=front.body.transform.InverseTransformPoint(other.body.position);
                 if(local.z>=0||-local.z>=nearest||Mathf.Abs(local.x)>1.65f||Mathf.Abs(local.y)>1.5f||
@@ -806,6 +902,7 @@ public sealed partial class StreetTraffic
     }
     static readonly float[] BypassSides={2.8f,-2.8f,3.6f,-3.6f,4.6f,-4.6f,6f,-6f,7.6f,-7.6f,9f,-9f};
     void DriveBypass(int id,Vehicle c){
+        if(c.shoulderBypass){DriveShoulderBypass(id,c);return;}
         float pace=c.bypassTravel<4?1.3f:2.3f;
         float next=Mathf.Min(c.bypassLength,c.bypassTravel+pace*Time.fixedDeltaTime);
         bool clear=!ShouldWaitAtDoor(id)&&BypassClear(c,next,c.bypassSide)&&
@@ -825,4 +922,137 @@ public sealed partial class StreetTraffic
         c.distance=routes[c.route].Station(c.bypassStart+c.bypassLength-(c.forwardPass?0:8));
         c.bypassSide=0;c.blocker=null;c.nextSense=0;
     }
+
+    const float ShoulderCut=.16f,CurbApronAllowance=.55f;
+    static readonly float[] ShoulderOffsets={2.8f,3.6f,4.6f,5.8f,7.2f};
+    WaterProximity shoulderWater;
+    bool PersistentObstruction(Collider obstacle){
+        if(!obstacle||!IsBypassObstacle(obstacle))return false;
+        var body=obstacle.attachedRigidbody;
+        if(!body)return !obstacle.isTrigger;
+        int slot=TrafficSlot(obstacle);
+        return slot<0||cars[slot].parked.valid||cars[slot].wear.Condition<=0;
+    }
+
+    bool ShoulderSupport(Vector3 at,out float height,out bool road){
+        height=0;road=false;
+        if(!Physics.Raycast(at+Vector3.up*.52f,Vector3.down,out var hit,1.04f,1,QueryTriggerInteraction.Ignore)||
+            hit.normal.y<.96f)return false;
+        string name=hit.collider.name;
+        road=name.StartsWith("Road bed [",StringComparison.Ordinal);
+        if(!road&&!name.StartsWith("Sidewalks [",StringComparison.Ordinal)&&
+           !name.StartsWith("Sidewalks (survey)",StringComparison.Ordinal)&&
+           !name.StartsWith("Gardens [",StringComparison.Ordinal)&&
+           !name.StartsWith("Mapped grass [",StringComparison.Ordinal)&&
+           !name.StartsWith("Unclassified ground [",StringComparison.Ordinal))return false;
+        height=hit.point.y-.025f;
+        return Mathf.Abs(height-at.y)<=.34f;
+    }
+
+    void IndexShoulderWater(){
+        shoulderWater=new WaterProximity();
+        foreach(var filter in GetComponentsInChildren<MeshFilter>()){
+            if(!filter.name.StartsWith("Mapped water [",StringComparison.Ordinal)&&
+               !filter.name.StartsWith("East River [",StringComparison.Ordinal))continue;
+            var mesh=filter.sharedMesh;
+            if(mesh&&mesh.isReadable)shoulderWater.SurfaceMesh(mesh.vertices,mesh.triangles,mesh.bounds);
+        }
+    }
+
+    bool ShoulderPose(Vehicle car,float travel,float side,out Vector3 at,out Quaternion heading,out bool road,out bool onShoulder){
+        at=BypassPoint(car,travel,side);heading=BypassHeading(car,travel,side);road=false;onShoulder=false;
+        if(!ShoulderSupport(at,out var height,out road))return false;
+        at.y=height;onShoulder=!road;
+        if(session.Map.Boundary&&!session.Map.Boundary.Contains(GroundPoint(at),car.hull.size.z*.5f+.3f))return false;
+        var half=car.hull.size*.5f+new Vector3(.14f,0,.24f);
+        for(int z=-1;z<=1;z++){
+            for(int x=-1;x<=1;x+=2){
+                var wheel=at+heading*new Vector3(x*half.x,0,z*half.z);
+                if(!ShoulderSupport(wheel,out var y,out var wheelOnRoad)||Mathf.Abs(y-at.y)>ShoulderCut||
+                   wheelOnRoad&&!InTravelLane(car,wheel,true,CurbApronAllowance))return false;
+                // Cooked curb seams and aprons can extend just beyond the nominal width.
+                // The signed lane-side check still applies to a road-supported wheel.
+                onShoulder|=!wheelOnRoad;
+                WaterProximity.Hit wet=default;
+                shoulderWater.Sample(wheel,ref wet);
+                if(wet.range>0&&Planar(wet.point-wheel).sqrMagnitude<.55f*.55f)return false;
+            }
+        }
+        return true;
+    }
+
+    bool TryShoulderBypass(Vehicle car,float obstacleEnd){
+        var route=routes[car.route];
+        if(session.Location.area==null||session.Town||obstacleEnd>21f)return false;
+        car.forwardPass=true;
+        car.bypassLength=Mathf.Max(23f,obstacleEnd+car.hull.size.z*.5f+10f);
+        if(car.bypassLength>34f||CrossesControl(car,car.distance-4,car.bypassLength+10)||
+           route.open&&car.distance+car.bypassLength+4>=route.Length)return false;
+        if(shoulderWater==null)IndexShoulderWater();
+        float sideSign=session.Map.drivingSide=="left"?-1:1;
+        foreach(float offset in ShoulderOffsets){
+            float side=offset*sideSign;
+            if(!ShoulderPose(car,0,side,out var first,out var heading,out var startRoad,out _)||!startRoad||
+               (first-car.body.position).sqrMagnitude>.8f*.8f)continue;
+            Vector3 previous=car.body.position;
+            bool offRoad=false,clear=true;
+            int steps=Mathf.CeilToInt(car.bypassLength/.24f);
+            for(int i=1;i<=steps;i++){
+                float d=car.bypassLength*i/steps;
+                if(!ShoulderPose(car,d,side,out var point,out var aim,out var road,out var touchesShoulder)||
+                   Mathf.Abs(point.y-previous.y)>ShoulderCut||
+                   Quaternion.Angle(heading,aim)>12f||!ImpactClear(car,previous,point-previous,aim)||
+                   i==steps&&!road){
+                    clear=false;break;
+                }
+                offRoad|=touchesShoulder;heading=aim;previous=point;
+            }
+            if(!clear||!offRoad||ApproachingTraffic(car,side,0,Mathf.Min(10,car.bypassLength/2f)))continue;
+            car.bypassSide=side;car.bypassTravel=0;car.speed=car.target=0;car.blockedSince=-1;
+            car.shoulderBypass=true;car.shoulderReturn=false;car.shoulderWait=-1;car.nextSense=0;car.nextBypass=0;
+            return true;
+        }
+        return false;
+    }
+
+    void DriveShoulderBypass(int id,Vehicle car){
+        const float crawl=1.9f;
+        float known=car.bypassTravel;
+        float terminal=car.shoulderReturn?0:car.bypassLength;
+        float next=Mathf.MoveTowards(known,terminal,Time.fixedDeltaTime*crawl);
+        var actual=car.body.position;
+        float side=car.bypassSide;
+        bool current=ShoulderPose(car,known,side,out var goal,out var heading,out _,out _);
+        var to=goal;
+        bool clear=current&&!ShouldWaitAtDoor(id)&&
+            ShoulderPose(car,next,side,out to,out var aim,out _,out _)&&
+            ShoulderPose(car,Mathf.MoveTowards(next,terminal,.9f),side,out var look,out var lookHeading,out _,out _)&&
+            Mathf.Abs(to.y-actual.y)<.23f&&ImpactClear(car,actual,to-actual,aim)&&
+            ImpactClear(car,to,look-to,lookHeading);
+        if(Time.fixedTime>=car.nextSense){
+            car.nextSense=Time.fixedTime+.25f;
+            car.nextBypass=ApproachingTraffic(car,side,known,1.8f,car.shoulderReturn)?Time.fixedTime+.3f:0;
+        }
+        clear&=Time.fixedTime>=car.nextBypass;
+        if(clear){
+            if((goal-actual).sqrMagnitude<.58f){
+                car.bypassTravel=next;
+                goal=to;heading=BypassHeading(car,next,side);
+            }
+            car.speed=crawl;
+            MoveTraffic(car,goal,heading,true);
+            car.shoulderWait=-1;
+        }else{
+            car.speed=0;
+            MoveTraffic(car,actual,car.body.rotation,true);
+            if(car.shoulderWait<0)car.shoulderWait=Time.fixedTime;
+            if(!car.shoulderReturn&&Time.fixedTime-car.shoulderWait>4f)car.shoulderReturn=true;
+        }
+        if(car.bypassTravel!=terminal||!current||(goal-actual).sqrMagnitude>.32f)return;
+        car.distance=routes[car.route].Station(car.bypassStart+(car.shoulderReturn?0:car.bypassLength));
+        car.shoulderBypass=car.shoulderReturn=false;car.bypassSide=0;car.blocker=null;car.blockedSince=-1;
+        car.nextSense=0;car.nextBypass=Time.time+3f;
+        car.impactPoseUntil=Mathf.Max(car.impactPoseUntil,Time.fixedTime+.24f);
+    }
+
 }

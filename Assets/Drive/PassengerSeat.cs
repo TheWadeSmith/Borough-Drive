@@ -13,7 +13,7 @@ public sealed partial class FootDriver
         Ride>=2?session.Traffic.VehicleTransform(Ride-2):null;
     float RideSpeed=>Ride==1?(session.Link.Peer?session.Link.Peer.Velocity.magnitude:0):session.Traffic.SpeedAt(Ride-2);
     ushort ticket;
-    byte request,requestedRevision;
+    ushort request;byte requestedRevision;
     bool cabinView;
     public bool InsideCabin=>Mode==DriverMode.Passenger?cabinView:Mode==DriverMode.Driving&&session.Car.View==1;
     DriverCockpit sharedCabin;
@@ -82,17 +82,17 @@ public sealed partial class FootDriver
         int id=session.Traffic.ClosestDoor(actor.position,ride?1:-1,2.1f);
         if(id<0){Show(ride?"Walk to a front passenger door":"Walk to a driver door");return false;}
         if(session.Traffic.SpeedAt(id)>1.4f){Show("Wait for traffic to stop");return false;}
-        request=(byte)((id+1)|(ride?128:0));requestedRevision=session.Traffic.Revision(id);
+        request=TrafficSeatCode.Encode(id,ride);requestedRevision=session.Traffic.Revision(id);
         unchecked{ticket++;if(ticket==0)ticket++;}
         if(session.Link.IsGuest){Show("Waiting for the host");return true;}
-        byte result=session.Traffic.LocalRequest(request,requestedRevision,actor.position,out var car);
+        ushort result=session.Traffic.LocalRequest(request,requestedRevision,actor.position,out var car);
         Answer(ticket,result,car);return result!=0;
     }
-    public void Answer(ushort reply,byte code,ParkedCar collected){
+    public void Answer(ushort reply,ushort code,ParkedCar collected){
         if(request==0||reply!=ticket)return;
-        byte wanted=request;request=0;
+        ushort wanted=request;request=0;
         if(code!=wanted){Show("Vehicle unavailable · check the seat and try again");return;}
-        if((code&128)!=0){StartBoard((byte)((code&127)+1));return;}
+        if(TrafficSeatCode.IsRide(code)){StartBoard((byte)(TrafficSeatCode.Slot(code)+2));return;}
         session.Car.CollectVehicle(collected);StartBoard(0);
     }
     void StartBoard(byte ride){

@@ -58,6 +58,14 @@ def rectangle(edge, left, right, bottom, top):
     return key, (lo, hi, bottom, top)
 
 
+def aperture_head(edge,left,right):
+    """Highest registered opening across this portion of the current building wall."""
+    key,(lo,hi,_,_)=rectangle(edge,left,right,0.,0.)
+    return max((head for a,b,_,head,kind in _walls.get(key,())
+                if a<hi+GAP and b>lo-GAP and any(word in kind for word in
+                    ("window","door","entry","entrance","transom","display","glazing","sash"))),default=0.)
+
+
 def reserve(edge, feature, left, right, bottom, top):
     if right <= left or top <= bottom:
         return
@@ -137,7 +145,19 @@ def upper_photo_start(edge):
     return max(2.65, max(tops)-_base+ROOF_MARGIN)
 
 
-def opening_conflict(edge, left, right, bottom, top, *, observed=False):
+def _window_blocks(edge, left, right, bottom, upper_clearance):
+    for lo,hi,neighbor in _adjacent_spans(edge):
+        if left >= hi+GAP or right <= lo-GAP:
+            continue
+        if upper_clearance is not None:
+            world_base, roof_bound = upper_clearance
+            roof = roof_bound(neighbor)
+            if roof is not None and world_base+bottom >= roof+ROOF_MARGIN:
+                continue
+        yield lo,hi
+
+
+def opening_conflict(edge, left, right, bottom, top, *, observed=False, upper_clearance=None):
     """Read current conflicts without registering or counting an opening."""
     key, rect = rectangle(edge, left, right, bottom, top)
     l, r, b, t = rect
@@ -147,20 +167,23 @@ def opening_conflict(edge, left, right, bottom, top, *, observed=False):
                          if l < y+GAP and r > x-GAP and b < h+GAP and t > z-GAP), None)
     if not conflict and _blank and not observed:
         conflict = "mapped blank wall"
-    if not conflict and (not observed or _roof_top is not None):
+    if not conflict and not observed:
+        if next(_window_blocks(edge,left,right,bottom,upper_clearance),None) is not None:
+            conflict = "adjacent building"
+    elif not conflict and _roof_top is not None:
         for lo,hi,neighbor in _adjacent_spans(edge):
             if left >= hi+GAP or right <= lo-GAP:
                 continue
-            roof = _roof_top(neighbor) if observed else None
-            if not observed or roof is not None and _base+bottom < roof+ROOF_MARGIN:
+            roof = _roof_top(neighbor)
+            if roof is not None and _base+bottom < roof+ROOF_MARGIN:
                 conflict = "adjacent building"
                 break
     return conflict
 
 
-def window(edge, left, right, bottom, top, *, observed=False):
+def window(edge, left, right, bottom, top, *, observed=False, upper_clearance=None):
     """Test and register a window including its complete frame."""
-    conflict=opening_conflict(edge,left,right,bottom,top,observed=observed)
+    conflict=opening_conflict(edge,left,right,bottom,top,observed=observed,upper_clearance=upper_clearance)
     if conflict:
         counts = _stats.setdefault("withheld", {})
         counts[conflict] = counts.get(conflict, 0)+1
@@ -171,12 +194,12 @@ def window(edge, left, right, bottom, top, *, observed=False):
     return True
 
 
-def free_span(edge, left, right, bottom, top, *, minimum_width=.42):
+def free_span(edge, left, right, bottom, top, *, minimum_width=.42, upper_clearance=None):
     """Fit an opening into the widest uninterrupted horizontal part of its own bay."""
     if _blank:return None
     key, off, sign = axis(tuple(edge[0]), tuple(edge[1]))
     intervals = [(max(0.,left), min(math.dist(*edge),right))]
-    for lo,hi,_ in _adjacent_spans(edge):
+    for lo,hi in _window_blocks(edge,left,right,bottom,upper_clearance):
         intervals = _subtract(intervals, lo-GAP-.001, hi+GAP+.001)
     for x,y,b,t,_ in _walls[key]:
         if top <= b-GAP or bottom >= t+GAP:
@@ -187,7 +210,7 @@ def free_span(edge, left, right, bottom, top, *, minimum_width=.42):
         intervals = _subtract(intervals, lo, hi)
     if intervals:
         l,r=max(intervals,key=lambda v:v[1]-v[0])
-        if r-l >= minimum_width and window(edge,l,r,bottom,top):return l,r
+        if r-l >= minimum_width and window(edge,l,r,bottom,top,upper_clearance=upper_clearance):return l,r
     return None
 
 

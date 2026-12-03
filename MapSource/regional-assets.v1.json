@@ -948,9 +948,9 @@
     "StreetFinishes/weathertrim-surface.png": "4a2046c274922a0d136036837fd178df8383b641c03799d21cec65307883650a",
     "commercial_donors.py": "6610f1227ff3f89d4bc19ca02d22317cbfb2f9052069c41208c47ffcbb982fef",
     "finish_tiles.py": "d3ff2fed85ae11047213fc988c40eb30f9126954bc0df27c210cca420195a793",
-    "lot_structures.py": "daa0c0778c4764fe2b140a757953d227725d59943edfe3ebb667b14dec58bb99",
+    "lot_structures.py": "760a023ffe2096462339720e0c159baa1ea723d079864cd2b4913d4a064e1690",
     "regional_commonbrick.py": "96d6c0ba7b772d79243ca870105fd41e71c8cafc0d3e9e1eb5c3182df4309e0b",
-    "street_objects.py": "9aab029b98d207f4d3a7d930f43eaa3d7d72ac948c18d4a7a6550362a0810505",
+    "street_objects.py": "7bb3691a244048adfdf9c45fb28ff124060d954d4e5d17efa1aa91f9790a8fc4",
     "town_object_donors.py": "800a8793292b6c780a5454eaeb1774ec2d68ad4bb96a1dab030b6f7e0b46ab94"
   },
   "revision": 5,

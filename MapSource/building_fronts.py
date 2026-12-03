@@ -34,7 +34,7 @@ def stock_plaque_mount(portal, point, normal, y, width, height):
 
 
 def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,source_dir=None,*,
-         frontage_plaques=None,stock_portals=None):
+         frontage_plaques=None,stock_portals=None,unmounted_plaques=()):
     polys=[p for _,_,p in buildings]; tree=STRtree(polys)
     entries=[{} for _ in polys]
     address_file=(source_dir or root/"MapSource")/(city+"-addresses.json.gz")
@@ -67,6 +67,7 @@ def bake(root,res,city,origin,scale,buildings,roads,places,play,ground,occupied,
         records.append(rec)
         if not values and not name:continue
         addresses+=bool(values);named+=bool(name)
+        if osm in unmounted_plaques:continue
         addr,src,at=values[0] if values else ("","OSM building "+osm,center)
         # Commercial names are displayed on their own entrance fascias. Keep the full
         # register, but give those buildings only a small street-number plate.

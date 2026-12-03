@@ -8,6 +8,7 @@ from shapely.geometry.polygon import orient
 from shapely import constrained_delaunay_triangles, get_coordinates
 from shapely.affinity import translate
 from furniture_space import STREET_FITTINGS
+import picnic_tables
 from fuel_station_evidence import fallback_canopy_levels, mapped_fuel_canopy
 from mapped_utilities import flag_cloth, flag_identity, ground_flagpole
 from town_civic_fixtures import FITTINGS as CIVIC_FITTINGS, fixture_kind, emit as emit_civic_fixture, walk_past
@@ -150,13 +151,17 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
     reviewed_hydrant=town_object_mesh(catalogue,"pillar-hydrant") if catalogue and town_object_mesh else None
     civic_clearance=CIVIC_FITTINGS | {"bottle filler","dog waste station"}
     candidates=[]
+    park_roof_types=("picnic shelter","gazebo")
+    roof_types=("shelter","canopy",*park_roof_types)
+    roof_role=canopy_ownership.street_roof_filter() if canopy_ownership else lambda *_:None
     for k,t,p in polygons:
         key="way/"+k if k in ways and ways[k][0] is t else "relation/"+k
         kind=category(t)
-        if (kind is None and canopy_ownership is not None
-                and (t.get("building")=="canopy" or t.get("building:part")=="roof")
-                and at_grade_shelter(t) and canopy_ownership.stock_roof(key,p)):
+        role=roof_role(key,t,p)
+        if role=="stock" and at_grade_shelter(t):
             kind="canopy"
+        if role=="suppress" and kind in roof_types:
+            continue
         if kind:candidates.append((key,t,p,kind))
     used={i for i,_,_,_ in candidates}
     for k,(t,refs) in ways.items():
@@ -168,11 +173,20 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         kind=category(t)
         if kind=="bicycle rack" and k in replaced_racks:continue
         if kind:candidates.append(("node/"+k,t,Point(nodes[k]),kind))
+    if park_paths is not None and not park_paths.is_empty and clearance:
+        table_sites=STRtree([s for _,_,s,k in candidates if k=="picnic table"])
+        grills=STRtree([Point(nodes[k]) for k,t in node_tags.items()
+                        if k in nodes and t.get("amenity")=="bbq" and t.get("access") not in ("no","private")])
+        for k,t,p in polygons:
+            if not picnic_tables.public_site(t) or len(table_sites.query(p.buffer(2),predicate="intersects")):
+                continue
+            ids=grills.query(p,predicate="covers")
+            if len(ids):
+                key=("way/" if k in ways and ways[k][0] is t else "relation/")+k
+                candidates.append((key,dict(t,_picnic_grills=grills.geometries[ids]),p,"picnic table"))
     covered_parking=STRtree([p for _,t,p in polygons if t.get("amenity")=="parking"
         and t.get("parking","surface")=="surface" and t.get("covered")=="yes"])
     stall_tree=None
-    park_roof_types=("picnic shelter","gazebo")
-    roof_types=("shelter","canopy",*park_roof_types)
     # Resolve park roof ownership before covered furniture decisions. Prefer
     # exact bus stop nodes within the remaining fixture pass.
     candidates.sort(key=lambda row: (0 if row[3] in park_roof_types else
@@ -214,14 +228,34 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 and not any(footprint.intersects(s) for s in nav[fountain_solid_count:])
                 and not (clearance and any(footprint.intersects(s) for s in clearance.occupied)))
 
+    picnic_solid_index=None
+    picnic_solid_count=0
+    def picnic_clear(outline):
+        nonlocal picnic_solid_index,picnic_solid_count
+        if (not area.covers(outline) or len(solid_tree.query(outline,predicate="intersects"))
+                or any(mask is not None and mask.intersects(outline) for mask in (road_area,water,landmark_mask))
+                or clearance and (clearance.protected.intersects(outline)
+                                  or any(outline.intersects(s) for s in clearance.occupied))):
+            return False
+        if picnic_solid_index is None:
+            picnic_solid_count=len(nav)
+            picnic_solid_index=STRtree(nav)
+        return (not len(picnic_solid_index.query(outline,predicate="intersects"))
+                and not any(outline.intersects(s) for s in nav[picnic_solid_count:]))
+
     for key,t,shape,kind in candidates:
         if explicit_roofs is None and kind not in park_roof_types:
             explicit_roofs=STRtree([*other_roofs,*accepted_park_roofs])
-        if canopy_ownership is not None and kind in roof_types and canopy_ownership.took(key,shape):
+        role=roof_role(key,t,shape) if kind in roof_types else None
+        if role=="suppress":
             continue
-        fuel_roof=(kind=="canopy" and shape.geom_type=="Polygon" and
-                   (mapped_fuel_canopy(t) or canopy_ownership is not None and canopy_ownership.stock_roof(key,shape)))
+        fuel_roof=(kind=="canopy" and shape.geom_type=="Polygon" and (mapped_fuel_canopy(t) or role=="stock"))
+        inferred_table="_picnic_grills" in t
         q=shape.representative_point()
+        if inferred_table:
+            pose=picnic_tables.infer_pose(shape,t["_picnic_grills"],play,park_paths,ground,picnic_clear)
+            if pose is None:continue
+            q,_=pose
         if not area.covers(q) or (landmark_mask is not None and landmark_mask.covers(q)):continue
         label=t.get("name",""); name=label.lower()
         # An unidentified artwork has no documented silhouette.
@@ -273,7 +307,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             dist=q.distance(target)
             if 1.<dist<45:nx,nz=(target.x-q.x)/dist,(target.y-q.y)/dist
         park_fitting=park_paths is not None and in_park and kind in ("bench","picnic table","trail sign","litter bin","drinking fountain")
-        if park_fitting:
+        if park_fitting and not inferred_table:
             radius={"bench":.84,"picnic table":1.35,"trail sign":.23,"litter bin":.36,"drinking fountain":.55}[kind]
             if park_paths.distance(q)<radius:
                 near=nearest_points(q,park_paths.boundary)[1]
@@ -299,7 +333,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         if shape.geom_type=="Polygon":
             rect=list(shape.minimum_rotated_rectangle.exterior.coords)
             a,b=max(zip(rect,rect[1:]),key=lambda v:math.dist(*v));width=math.dist(a,b);depth=shape.minimum_rotated_rectangle.area/max(.01,width)
-            if kind in roof_types or kind in ("newsstand","ticket kiosk","substation","memorial wall","pavement plaque","planter"):
+            if kind in roof_types or kind in ("newsstand","ticket kiosk","substation","memorial wall","pavement plaque","planter","picnic table"):
                 normal=((b[1]-a[1])/width,(a[0]-b[0])/width)
                 if normal[0]*nx+normal[1]*nz<0:normal=(-normal[0],-normal[1])
                 nx,nz=normal
@@ -328,6 +362,9 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
                 bearing=math.radians(compass.index(value)*22.5 if value in compass else float(value))
                 if math.isfinite(bearing):nx,nz=math.sin(bearing),math.cos(bearing)
             except ValueError:pass
+        if inferred_table:
+            nx,nz=pose[1]
+            in_park=True
         # Store index ranges so individual furnishings can leave their shared render/collision tile.
         ranges={}
         park_roof=None
@@ -515,7 +552,7 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             if not area.covers(shape):
                 continue
             q=shape.centroid
-            bottom,top=fallback_canopy_levels(t)
+            bottom,top=fallback_canopy_levels(t,default=4.4)
             if not mapped_slab(shape,bottom,top,(83,94,92),(168,177,172)):
                 continue
             keepout=(clearance.protected if clearance else road_area).intersection(shape)
@@ -650,11 +687,39 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
         elif kind=="bus stop" and t.get("bench")=="yes" and not len(mapped_benches.query(q.buffer(4),predicate="intersects")) and not len(explicit_roofs.query(q.buffer(4),predicate="intersects")):
             bench(1.25,-.49)
         elif kind=="picnic table":
-            box(0,.90,0,1.82,.10,.73,wood,True)
-            for side in (-1,1):
-                box(0,.57,side*.64,1.82,.085,.28,wood,True)
-                for end in (-.63,.63):tube((end,.15,side*.67),(end,.88,-side*.23),.052,metal,solid=True)
-            obstacle(1.82,1.56)
+            material,top,frame=picnic_tables.finish(t)
+            accessible=t.get("wheelchair")=="yes"
+            heading=(nx,nz)
+            table_foot=picnic_tables.footprint(q,heading,accessible)
+            table_outline=table_foot.buffer(.10)
+            if clearance and not inferred_table and clearance.protected.intersects(table_outline):
+                shift=clearance.place(table_outline,q,heading,solid_tree,shape.geom_type=="Point")
+                if shift is None:continue
+                q=translate(q,*shift)
+                table_foot=translate(table_foot,*shift)
+                table_outline=translate(table_outline,*shift)
+            if (not picnic_clear(table_outline) or park_paths is not None and park_paths.intersects(table_outline)
+                    or not picnic_tables.ground_fit(table_foot,ground)):
+                continue
+            if accessible:
+                clear_end=picnic_tables.accessible_end(q,heading)
+                if not picnic_clear(clear_end) or not picnic_tables.ground_fit(clear_end,ground):
+                    continue
+            base=ground.height(q.x,q.y)
+            def foot(x,z):
+                return ground.height(*picnic_tables.on_plan(q,heading,x,z))-base-.04
+            def picnic_face(points,col,normal,collides,mode,source_uv=None):
+                relative=[]
+                for x,y,z in points:
+                    wx,wz=picnic_tables.on_plan(q,heading,x,z)
+                    relative.append((x,y+base-ground.height(wx,wz),z))
+                polygon(relative,col,normal,collides,mode,source_uv=source_uv)
+            picnic_tables.emit(picnic_face,material,top,frame,accessible,foot)
+            nav.append(table_foot)
+            ranges["profile"]=material+" picnic table"
+            ranges["placementEvidence"]="inferred from public picnic site, grill and path" if inferred_table else "mapped table"
+            if accessible and clearance:
+                table_outline=table_outline.union(clear_end)
         elif kind=="trail sign" and t.get("information")=="map" and site_parts:
             if clearance and clearance.protected.intersects(site_parts.footprint("trail_kiosk",q.coords[0],(-nz,nx),(1,1,1))):continue
             site_parts.put("trail_kiosk",q.coords[0],(-nz,nx),(1,1,1),key,"mapped trail information board; open side faces approach",walkable=True)
@@ -879,6 +944,8 @@ def bake(root,res,play,node_tags,nodes,ways,polygons,roads,road_area,buildings,g
             obstacle(w,d)
             if label and base>.38:sign(label,"",0,.36,d*.5+.01,min(w-.07,1.22),.18,"plaque")
         def placement():
+            if kind=="picnic table":
+                return 0.,0.,table_outline if clearance else None
             # Park roof checks distinguish overhead space from the support pads.
             if park_roof is not None:
                 return 0.,0.,None

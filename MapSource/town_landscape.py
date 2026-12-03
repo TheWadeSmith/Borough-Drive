@@ -12,6 +12,7 @@ TIMBER = ((148, 122, 91), 125)
 PAINTED_WOOD = ((209, 196, 167), 125)
 IRON = ((65, 70, 67), 17)
 GALVANIZED = ((111, 121, 119), 17)
+CHAIN_LINK_FINISH = ((147, 154, 150), 17)
 
 
 def brace(kit, a, b, width, depth, material, *, inset=0):
@@ -34,12 +35,68 @@ def brace(kit, a, b, width, depth, material, *, inset=0):
                     [(edge,depth),(0,depth),(0,0),(edge,0)])
 
 
-def fence_panel(kit, style, height, *, posts=True, material=None):
+def fence_tube(kit, start, end, radius, finish, *, depth=0., sides=8):
+    """Closed tube in the fence elevation, using metric side and cap UVs."""
+    dx, dy = end[0]-start[0], end[1]-start[1]
+    length = math.hypot(dx,dy)
+    if length < .001:
+        return
+    ring = [(radius*math.cos(i*math.tau/sides),radius*math.sin(i*math.tau/sides)) for i in range(sides)]
+
+    def at(point, radial):
+        v, d = radial
+        return (point[0]-dy*v/length,point[1]+dx*v/length,depth+d)
+
+    a,b = [[at(point,radial) for radial in ring] for point in (start,end)]
+    arc = radius*math.tau/sides
+    for i in range(sides):
+        j=(i+1)%sides
+        v,w=i*arc,(i+1)*arc
+        kit.surface((a[i],b[i],b[j],a[j]),finish,((0,v),(length,v),(length,w),(0,w)))
+    for i in range(1,sides-1):
+        kit.surface((a[0],a[i],a[i+1]),finish,(ring[0],ring[i],ring[i+1]))
+        kit.surface((b[0],b[i+1],b[i]),finish,(ring[0],ring[i+1],ring[i]))
+
+
+def chain_link_panel(kit, height, posts, end_post, finish):
+    span=kit.span
+    bottom=min(.10,height*.16)
+    top=height-.038
+    # Separate panel owners share a line post through their common rail end.
+    if posts:
+        fence_tube(kit,(0,-.015),(0,height+.038),.032,finish)
+        if end_post:
+            fence_tube(kit,(span,-.015),(span,height+.038),.032,finish)
+    else:
+        for x in (.021,span-.021):
+            fence_tube(kit,(x,bottom),(x,top),.021,finish)
+    fence_tube(kit,(0,top),(span,top),.022,finish)
+    fence_tube(kit,(0,bottom),(span,bottom),.004 if posts else .021,finish,sides=6)
+    # Alternate the wire families on the two sides of the weave. A closed
+    # three-sided strand retains collision on both approaches with eight faces.
+    pitch=.10
+    rise=top-bottom
+    for sign in (1,-1):
+        for i in range(-math.ceil(rise/pitch),math.ceil(span/pitch)+1):
+            start=(i+(0 if sign==1 else .5))*pitch
+            left,right=max(.010,start),min(span-.010,start+rise)
+            if right-left<.012:
+                continue
+            a,b=(left,bottom+left-start),(right,bottom+right-start)
+            if sign<0:
+                a,b=(span-a[0],a[1]),(span-b[0],b[1])
+            fence_tube(kit,a,b,.0045,finish,depth=sign*.0035,sides=3)
+
+
+def fence_panel(kit, style, height, *, posts=True, material=None, end_post=True):
     """Fill one existing fence owner. The same insert can hang as a static gate leaf."""
     span = kit.span
     kit.closed_blocks = True
+    if style == "chain_link":
+        chain_link_panel(kit,height,posts,end_post,material or CHAIN_LINK_FINISH)
+        return
     wood = style in ("boards", "picket", "split rail")
-    finish = material or (PAINTED_WOOD if style == "picket" else TIMBER if wood else GALVANIZED if style == "mesh" else IRON)
+    finish = material or (PAINTED_WOOD if style == "picket" else TIMBER if wood else GALVANIZED if style in ("mesh","wire") else IRON)
     bottom = min(.15, height*.20)
     if posts:
         half = min(.055 if wood else .037, span*.12)
@@ -80,6 +137,13 @@ def fence_panel(kit, style, height, *, posts=True, material=None):
                     edge=math.hypot(v-u,k-h)
                     kit.surface([(u,h,.024),(u,h,-.024),(v,k,-.024),(v,k,.024)],board_finish,
                                 [(0,.048),(0,0),(edge,0),(edge,.048)])
+        return
+    if style == "wire":
+        # The generic wire tag does not specify a woven diamond fabric.
+        count=max(3, min(12, round(height/.19)))
+        for j in range(1,count+1):
+            y=bottom+(height-bottom-.045)*j/count
+            kit.block(.012,span-.012,y-.006,y+.006,-.006,.006,finish)
         return
     if style == "rails":
         for y in (max(.22,height*.32),height-.06):

@@ -4,8 +4,9 @@ using UnityEngine;
 public sealed partial class StreetTraffic
 {
     const float SiteCell = 125f;
-    const float TrafficAdmission = 285f;
-    const float TrafficRetention = 375f;
+    const float BaseTrafficRadius = 285f;
+    float trafficRadius = BaseTrafficRadius;
+    float TrafficRetention => trafficRadius + 90f;
     const float PortalStation = 5f;
     const float CorridorLateralRange = 55f;
     const float CorridorUpstreamMin = 65f;
@@ -37,7 +38,7 @@ public sealed partial class StreetTraffic
     internal int BoundaryExits { get; private set; }
     internal int CorridorAdmissions { get; private set; }
     internal TrafficCircuit AmbientRoute(int slot) =>
-        slot >= 0 && slot < Count && slot < Capacity && cars[slot].body.gameObject.activeSelf &&
+        slot >= 0 && slot < Count && slot < Capacity && cars[slot].Active &&
         !cars[slot].parked.valid ? routes[cars[slot].route] : null;
     internal float AmbientDistance(int slot) => cars[slot].distance;
 
@@ -59,6 +60,9 @@ public sealed partial class StreetTraffic
             }
             else for (float d = 0; d < route.Length; d += 18f) AddTrafficSite(r, d);
         }
+        // Only cells with usable traffic routes extend the active neighbourhood.
+        if (PopulationScale.Regional(session))
+            trafficRadius = Mathf.Lerp(BaseTrafficRadius, 390f, Mathf.InverseLerp(24, 160, activitySites.Count));
     }
 
     void AddTrafficSite(int route, float distance)
@@ -74,8 +78,8 @@ public sealed partial class StreetTraffic
         var focus = GroundPoint(observer);
         nearby.Clear();
         System.Array.Fill(closestCorridor,float.PositiveInfinity);
-        var lo = ActivityCell(focus - Vector2.one * TrafficAdmission);
-        var hi = ActivityCell(focus + Vector2.one * TrafficAdmission);
+        var lo = ActivityCell(focus - Vector2.one * trafficRadius);
+        var hi = ActivityCell(focus + Vector2.one * trafficRadius);
         for (int x = lo.x; x <= hi.x; x++)
         for (int z = lo.y; z <= hi.y; z++)
         {
@@ -83,7 +87,7 @@ public sealed partial class StreetTraffic
             foreach (var site in sites)
             {
                 float d = (site.Position - focus).sqrMagnitude;
-                if (d >= TrafficAdmission * TrafficAdmission) continue;
+                if (d >= trafficRadius * trafficRadius) continue;
                 var route=routes[site.Route];
                 if(route.IsPortal && d < closestCorridor[site.Route] && d < CorridorLateralRange*CorridorLateralRange &&
                     Mathf.Abs(RoutePoint(route,site.Distance).y-observer.y)<3.5f)
@@ -100,17 +104,17 @@ public sealed partial class StreetTraffic
             var route=routes[site.Route];
             if(!IsCorridorSeed(route,site))continue;
             float inletDistance=(route.points[0]-focus).sqrMagnitude;
-            if(!EligibleCorridorSeed(inletDistance,closestCorridor[site.Route],observerStation[site.Route],site.Distance))
+            if(!EligibleCorridorSeed(inletDistance,closestCorridor[site.Route],observerStation[site.Route],site.Distance,trafficRadius))
                 nearby.RemoveAt(i);
         }
     }
 
     static bool IsCorridorSeed(TrafficCircuit route,LaneSite site)=>route.IsPortal&&site.Distance>PortalStation;
 
-    internal static bool EligibleCorridorSeed(float entranceDistanceSquared,float corridorDistanceSquared,float viewerStation,float seedStation)
+    internal static bool EligibleCorridorSeed(float entranceDistanceSquared,float corridorDistanceSquared,float viewerStation,float seedStation,float admissionRadius=BaseTrafficRadius)
     {
         float upstream=viewerStation-seedStation;
-        return entranceDistanceSquared>TrafficAdmission*TrafficAdmission &&
+        return entranceDistanceSquared>admissionRadius*admissionRadius &&
             corridorDistanceSquared<CorridorLateralRange*CorridorLateralRange &&
             upstream>=CorridorUpstreamMin && upstream<=CorridorUpstreamMax;
     }
@@ -153,7 +157,7 @@ public sealed partial class StreetTraffic
         for (int i = 0; i < Count; i++)
         {
             var car = cars[i];
-            if (!car.body.gameObject.activeSelf || car.responding || IsRidden(i)) continue;
+            if (!car.Active || car.responding || car.InSuperImpact || IsRidden(i)) continue;
             if (car.parked.valid)
             {
                 if (car.tripParkedUntil>0 && Time.time>=car.tripParkedUntil && OutsidePlayerViews(car.body.position,peer))
@@ -171,7 +175,7 @@ public sealed partial class StreetTraffic
     bool NoAmbientSlotsFree()
     {
         for(int i=0;i<requestedSlots;i++)
-            if(!cars[i].body.gameObject.activeSelf)return false;
+            if(!cars[i].Active)return false;
         return true;
     }
 
@@ -181,10 +185,10 @@ public sealed partial class StreetTraffic
         float best=150*150;
         for(int i=0;i<requestedSlots&&i<Count;i++){
             var car=cars[i];
-            if(!car.body.gameObject.activeSelf||car.parked.valid||car.responding||IsRidden(i))continue;
+            if(!car.Active||car.parked.valid||car.responding||car.InSuperImpact||IsRidden(i))continue;
             var position=GroundPoint(car.body.position);
             float distance=(position-local).sqrMagnitude;
-            if(distance<=best||(position-remote).sqrMagnitude<TrafficAdmission*TrafficAdmission)continue;
+            if(distance<=best||(position-remote).sqrMagnitude<trafficRadius*trafficRadius)continue;
             best=distance;candidate=i;
         }
         if(candidate>=0)Retire(candidate);
@@ -209,7 +213,7 @@ public sealed partial class StreetTraffic
         for (int i = 0; i < Count; i++)
         {
             var car = cars[i];
-            if (!car.body.gameObject.activeSelf || car.parked.valid || car.responding) continue;
+            if (!car.Active || car.parked.valid || car.responding) continue;
             var at = GroundPoint(car.body.position);
             if (nearPeer.Count > 0 && (at - remote).sqrMagnitude < (at - local).sqrMagnitude) peerCars++;
             else localCars++;
@@ -227,7 +231,7 @@ public sealed partial class StreetTraffic
         for (int id = 0; id < requestedSlots && batch > 0; id++)
         {
             var car = cars[id];
-            if (car.body.gameObject.activeSelf) continue;
+            if (car.Active) continue;
             bool remoteFirst = nearPeer.Count > 0 && (nearLocal.Count == 0 || peerCars < localCars ||
                 peerCars == localCars && alternateFocus);
             alternateFocus = !alternateFocus;
@@ -259,8 +263,11 @@ public sealed partial class StreetTraffic
             trafficStations.Add(station);
             trafficDistricts.Add(ActivityCell(point));
         }
-        int extra=Mathf.Clamp((trafficDistricts.Count-4)*2,0,24);
-        return Mathf.Min(trafficStations.Count,PopulationScale.Target(28+extra,Density));
+        // At 1x, budget one moving car per three occupied 20 m cells plus one
+        // per active road district. Overlapping routes cannot multiply demand.
+        int stations=trafficStations.Count;
+        int movingCars=(stations+2)/3+trafficDistricts.Count;
+        return Mathf.Min(stations,PopulationScale.Target(movingCars,Density));
     }
 
     void PopulateRegionalTraffic(int batch,Vector2 local,bool peer,Vector2 remote,bool reducingDensity)
@@ -281,7 +288,7 @@ public sealed partial class StreetTraffic
         for(int i=0;i<occupiedEnd;i++)
         {
             var car=cars[i];
-            if(!car.body.gameObject.activeSelf||car.parked.valid||car.responding)continue;
+            if(!car.Active||car.parked.valid||car.responding)continue;
             if(split&&NearerPeer(GroundPoint(car.body.position),local,remote))peerCars++;
             else localCars++;
         }
@@ -308,7 +315,7 @@ public sealed partial class StreetTraffic
             if(!fillLocal&&!fillPeer)break;
             if(id>=allocated)EnsureSlots(id+1);
             var car=cars[id];
-            if(car.body.gameObject.activeSelf)continue;
+            if(car.Active)continue;
             int localFill=localCars*peerTarget,peerFill=peerCars*localTarget;
             bool remoteFirst=fillPeer&&(!fillLocal||peerFill<localFill||peerFill==localFill&&alternateFocus);
             bool placed=remoteFirst ?
@@ -330,7 +337,7 @@ public sealed partial class StreetTraffic
         for(int i=0;i<end;i++)
         {
             var car=cars[i];
-            if(!car.body.gameObject.activeSelf||car.parked.valid||car.responding||IsRidden(i))continue;
+            if(!car.Active||car.parked.valid||car.responding||car.InSuperImpact||IsRidden(i))continue;
             var position=car.body.position;
             var at=GroundPoint(position);
             if((split&&NearerPeer(at,local,remote))!=trimPeer)continue;
@@ -348,9 +355,9 @@ public sealed partial class StreetTraffic
         for (int attempt = 0; attempt < 36 && sites.Count > 0; attempt++)
         {
             int pick = random.Next(sites.Count);
-            if (attempt == 0 && slot%4==1)
+            if (attempt == 0)
             {
-                int trip = PickTripSite(sites);
+                int trip = PickTripSite(slot,car,sites);
                 if (trip>=0) pick=trip;
             }
             if (attempt == 0 && slot % 3 == 0 && !routes[sites[pick].Route].IsTrip)
@@ -377,7 +384,7 @@ public sealed partial class StreetTraffic
             Vector3 side = heading * Vector3.right;
             for (int i = 0; i < Count; i++)
             {
-                if (i == slot || !cars[i].body.gameObject.activeSelf) continue;
+                if (i == slot || !cars[i].Active) continue;
                 Vector3 gap = cars[i].body.position - pos;
                 if (gap.sqrMagnitude >= 10 * 10 || Mathf.Abs(Vector3.Dot(gap, side)) >= 2.4f || Mathf.Abs(gap.y) >= 2.5f) continue;
                 blocked = true;

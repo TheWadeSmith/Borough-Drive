@@ -19,6 +19,13 @@ def model_credits(assets):
     return "".join(sorted(lines))
 
 
+def landmark_model_credits(records):
+    """Format the licensed model credits carried by emitted landmarks."""
+    return "".join(f"{record['name']} by {record['creator']}. {record['modelSource']}\n"
+                   f"{record['license']} {record['licenseUrl']}\n{record['modifications']}\n"
+                   for record in records if record.get("license")=="CC BY 4.0" and record.get("creator"))
+
+
 def safe_text(value):
     return isinstance(value, str) and 0 < len(value) <= 700 and not any(ord(c) < 32 or ord(c) == 127 for c in value)
 

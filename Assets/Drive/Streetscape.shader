@@ -132,6 +132,8 @@ Shader "Borough/Streetscape"
                 int roof=kind==27 || (kind>=120 && kind<=126)?kind:0;
                 if(kind==0 && _BDLegacyRoof>.5 && n.y>.18)roof=n.y<.95?27:120;
                 if(roof!=0)kind=roof==126?23:0;
+                bool furnitureTimber=kind==117;
+                if(furnitureTimber)kind=0;
                 bool surveyedPavers=kind==119;
                 bool mineralGround=kind==118;
                 if(surveyedPavers)kind=0;
@@ -246,6 +248,17 @@ Shader "Borough/Streetscape"
                 float roughness=.9;
                 float damp=0;
                 if(roof!=0)roofSurface(roof,i.p,n,c,roughness);
+                if(furnitureTimber){
+                    // Local UV.x follows the member. Sample inside a single plank's
+                    // width in the scanned tile so only the model supplies board joints.
+                    float2 repeat=float2(.5+i.uv.y/1.5,i.uv.x/1.5);
+                    float2 stride=float2(496./2048.,496./1024.);
+                    float2 coord=float2(.75+8./2048.,8./1024.)+frac(repeat)*stride;
+                    float3 scan=tex2Dgrad(_BDScans,coord,ddx(repeat)*stride,ddy(repeat)*stride).rgb;
+                    float grain=dot(scan,float3(.299,.587,.114));
+                    c*=lerp(1.,clamp(.70+1.8*grain,.72,1.35),1.-smoothstep(28.,65.,dist));
+                    roughness=.83;
+                }
                 if(kind==6&&_BDNatural>.5){
                     float3 turf=tex2D(_BDTurf,i.p.xz*.47).rgb;
                     // Preserve photographic blade contrast. The source has a warm cast

@@ -62,17 +62,22 @@ public partial class DriveHud
         }else if(Current==Page.World){
             bool guest=net.IsGuest;
             string region=session.MapId==0?" in district":" per zone";
-            Stepper(0,new Rect(left,top,sw,58),"Pedestrians",session.Crowd.PerZoneTarget+" target"+region,PopulationScale.Label(session.Crowd.Density),session.Crowd.Density,PopulationScale.PedestrianMax,guest);
-            Stepper(1,new Rect(left,top+65,sw,58),"NPC cars",session.Traffic.ActiveCount+" active / "+session.Traffic.Target+" target",PopulationScale.Label(session.Traffic.Density),session.Traffic.Density,PopulationScale.TrafficMax,guest);
-            Row(2,new Rect(left,top+135,sw,40),"Night lighting",GetComponent<DriverCareer>()?.Active==true?"Career clock":Toggle(world.Night),guest);
-            Row(3,new Rect(left,top+181,sw,40),"Jump ramps",Toggle(world.Ramps),guest);
-            Row(4,new Rect(left,top+227,sw,40),"Travel together",mode==CareerMode.Campaign?"Frederick only  ·  Campaign":net.IsHost&&net.FriendChoice.HasValue?"Friend suggested a district":"Choose destination",mode==CareerMode.Campaign);
-            Row(5,new Rect(left,top+273,sw,40),"Session mode","‹  "+DriverCareer.ModeName(mode)+"  ›",guest);
-            Row(6,new Rect(left,top+319,sw,40),"Sound settings","Adjust volumes");
-            float half=(sw-10)*.5f;
-            Row(7,new Rect(left,top+365,half,40),"Create area",AreaMenuStatus());
-            Row(8,new Rect(left+half+10,top+365,half,40),"Saved areas");
-            hint=selected==4&&mode==CareerMode.Campaign?"Campaign stays in Downtown Frederick. Switch to Free play to explore other areas.":
+            Stepper(0,new Rect(left,top,sw,56),"Pedestrians",session.Crowd.PerZoneTarget+" target"+region,PopulationScale.Label(session.Crowd.Density),session.Crowd.Density,PopulationScale.PedestrianMax,guest);
+            Stepper(1,new Rect(left,top+60,sw,56),"NPC cars",session.Traffic.ActiveCount+" active / "+session.Traffic.Target+" target",PopulationScale.Label(session.Traffic.Density),session.Traffic.Density,PopulationScale.TrafficMax,guest);
+            Row(2,new Rect(left,top+120,sw,36),"Night lighting",GetComponent<DriverCareer>()?.Active==true?"Career clock":Toggle(world.Night),guest);
+            Row(3,new Rect(left,top+161,sw,36),"Jump ramps",Toggle(world.Ramps),guest);
+            Row(4,new Rect(left,top+202,sw,36),"Travel together",mode==CareerMode.Campaign?"Frederick only  ·  Campaign":net.IsHost&&net.FriendChoice.HasValue?"Friend suggested a district":"Choose destination",mode==CareerMode.Campaign);
+            Row(5,new Rect(left,top+243,sw,36),"Session mode","‹  "+DriverCareer.ModeName(mode)+"  ›",guest);
+            Row(6,new Rect(left,top+284,sw,36),"Sound settings","Adjust volumes");
+            float half=(sw-10)*.44f,third=(sw-half-20)*.5f;
+            string buildStatus=AreaMenuStatus();
+            Row(7,new Rect(left,top+325,half,36),buildStatus.Length==0?"Create new map":"Build activity",buildStatus);
+            Row(8,new Rect(left+half+10,top+325,third,36),"Saved areas");
+            Row(9,new Rect(left+half+third+20,top+325,third,36),"Building photos");
+            hint=selected==7?(buildStatus.Length==0?"Generate a new area while you keep driving.":"Open the current build for progress and available actions."):
+                selected==8?"Browse maps saved on this PC.":
+                selected==9?"Link local photos to building addresses and check their use on the last render.":
+                selected==4&&mode==CareerMode.Campaign?"Campaign stays in Downtown Frederick. Switch to Free play to explore other areas.":
                 selected==5?(guest?"The host chooses the session mode.":mode==CareerMode.Campaign?"Campaign: chapters on Downtown Frederick, its own save. Cheats are off.":
                 mode==CareerMode.FreePlay?"Free play: jobs and pay on any area, its own save. Cheats are off.":"Sandbox: no jobs or pay, every cheat available. Pauses jobs and the shift clock for everyone."):
                 guest?"Suggest a destination in Travel together. The host starts the trip.":"Population changes take effect on both players’ streets.";
@@ -109,12 +114,15 @@ public partial class DriveHud
             bool locked=mode!=CareerMode.Sandbox;const string sandbox="Sandbox only";
             Row(0,Line(0),"Vehicle",DriveCar.Models[car.ModelType],locked);Row(1,Line(1),"Paint",CoupeBody.PaintNames[car.PaintIndex]);
             Row(2,Line(2),"Tuning",locked?"Stock  ·  "+sandbox:"Edit setup",locked);Row(3,Line(3),"Headlights",Toggle(world.Headlights));
-            Row(4,Line(4),"Super speed",locked?sandbox:Toggle(car.SuperSpeed),locked);Row(5,Line(5),"Super handling",locked?sandbox:Toggle(car.SuperHandling),locked);
             float half=(sw-10)*.5f;
-            Row(6,new Rect(left,Line(6).y,half,43),"No damage",locked?sandbox:Toggle(car.Immune),locked);
-            Row(7,new Rect(left+half+10,Line(6).y,half,43),locked?"Spawn  ·  "+sandbox:"Spawn car or aircraft…","",locked);
+            Rect Assist(int row,int column)=>new Rect(left+column*(half+10),Line(row).y,half,43);
+            Row(4,Assist(4,0),"Super speed",locked?sandbox:Toggle(car.SuperSpeed),locked);
+            Row(5,Assist(4,1),"Super handling",locked?sandbox:Toggle(car.SuperHandling),locked);
+            Row(6,Assist(5,0),"No damage",locked?sandbox:Toggle(car.Immune),locked);
+            Row(7,Assist(5,1),"Super Impact",locked?sandbox:Toggle(car.SuperImpact),locked);
+            Row(VehicleSpawnRow,Line(6),"Spawn car or aircraft…",locked?sandbox:"",locked);
             hint=locked?DriverCareer.ModeName(mode)+" keeps paint and headlights. Vehicle, tuning, assists and spawning are Sandbox-only.":
-                DriveCar.ModelNotes[car.ModelType]+". Park to change vehicles.";
+                selected==7?"Launch other vehicles with a hard hit.":DriveCar.ModelNotes[car.ModelType]+". Park to change vehicles.";
         }else if(Current==Page.Sound){
             for(int i=0;i<DriveSound.Labels.Length;i++){
                 var bus=(DriveSound.Bus)i;

@@ -8,7 +8,7 @@ public sealed partial class DriveTitle
     string formScreen;
     bool pressForm,keyboardActivityFocus;
     readonly Dictionary<string,string> edited=new();
-    string FormScreen=>cacheSettings?"cache":library?(confirmDelete?"delete":"library"):reviewing?"boundary":buildProgress!=null&&(JobBusy||finishedPath!=null||buildProgress.Failed)?"activity":showMatches&&!manualCenter?"places":manualCenter?"coordinates":"search";
+    string FormScreen=>buildingPhotos?PhotoScreen:cacheSettings?"cache":library?(confirmDelete?"delete":"library"):reviewing?"boundary":buildProgress!=null&&(JobBusy||finishedPath!=null||buildProgress.Failed)?"activity":showMatches&&!manualCenter?"places":manualCenter?"coordinates":"search";
     void BeginForm(){
         if(formScreen!=FormScreen){formScreen=FormScreen;formFocus=0;pressForm=false;keyboardActivityFocus=false;}
         formIndex=0;
@@ -30,13 +30,20 @@ public sealed partial class DriveTitle
         bool selected=FocusControl(rect);
         return GUI.Button(rect,label,style)||selected;
     }
-    string FormField(Rect rect,string label,string value,int limit,GUIStyle style,bool path=false){
+    string FormField(Rect rect,string label,string value,int limit,GUIStyle style,bool path=false,bool nativeKeyboard=false){
         if(edited.TryGetValue(label,out var result)){edited.Remove(label);value=result;}
-        if(FocusControl(rect))PadTextEntry.Edit(gameObject,label,value,limit,v=>edited[label]=v,path);
+        if(FocusControl(rect)){
+            if(nativeKeyboard&&keyboardActivityFocus&&!BoroughPad.Active)GUI.FocusControl(label);
+            else PadTextEntry.Edit(gameObject,label,value,limit,v=>edited[label]=v,path);
+        }
         return GUI.TextField(rect,value,limit,style);
     }
     void NavigateForm(){
-        if(PadTextEntry.Open||BoroughPad.Blocked)return;
+        if(PadTextEntry.Open||BoroughPad.Blocked||cacheSettings&&clearingCache!=null)return;
+        if(buildingPhotos){
+            if(NavigatePhotoKeyboard(Keyboard.current))return;
+            if(Mouse.current?.leftButton.wasPressedThisFrame==true||BoroughPad.Active)keyboardActivityFocus=false;
+        }
         if(FormScreen=="activity"&&Keyboard.current is Keyboard keys){
             int keyboardMove=(keys.rightArrowKey.wasPressedThisFrame||keys.downArrowKey.wasPressedThisFrame?1:0)
                 -(keys.leftArrowKey.wasPressedThisFrame||keys.upArrowKey.wasPressedThisFrame?1:0);
@@ -55,9 +62,10 @@ public sealed partial class DriveTitle
             if(Mouse.current?.leftButton.wasPressedThisFrame==true||BoroughPad.Active)keyboardActivityFocus=false;
         }
         var p=BoroughPad.Device;
-        if(p==null||NavigateOutline(p))return;
+        if(p==null||(!buildingPhotos&&NavigateOutline(p)))return;
         if(BoroughPad.Back){
-            if(cacheSettings)cacheSettings=false;
+            if(buildingPhotos)BackFromBuildingPhotos();
+            else if(cacheSettings)cacheSettings=false;
             else if(library&&confirmDelete){confirmDelete=false;feedback="";}
             else if(library)OpenBuilder();
             else if(reviewing)ClearPreview();

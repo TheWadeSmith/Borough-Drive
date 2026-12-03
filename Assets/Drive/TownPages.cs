@@ -42,18 +42,25 @@ public sealed class TownPages : MonoBehaviour {
         }
     }
     static readonly string[] Groups={"Municipal ground","Mapped grass","Mapped water","Building walls","Building roofs","Road bed","Pedestrian paving","Mapped woody cover","Pale lane paint","Yellow lane paint"};
+    static readonly string[] GarageFinishes={"castconcrete","commonbrick","broomconcrete"};
+    readonly Material[] garageMaterials=new Material[GarageFinishes.Length];
     static readonly Color32[] Colors={new(133,126,114,0),new(112,142,83,0),new(70,113,125,9),
         new(169,154,136,0),new(93,94,96,120),new(81,84,85,4),new(194,189,175,5),new(104,114,73,0),new(230,225,211,0),new(228,185,94,0)};
     readonly Dictionary<int,Page> loaded=new();
     readonly HashSet<int> failed=new();
-    DistrictSession session;Material material;StreetLine[] core;
+    DistrictSession session;Material material,grassMaterial;StreetLine[] core;
     Vector2 last;float refreshAt;
     Page bakingWalks;
     public void Initialize(DistrictSession owner,Material surface){
         session=owner;material=surface;core=session.Map.roads;
+        var landscape=GetComponent<DistrictLandscape>();
+        grassMaterial=landscape?landscape.Grass:CityAssetSet.Current.gaiaGrass;
         PrepareAt(new Vector2(session.Map.spawn[0],session.Map.spawn[1]));
     }
-    void OnDestroy(){foreach(var page in loaded.Values)page.Release();}
+    void OnDestroy(){
+        foreach(var page in loaded.Values)page.Release();
+        foreach(var finish in garageMaterials)if(finish)Destroy(finish);
+    }
     void Update(){
         if(!session||!session.Ready)return;
         var at=session.PlayerPosition;var point=new Vector2(at.x,at.z);
@@ -183,9 +190,86 @@ public sealed class TownPages : MonoBehaviour {
         mesh.vertices=points;mesh.normals=normals;mesh.uv=uv;mesh.colors32=color;mesh.triangles=faces;
         return true;
     }
+    void ReadFrontageOpenings(BinaryReader r,Page page){
+        int count=r.ReadInt32();
+        if(count<1||count>4096||r.BaseStream.Length-r.BaseStream.Position!=29L*count)
+            throw new InvalidDataException("Invalid municipal opening count");
+        // The regional page retains its solid wall. Place glazing at the back
+        // of a proud casing so the jambs and sill read from a passing vehicle.
+        var vertices=new List<Vector3>(count*48);var normals=new List<Vector3>(count*48);
+        var uv=new List<Vector2>(count*48);var colors=new List<Color32>(count*48);
+        var triangles=new List<int>(count*72);
+        for(int i=0;i<count;i++){
+            var axis=new Vector3(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());
+            var normal=new Vector3(r.ReadSingle(),0,r.ReadSingle());
+            float width=r.ReadSingle(),height=r.ReadSingle();
+            int kind=r.ReadByte();
+            if(!float.IsFinite(axis.x)||!float.IsFinite(axis.y)||!float.IsFinite(axis.z)||
+                !(normal.sqrMagnitude>.999f&&normal.sqrMagnitude<1.001f)||
+                !(width>=.6f&&width<=2.5f&&height>=1f&&height<=2.5f)||kind>3)
+                throw new InvalidDataException("Invalid municipal opening");
+            var right=new Vector3(-normal.z,0,normal.x);
+            Vector3 World(Vector3 local)=>axis+right*local.x+Vector3.up*local.y+normal*local.z;
+            void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color32 tint){
+                int v=vertices.Count;
+                Vector3 wa=World(a),wb=World(b),wc=World(c);
+                vertices.Add(wa);vertices.Add(wb);vertices.Add(wc);vertices.Add(World(d));
+                Vector3 n=Vector3.Cross(wb-wa,wc-wa).normalized;
+                for(int j=0;j<4;j++){normals.Add(n);colors.Add(tint);}
+                float w=Vector3.Distance(c,a),h=Vector3.Distance(b,a);
+                uv.Add(Vector2.zero);uv.Add(new Vector2(0,h));uv.Add(new Vector2(w,0));uv.Add(new Vector2(w,h));
+                triangles.Add(v);triangles.Add(v+1);triangles.Add(v+2);
+                triangles.Add(v+2);triangles.Add(v+1);triangles.Add(v+3);
+            }
+            void Panel(float l,float b,float rr,float t,float depth,Color32 color)=>
+                Quad(new(l,b,depth),new(l,t,depth),new(rr,b,depth),new(rr,t,depth),color);
+            bool door=(kind&1)!=0,shop=kind>=2;
+            var trim=shop?new Color32(116,119,112,0):new Color32(186,179,159,0);
+            var shadow=shop?new Color32(70,77,75,0):new Color32(132,125,109,0);
+            var glass=new Color32(52,70,70,23);
+            float left=-width*.5f,rightEdge=width*.5f;
+            float l=left+.065f,rr=rightEdge-.065f,b=door?.015f:.076f,t=height-.077f;
+            const float front=.102f,back=.018f;
+            Panel(left,0,l,height,front,trim);Panel(rr,0,rightEdge,height,front,trim);
+            Panel(l,t,rr,height,front,trim);
+            Quad(new(l,b,front),new(l,t,front),new(l,b,back),new(l,t,back),shadow);
+            Quad(new(rr,b,back),new(rr,t,back),new(rr,b,front),new(rr,t,front),shadow);
+            Quad(new(l,t,back),new(l,t,front),new(rr,t,back),new(rr,t,front),shadow);
+            if(door){
+                var leaf=shop?new Color32(85,69,53,0):new Color32(62,78,74,0);
+                var panel=new Color32(49,65,62,0);
+                Panel(l,b,rr,t,back,leaf);
+                Panel(l+.085f,1.10f,rr-.085f,1.87f,back+.008f,glass);
+                Panel(l+.085f,.20f,rr-.085f,.87f,back+.008f,shop?glass:panel);
+                var brass=new Color32(135,120,91,0);
+                Panel(rr-.074f,.93f,rr-.03f,1.06f,.042f,brass);
+                Panel(rr-.135f,.986f,rr-.026f,1.018f,.076f,brass);
+            }else{
+                Panel(l,b,rr,t,back,glass);
+                float rail=height*(shop?.69f:.49f);
+                Panel(l,rail,rr,rail+.045f,.046f,trim);
+                if(shop)Panel(-.028f,b,.028f,t,.045f,trim);
+                float toe=.147f;
+                Panel(left-.045f,-.027f,rightEdge+.045f,.038f,toe,trim);
+                Quad(new(left-.045f,.038f,toe),new(left,.076f,back),
+                     new(rightEdge+.045f,.038f,toe),new(rightEdge,.076f,back),trim);
+            }
+        }
+        var mesh=new Mesh{name="Municipal facade openings",
+            indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};
+        page.meshes.Add(mesh);
+        mesh.SetVertices(vertices);mesh.SetNormals(normals);mesh.SetUVs(0,uv);mesh.SetColors(colors);mesh.SetTriangles(triangles,0);
+        mesh.RecalculateBounds();
+        var obj=new GameObject(mesh.name);obj.transform.SetParent(page.root.transform,false);
+        obj.AddComponent<MeshFilter>().sharedMesh=mesh;
+        obj.AddComponent<MeshRenderer>().sharedMaterial=material;
+    }
     Page ReadPage(ZipArchive zip,int i){
         using var r=new BinaryReader(new MemoryStream(GeneratedArea.Read(zip,"Town/"+i+".bin",96*1024*1024)));
-        int groupCount=r.ReadUInt32() switch { 0x314e5754=>6, 0x324e5754=>7, 0x334e5754=>8, 0x344e5754=>10, _=>throw new InvalidDataException("Unknown town mesh format") };
+        uint version=r.ReadUInt32();
+        bool openings=version==0x364e5754;
+        int groupCount=version switch { 0x314e5754=>6, 0x324e5754=>7, 0x334e5754=>8, 0x344e5754=>10,
+            0x354e5754 or 0x364e5754=>Groups.Length+GarageFinishes.Length, _=>throw new InvalidDataException("Unknown town mesh format") };
         var woodyMaterial=groupCount>=8?Resources.Load<Material>("WoodlandGround"):null;
         var page=new Page{root=new GameObject("Town section "+(i+1))};
         page.root.transform.SetParent(transform,false);
@@ -193,32 +277,42 @@ public sealed class TownPages : MonoBehaviour {
         Color32[] roadColors=null;
         try{
             for(int g=0;g<groupCount;g++){
+                int finish=g-Groups.Length;
+                bool garage=finish>=0;
                 int n=r.ReadInt32(),m=r.ReadInt32();
-                if(n<0||n>2000000||m<0||m>6000000||m%3!=0||12L*n+4L*m>r.BaseStream.Length-r.BaseStream.Position)throw new InvalidDataException("Invalid town mesh");
+                if(n<0||n>2000000||m<0||m>6000000||m%3!=0||(garage?20L:12L)*n+4L*m>r.BaseStream.Length-r.BaseStream.Position)throw new InvalidDataException("Invalid town mesh");
                 if(n==0&&m==0)continue;
-                var xyz=new Vector3[n];var uv=new Vector2[n];var colors=new Color32[n];
+                var xyz=new Vector3[n];var uv=new Vector2[n];var colors=garage?null:new Color32[n];
                 for(int j=0;j<n;j++){
                     xyz[j]=new Vector3(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());
-                    uv[j]=new Vector2(xyz[j].x,xyz[j].z);
-                    colors[j]=Colors[g];
+                    uv[j]=garage?new Vector2(r.ReadSingle(),r.ReadSingle()):new Vector2(xyz[j].x,xyz[j].z);
+                    if(!garage)colors[j]=Colors[g];
                 }
                 if(g==1||g==7)page.sounds.AddVertices(AmbienceSites.Kind.Green,xyz);
                 var indices=new int[m];
                 for(int j=0;j<m;j++){indices[j]=r.ReadInt32();if((uint)indices[j]>=(uint)n)throw new InvalidDataException("Invalid town triangle");}
-                var mesh=new Mesh{name=Groups[g],indexFormat=n>65535?IndexFormat.UInt32:IndexFormat.UInt16};
+                string groupName=garage?"Parking garage "+GarageFinishes[finish]:Groups[g];
+                var mesh=new Mesh{name=groupName,indexFormat=n>65535?IndexFormat.UInt32:IndexFormat.UInt16};
                 page.meshes.Add(mesh);
                 if(g!=3||!DressWalls(mesh,xyz,indices,session.Map.streetscape)){
                     mesh.vertices=xyz;mesh.uv=uv;mesh.triangles=indices;mesh.RecalculateNormals();
                     if(g==5){roadMesh=mesh;roadColors=colors;}
+                    else if(garage)mesh.RecalculateTangents();
                     else mesh.colors32=colors;
                 }
                 mesh.RecalculateBounds();
                 if(g==6){page.paving=mesh;SampleWalkSites(page,xyz,indices);}
                 if(g==2)page.sounds.water.SurfaceMesh(xyz,indices,mesh.bounds);
-                var obj=new GameObject(Groups[g]);obj.transform.SetParent(page.root.transform,false);
-                obj.AddComponent<MeshFilter>().sharedMesh=mesh;obj.AddComponent<MeshRenderer>().sharedMaterial=g==0 ? (CityAssetSet.Current.gaiaSoil ? CityAssetSet.Current.gaiaSoil : material) :
-                    g==1 && CityAssetSet.Current.gaiaGrass ? CityAssetSet.Current.gaiaGrass : g==7&&woodyMaterial?woodyMaterial:material;
-                if(g!=2&&g<8)obj.AddComponent<MeshCollider>().sharedMesh=mesh;
+                var obj=new GameObject(groupName);obj.transform.SetParent(page.root.transform,false);
+                obj.AddComponent<MeshFilter>().sharedMesh=mesh;
+                var renderer=obj.AddComponent<MeshRenderer>();
+                if(garage){
+                    string key=GarageFinishes[finish];
+                    if(!garageMaterials[finish])garageMaterials[finish]=DistrictGeometry.CreateFinishMaterial(key,key,session.Location.area.Load<Texture2D>);
+                    renderer.sharedMaterial=garageMaterials[finish];
+                }else renderer.sharedMaterial=g==0 ? (CityAssetSet.Current.gaiaSoil ? CityAssetSet.Current.gaiaSoil : material) :
+                    g==1 && grassMaterial ? grassMaterial : g==7&&woodyMaterial?woodyMaterial:material;
+                if(garage||g!=2&&g<8)obj.AddComponent<MeshCollider>().sharedMesh=mesh;
             }
             int roads=r.ReadInt32();if(roads<0||roads>200000)throw new InvalidDataException("Invalid town streets");
             for(int j=0;j<roads;j++){
@@ -231,7 +325,8 @@ public sealed class TownPages : MonoBehaviour {
             }
             if(r.BaseStream.Position<r.BaseStream.Length){
                 int bytes=r.ReadInt32();
-                if(bytes<1||bytes>131072||bytes!=r.BaseStream.Length-r.BaseStream.Position)
+                if(bytes<1||bytes>131072||bytes>r.BaseStream.Length-r.BaseStream.Position||
+                    (!openings&&bytes!=r.BaseStream.Length-r.BaseStream.Position))
                     throw new InvalidDataException("Invalid town scenery length");
                 var scenery=JsonUtility.FromJson<Scenery>(Encoding.UTF8.GetString(r.ReadBytes(bytes)));
                 if(roadMesh&&scenery?.matchedRoadPaving==true){
@@ -254,6 +349,7 @@ public sealed class TownPages : MonoBehaviour {
                 ModernCityPlacement.Build(scenery?.sites,page.root.transform,
                     Rect.MinMaxRect(bounds.west,bounds.south,bounds.east,bounds.north));
             }
+            if(openings)ReadFrontageOpenings(r,page);
             if(roadMesh)roadMesh.colors32=roadColors;
             return page;
         }catch{page.Release();throw;}

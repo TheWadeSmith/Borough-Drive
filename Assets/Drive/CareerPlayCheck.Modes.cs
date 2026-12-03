@@ -104,7 +104,7 @@ public sealed partial class CareerPlayCheck
         HudActivate(1,5);yield return null;Check("super handling",car.SuperHandling);
         HudActivate(1,6);yield return null;Check("no damage",car.Immune);
         if(!locked)car.SetImmunity(false);
-        HudActivate(1,7);yield return null;Check("open spawn",(bool)HudField("spawnMenu"));
+        HudActivate(1,8);yield return null;Check("open spawn",(bool)HudField("spawnMenu"));
         SetHudField("spawnMenu",false);
         // Spawning itself is unchanged Sandbox code; locked modes must refuse it even from an already-open spawn grid.
         if(locked){

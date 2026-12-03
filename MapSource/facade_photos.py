@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from functools import lru_cache
 from http.client import HTTPException
+from urllib.error import HTTPError
 from threading import Thread
 from urllib.parse import urlencode,urlparse
 from urllib.request import Request,urlopen,HTTPRedirectHandler,build_opener
@@ -98,62 +99,111 @@ class PhotoBudgetReached(ValueError):
     pass
 
 
+class PhotoProviderTimeout(PhotoBudgetReached):
+    pass
+
+
 class PhotoTransport:
-    """Let optional provider I/O expire even if DNS or HTTP teardown is stuck."""
+    """Let one optional provider expire even if DNS or teardown is stuck."""
     def __init__(self):
         self.timed_out=False
 
     def read(self,url,limit,headers,photo,timeout):
-        if self.timed_out:raise PhotoBudgetReached("Photo provider deadline reached")
+        if self.timed_out:
+            raise PhotoProviderTimeout("Photo provider timed out")
         deadline=time.monotonic()+timeout
         result=[]
 
         def fetch():
             try:
-                if time.monotonic()>=deadline:raise TimeoutError("Photo request timed out before starting")
+                if time.monotonic()>=deadline:
+                    raise TimeoutError("Photo request timed out before starting")
                 result.append((get(url,limit,headers,photo,timeout=timeout,deadline=deadline),None))
             except Exception as exc:
                 result.append((None,exc))
 
-        # No executor shutdown or later retry can wait for a stalled call. The
-        # daemon owns only this request and its response; the caller owns all cache writes.
         worker=Thread(target=fetch,name="street-photo-io",daemon=True)
         worker.start()
         worker.join(max(0.,deadline-time.monotonic()))
         if worker.is_alive() or time.monotonic()>=deadline:
             self.timed_out=True
-            raise PhotoBudgetReached("Photo provider deadline reached")
+            raise PhotoProviderTimeout("Photo provider timed out")
         data,error=result[0]
-        if error is not None:raise error
+        if isinstance(error,TimeoutError) or isinstance(getattr(error,"reason",None),TimeoutError):
+            self.timed_out=True
+            raise PhotoProviderTimeout("Photo provider timed out")
+        if error is not None:
+            raise error
         return data
 
 
+def provider_for(url):
+    host=urlparse(url).hostname or ""
+    if host.endswith(".mapillary.com"):
+        return "Mapillary"
+    if host.endswith(".kartaview.org"):
+        return "KartaView"
+    if host.endswith(".panoramax.xyz"):
+        return "Panoramax"
+    return host
+
+
 class PhotoNetwork:
-    """Bound requests and cumulative time spent in provider I/O, not time spent meshing."""
-    def __init__(self,requests,seconds,transport=None):
+    """Share bounded active I/O time across isolated provider circuits."""
+    def __init__(self,requests,seconds):
         self.limit=requests
         self.seconds=seconds
-        self.transport=transport if transport is not None else PhotoTransport()
+        self.transports={}
+        self.metrics={}
         self.requests=0
         self.elapsed=0.
+        self.provider_limit=requests
 
-    def exhausted(self):
-        return self.transport.timed_out or self.requests>=self.limit or self.elapsed>=self.seconds
+    def exhausted(self,provider=None):
+        if self.requests>=self.limit or self.elapsed>=self.seconds:
+            return True
+        return provider in self.transports and (self.transports[provider].timed_out
+                                               or self.metrics[provider]["requests"]>=self.provider_limit)
 
-    def read(self,url,limit,headers=None,photo=False):
-        if self.exhausted():raise PhotoBudgetReached("Photo network budget reached")
+    def read(self,url,limit,headers=None,photo=False,*,provider=None):
+        provider=provider or provider_for(url)
+        if provider in self.transports and self.transports[provider].timed_out:
+            raise PhotoProviderTimeout("Photo provider timed out")
+        if self.exhausted(provider):
+            raise PhotoBudgetReached("Photo network budget reached")
+        if provider not in self.transports:
+            self.transports[provider]=PhotoTransport()
+            self.metrics[provider]=dict(requests=0,responses=0,failures=0,seconds=0.)
+        stats=self.metrics[provider]
         self.requests+=1
-        start=time.monotonic()
+        stats["requests"]+=1
         timeout=min(4.,self.seconds-self.elapsed)
+        start=time.monotonic()
         try:
-            return self.transport.read(url,limit,headers,photo,timeout)
+            response=self.transports[provider].read(url,limit,headers,photo,timeout)
+            stats["responses"]+=1
+            return response
+        except PhotoProviderTimeout:
+            stats["failures"]+=1
+            if timeout<4. and time.monotonic()-start>=timeout:
+                stats["sharedDeadlineReached"]=True
+                raise PhotoBudgetReached("Photo network time budget reached") from None
+            raise
+        except (ValueError,OSError):
+            stats["failures"]+=1
+            raise
         finally:
-            self.elapsed+=time.monotonic()-start
+            duration=time.monotonic()-start
+            self.elapsed+=duration
+            stats["seconds"]+=duration
 
     def receipt(self):
+        providers={name:{**stats,"seconds":round(stats["seconds"],3),
+                         "timedOut":self.transports[name].timed_out and not stats.get("sharedDeadlineReached")} for name,stats in self.metrics.items()}
         return dict(requests=self.requests,requestLimit=self.limit,seconds=round(self.elapsed,3),
                     timeBudgetSeconds=self.seconds,budgetReached=self.exhausted(),
-                    providerDeadlineReached=self.transport.timed_out)
+                    providerDeadlineReached=any(p["timedOut"] for p in providers.values()),providers=providers)
+
 
 def panorama(item):
     p=item["properties"];intr=p.get("pers:interior_orientation") or {}
@@ -177,10 +227,12 @@ def mapillary(item):
         if not 40<=fov<=110:return
     g=item.get("computed_geometry") or item.get("geometry");angle=item.get("computed_compass_angle")
     if angle is None:angle=item.get("compass_angle")
-    user=(item.get("creator") or {}).get("username");url=item.get("thumb_2048_url")
+    user=(item.get("creator") or {}).get("username");preview=item.get("thumb_2048_url")
+    original=item.get("thumb_original_url") if fov==360 else None
+    url=preview or original
     if not user or angle is None or not g or not url:return
     pose={}
-    if fov==360 and item.get("thumb_original_url"):pose["original"]=item["thumb_original_url"]
+    if original:pose["original"]=original
     if fov!=360 and len(parameters)>=3:pose["radial"]=[float(x) for x in parameters[1:3]]
     rotation=item.get("computed_rotation")
     if rotation and len(rotation)==3:
@@ -191,136 +243,169 @@ def mapillary(item):
                   roll=math.degrees(math.atan2(matrix[0,2],-matrix[1,2])))
     return dict(fov=fov,lonlat=g["coordinates"][:2],heading=angle,url=url,page="https://www.mapillary.com/app/?pKey="+item["id"],creator=user,license="CC-BY-SA-4.0",date=str(item.get("captured_at","")),provider="Mapillary",sequence=item.get("sequence",""),**pose)
 
-def kartaview(bounds,read=get):
-    west,south,east,north=bounds.split(",")
-    found=[];sequences={}
-    def sequence_info(sequence):
-        if sequence not in sequences:
-            sequences[sequence]=json.loads(read("https://api.kartaview.org/2.0/sequence/"+sequence,300000))["result"]["data"]
-        return sequences[sequence]
-    for page in range(1,9):
-        args=dict(nwLat=north,nwLng=west,seLat=south,seLng=east,itemsPerPage=80,page=page)
-        try:
-            data=json.loads(read("https://api.kartaview.org/2.0/photo/?"+urlencode(args),5_000_000))["result"]
-        except PhotoBudgetReached:
-            return found
-        for row in data["data"]:
-            try:
-                if row.get("visibility")!="public" or row.get("heading") is None:continue
-                if not 0<float(row.get("gpsAccuracy") or 0)<=8:continue
-                seq=str(row["sequenceId"]);ident=str(row["id"])
-                if not seq.isdigit() or not ident.isdigit():continue
-                fov=float(row.get("fieldOfView") or 0)
-                projection=row.get("projection")
-                if projection not in ("PLANE","SPHERE","SPHERICAL","EQUIRECTANGULAR"):continue
-                if fov==0:
-                    fov=float((sequence_info(seq).get("cameraParameters") or {}).get("hFoV") or 0)
-                if (projection=="PLANE" and not 40<=fov<=110) or (projection!="PLANE" and fov!=360):continue
-                author=sequence_info(seq).get("userId")
-                url=row.get("imageLthUrl") or row.get("imageProcUrl")
-                if not author or not url:continue
-                found.append(dict(lonlat=(float(row["lng"]),float(row["lat"])),heading=float(row["heading"]),fov=fov,
-                    url=url,page="https://api.kartaview.org/2.0/photo/"+ident,creator="KartaView contributor "+str(author),
-                    license="CC-BY-SA-4.0",date=row.get("shotDate",""),provider="KartaView",sequence=seq))
-            except PhotoBudgetReached:return found
-            except (TypeError,ValueError,KeyError):continue
-        if not data.get("hasMoreData") or not data["data"]:break
-    return found
+def catalog_box(bounds,x0,z0,x1,z1):
+    west,south,east,north=map(float,bounds.split(","))
+    return ",".join(f"{v:.8f}" for v in (west+(east-west)*x0,south+(north-south)*z0,
+                                        west+(east-west)*x1,south+(north-south)*z1))
 
-def discover(bounds,read=get,pages=12):
-    cameras=[];status={}
-    sources=[("Panoramax",PAN,{"bbox":bounds,"limit":100},None,"features",panorama)]
+
+def image_variants(camera):
+    preview,original=camera["url"],camera.get("original")
+    if preview!=original:yield preview,8_000_000
+    if original:yield original,20_000_000
+
+
+def discover(bounds,read=get,pages=4,*,quick=False):
+    """Give every source a turn before crawling pages or enriching sequences."""
+    cameras={}
+    status={}
+    west,south,east,north=map(float,bounds.split(","))
+    center=catalog_box(bounds,.30,.30,.70,.70)
+
+    def stats(name):
+        return status.setdefault(name,dict(catalogRecords=0,eligibleViews=0))
+
+    def collect(name,rows,parse,*,catalog=True):
+        state=stats(name)
+        if catalog:
+            state["catalogRecords"]+=len(rows)
+        for row in rows:
+            try:
+                cam=parse(row)
+                if not cam:
+                    continue
+                lon,lat=map(float,cam["lonlat"])
+                if not (west<=lon<=east and south<=lat<=north
+                        and math.isfinite(cam["heading"]) and math.isfinite(cam["fov"])):
+                    continue
+                image=urlparse(cam["url"])
+                if image.scheme!="https" or not image.hostname or image.username or image.password:
+                    continue
+                if cam["page"] not in cameras:
+                    cameras[cam["page"]]=cam
+                    state["eligibleViews"]+=1
+            except (TypeError,ValueError,KeyError,AttributeError,OverflowError):
+                continue
+
+    def panoramax():
+        url=PAN+"?"+urlencode({"bbox":bounds,"limit":64})
+        seen=set()
+        for _ in range(min(pages,2 if quick else 4)):
+            if url in seen:
+                return
+            seen.add(url)
+            response=json.loads(read(url,6_000_000))
+            collect("Panoramax",response["features"],panorama)
+            yield
+            url=next((link["href"] for link in response.get("links",[]) if link.get("rel")=="next"),"")
+            if not url.startswith(PAN+"?"):
+                return
+
+    def mapillary_views(token):
+        headers={"Authorization":"OAuth "+token}
+        fields=("id,geometry,computed_geometry,camera_type,camera_parameters,computed_rotation,"
+                "computed_compass_angle,compass_angle,thumb_2048_url,thumb_original_url,creator,captured_at,sequence")
+        def fetch(args):
+            data=json.loads(read(MAP+"?"+urlencode({**args,"fields":fields}),4_000_000,headers))
+            collect("Mapillary",data["data"],mapillary)
+        # The first mixed page starts the source. Spatial queries give each
+        # part of the area a chance when bbox results have no continuation.
+        fetch(dict(bbox=bounds,limit=64))
+        yield
+        fetch(dict(bbox=center,limit=40,is_pano="false"))
+        yield
+        fetch(dict(bbox=center,limit=48,is_pano="true"))
+        yield
+        for x,z in ((0,0),(.5,.5),(0,.5),(.5,0)):
+            fetch(dict(bbox=catalog_box(bounds,x,z,x+.5,z+.5),limit=40))
+            yield
+
+        if not quick and stats("Mapillary")["eligibleViews"]<12:
+            from mapillary_tiles import image_ids
+            existing={c["page"].split("pKey=")[-1] for c in cameras.values() if c["provider"]=="Mapillary"}
+            ids=[i for i in image_ids(center,token,read,limit=40) if i not in existing]
+            if ids:
+                fetch(dict(image_ids=",".join(ids)))
+                yield
+
+    def kartaview_views():
+        sequences={}
+        for page in range(1,2 if quick else 3):
+            args=dict(nwLat=north,nwLng=west,seLat=south,seLng=east,itemsPerPage=48,page=page)
+            data=json.loads(read("https://api.kartaview.org/2.0/photo/?"+urlencode(args),3_000_000))["result"]
+            rows=data["data"]
+            # Count this catalog page once. Yield immediately after each
+            # extra sequence request, so it cannot preempt other catalogs.
+            stats("KartaView")["catalogRecords"]+=len(rows)
+            yield
+            for row in rows:
+                try:
+                    if row.get("visibility")!="public" or row.get("heading") is None:
+                        continue
+                    if not 0<float(row.get("gpsAccuracy") or 0)<=8:
+                        continue
+                    seq=str(row["sequenceId"])
+                    if not seq.isdigit() or not str(row["id"]).isdigit():
+                        continue
+                    projection=row.get("projection")
+                    if projection not in ("PLANE","SPHERE","SPHERICAL","EQUIRECTANGULAR"):
+                        continue
+                    if seq not in sequences:
+                        if len(sequences)>=(2 if quick else 4):
+                            continue
+                        try:
+                            sequences[seq]=json.loads(read("https://api.kartaview.org/2.0/sequence/"+seq,300_000))["result"]["data"]
+                        except PhotoBudgetReached:
+                            raise
+                        except (OSError,ValueError,TypeError,KeyError):
+                            sequences[seq]={}
+                            state=stats("KartaView")
+                            state["sequenceFailures"]=state.get("sequenceFailures",0)+1
+                        yield
+                    info=sequences[seq]
+                    fov=float(row.get("fieldOfView") or 0) or float((info.get("cameraParameters") or {}).get("hFoV") or 0)
+                    if (projection=="PLANE" and not 40<=fov<=110) or (projection!="PLANE" and fov!=360):
+                        continue
+                    author=info.get("userId")
+                    url=row.get("imageLthUrl") or row.get("imageProcUrl")
+                    if not author or not url:
+                        continue
+                    camera=dict(lonlat=(float(row["lng"]),float(row["lat"])),heading=float(row["heading"]),fov=fov,
+                                url=url,page="https://api.kartaview.org/2.0/photo/"+str(row["id"]),
+                                creator="KartaView contributor "+str(author),license="CC-BY-SA-4.0",
+                                date=row.get("shotDate",""),provider="KartaView",sequence=seq)
+                    collect("KartaView",[camera],lambda item:item,catalog=False)
+                except PhotoBudgetReached:
+                    raise
+                except (TypeError,ValueError,KeyError,AttributeError):
+                    continue
+            if not data.get("hasMoreData") or not rows:
+                return
+
+    lanes=[]
     token=os.environ.get("MAPILLARY_ACCESS_TOKEN")
     if token:
-        fields="id,geometry,computed_geometry,camera_type,camera_parameters,computed_rotation,computed_compass_angle,compass_angle,thumb_2048_url,thumb_original_url,creator,captured_at,sequence"
-        for flag in ("true","false"):
-            sources.append(("Mapillary "+("panoramas" if flag=="true" else "perspective"),MAP,{"bbox":bounds,"limit":250,"fields":fields,"is_pano":flag},{"Authorization":"OAuth "+token},"data",mapillary))
+        lanes.append(("Mapillary",mapillary_views(token)))
     else:
         status["Mapillary"]={"state":"not configured"}
-    for name,endpoint,params,headers,field,parse in sources:
-        count=0
-        try:
-            url=endpoint+"?"+urlencode(params);seen=set()
-            for _ in range(pages):
-                if url in seen:break
-                seen.add(url);response=json.loads(read(url,12_000_000,headers))
-                for item in response[field]:
-                    try:cam=parse(item)
-                    except (TypeError,ValueError,KeyError):continue
-                    if cam:cameras.append(cam);count+=1
-                if endpoint==MAP:
-                    cursor=(response.get("paging",{}).get("cursors") or {}).get("after")
-                    if not cursor or not response["paging"].get("next"):break
-                    url=endpoint+"?"+urlencode({**params,"after":cursor})
-                else:
-                    url=next((link["href"] for link in response["links"] if link["rel"]=="next"),"")
-                    if not url.startswith(PAN+"?"):break
-            status[name]={"eligibleViews":count}
-        except PhotoBudgetReached:
-            status[name]={"eligibleViews":count,"state":"budget reached"}
-        except (OSError,ValueError,KeyError) as exc:
-            status[name]={"eligibleViews":count,"state":"unavailable","reason":type(exc).__name__}
-    if token:
-        from mapillary_tiles import image_ids
-        new=0
-        try:
-            existing={c["page"].split("pKey=")[-1] for c in cameras if c["provider"]=="Mapillary"}
-            ids=[i for i in image_ids(bounds,token,read) if i not in existing]
-            for offset in range(0,len(ids),40):
-                args={"image_ids":",".join(ids[offset:offset+40]),"fields":fields}
-                batch=json.loads(read(MAP+"?"+urlencode(args),4_000_000,{"Authorization":"OAuth "+token}))
-                for item in batch["data"]:
-                    try:camera=mapillary(item)
-                    except (TypeError,ValueError,KeyError):continue
-                    if camera:cameras.append(camera);new+=1
-            status["Mapillary coverage tiles"]={"additionalViews":new}
-        except PhotoBudgetReached:
-            status["Mapillary coverage tiles"]={"additionalViews":new,"state":"budget reached"}
-        except (OSError,ValueError,KeyError) as exc:
-            status["Mapillary coverage tiles"]={"additionalViews":new,"state":"unavailable","reason":type(exc).__name__}
-    try:
-        other=kartaview(bounds,read);cameras.extend(other);status["KartaView"]={"eligibleViews":len(other)}
-    except (OSError,ValueError,KeyError) as exc:
-        status["KartaView"]={"state":"unavailable","reason":type(exc).__name__}
-    return cameras,status
-
-def quick_panoramas(bounds,origin,scale):
-    """Keep nearby, spaced camera positions from coherent survey runs on the first catalog page."""
-    from area_downloads import cache_entry,cached,save_cache
-    url=PAN+"?"+urlencode({"bbox":bounds,"limit":100})
-    path=cache_entry(url)
-    try:
-        hit=cached(path,7)
-        raw=hit[0] if hit else get(url,12_000_000)
-        features=json.loads(raw)["features"]
-        series={}
-        for item in features:
+    lanes.extend((("Panoramax",panoramax()),("KartaView",kartaview_views())))
+    while lanes:
+        active=[]
+        for name,task in lanes:
+            state=stats(name)
             try:
-                cam=panorama(item)
-                if not cam or not cam["sequence"]:continue
-                x,z=[(float(v)-o)*s for v,o,s in zip(cam["lonlat"],origin,scale)]
-                if not all(map(math.isfinite,(x,z))):continue
-                series.setdefault(cam["sequence"],[]).append((math.hypot(x,z),x,z,cam))
-            except (TypeError,ValueError,KeyError):continue
-        if not hit:save_cache(path,raw,{"source":PAN})
-    except (OSError,ValueError,KeyError) as exc:
-        return [],{"Panoramax":{"state":"unavailable","reason":type(exc).__name__}}
-    selected=[]
-    # Repeated surveys of the same street often share GPS positions. Keep multi-view
-    # baselines within a survey, giving the nearest surveyed street first choice.
-    groups=sorted(series.values(),key=lambda seq:(round(min(p[0] for p in seq)/12),
-        -int(seq[0][3]["date"][:4]) if seq[0][3]["date"][:4].isdigit() else 0,-len(seq),seq[0][3]["sequence"]))
-    for seq in groups:
-        positions=[]
-        for _,x,z,cam in sorted(seq,key=lambda p:(p[0],p[3]["page"])):
-            if all(math.hypot(x-a,z-b)>=1.25 for a,b,_ in positions):
-                positions.append((x,z,cam))
-            if len(positions)>=10:break
-        if len(positions)>=2 and len(selected)<=28:
-            selected.extend(cam for _,_,cam in positions[:30-len(selected)])
-    return selected,{"Panoramax":{"state":"cached catalog" if hit else "live catalog",
-                     "catalogURL":url,"catalogRecords":len(features),"eligibleViews":sum(map(len,series.values())),
-                     "selectedViews":len(selected),"scope":"bounded Quick Build survey"}}
+                next(task)
+                active.append((name,task))
+            except StopIteration:
+                state["state"]="available" if state["eligibleViews"] else "no eligible views"
+            except PhotoProviderTimeout:
+                state["state"]="timed out"
+            except PhotoBudgetReached:
+                state["state"]="budget reached"
+            except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                state.update(state="unavailable",reason=f"HTTP {exc.code}" if isinstance(exc,HTTPError) else type(exc).__name__)
+        lanes=active
+    return list(cameras.values()),status
 
 
 def wall_pixels(a,b,camera,cam,image_width):
@@ -332,11 +417,15 @@ def wall_pixels(a,b,camera,cam,image_width):
 class FacadePhotos:
     def __init__(self,buildings,origin,scale,ground,bounds,quick=False,*,survey_detail=False):
         self.quick=quick
-        self.survey_detail=survey_detail and os.environ.get("BOROUGH_PHOTO_SOURCES")!="local"
+        online=bool(bounds) and os.environ.get("BOROUGH_PHOTO_SOURCES")!="local"
+        self.survey_detail=survey_detail and online
+        self.discovery_network=PhotoNetwork(14 if quick else 24,14. if quick else 22.) if online else None
+        self.image_network=PhotoNetwork(20 if quick else 60,18. if quick else 40.) if online else None
+        self.online_frames=set()
+        self.online_attempts=set()
+        self.online_matches=0
+        self.match_attempts=0
         if self.survey_detail:
-            transport=PhotoTransport()
-            self.discovery_network=PhotoNetwork(32,22.,transport)
-            self.image_network=PhotoNetwork(60,40.,transport)
             self.frames={}
             self.frame_bytes=0
             self.wall_attempts=0
@@ -349,15 +438,24 @@ class FacadePhotos:
         self.cache=None;self.attempts=0
         self.blocks={}
         if bounds:
-            if os.environ.get("BOROUGH_PHOTO_SOURCES")!="local":
-                if quick:
-                    self.photos,self.status=quick_panoramas(bounds,origin,scale)
-                elif self.survey_detail:
-                    activity("Looking for licensed street photographs")
-                    self.photos,self.status=discover(bounds,self.discovery_network.read,pages=4)
-                    activity(f"Found {len(self.photos)} eligible online street views")
-                else:
-                    self.photos,self.status=discover(bounds)
+            if online:
+                activity("Looking for licensed street photographs")
+                self.photos,self.status=discover(bounds,self.discovery_network.read,quick=quick)
+                providers={photo["provider"] for photo in self.photos}
+                if len(providers)>1:
+                    self.image_network.provider_limit=3*self.image_network.limit//4
+                details=[]
+                for name,row in self.status.items():
+                    state=row["state"]
+                    count=row.get("eligibleViews",0)
+                    if count:
+                        label=f"{name} {count}"
+                        if state!="available":label+=f" ({state})"
+                    else:
+                        reason=row.get("reason")
+                        label=f"{name} {state}" + (f" ({reason})" if reason else "")
+                    details.append(label)
+                activity(f"Street photo lookup found {len(self.photos)} eligible views · "+", ".join(details))
             photo_dir=os.environ.get("BOROUGH_SURVEY_PHOTOS")
             if photo_dir:
                 from survey_camera import local_photos
@@ -389,14 +487,33 @@ class FacadePhotos:
         if self.wall_attempts>=SURVEY_WALL_ATTEMPTS:return False
         return self.frame_available(index)
 
+    def photo_cache_path(self,index):
+        if self.cache is not None:
+            page=self.photos[index]["page"]
+            return self.cache/(hashlib.sha256(page.encode()).hexdigest()+".jpg")
+
     def frame_available(self,index):
         if index in self.frames:return self.frames[index] is not None
-        return (len(self.frames)<SURVEY_FRAME_ATTEMPTS and self.frame_bytes<SURVEY_FRAME_BYTES
-                and (self.cache is not None or not self.image_network.exhausted()))
+        if len(self.frames)>=SURVEY_FRAME_ATTEMPTS or self.frame_bytes>=SURVEY_FRAME_BYTES:
+            return False
+        if not self.image_network.exhausted(self.photos[index]["provider"]):
+            return True
+        path=self.photo_cache_path(index)
+        return path is not None and path.is_file()
 
     def survey_progress(self):
-        activity(f"Survey photos: {sum(image is not None for image in self.frames.values())} frames loaded, "
-                 f"{self.registrations} registrations, {self.matches} matched walls")
+        failures=sum(row["failures"] for row in self.image_network.metrics.values())
+        mapillary=self.mapillary_image_counts()
+        detail=(f" · Mapillary {mapillary['framesOpened']}/{mapillary['framesAttempted']} frames opened"
+                if mapillary["framesAttempted"] else "")
+        activity(f"Street photos · {self.image_network.requests} image requests, "
+                 f"{len(self.online_frames)} online frames opened, {failures} request failures, "
+                 f"{self.online_matches} online matched walls"+detail)
+
+    def mapillary_image_counts(self):
+        def count(indices):
+            return sum(self.photos[i]["provider"]=="Mapillary" for i in indices)
+        return dict(framesAttempted=count(self.online_attempts),framesOpened=count(self.online_frames))
 
     def survey_pixels(self,index):
         """Admit each online frame at most once, including unsuccessful admissions."""
@@ -404,6 +521,7 @@ class FacadePhotos:
         if not self.frame_available(index):return None
         self.frames[index]=None
         cam=self.photos[index]
+        self.online_attempts.add(index)
         def decode(source):
             with Image.open(source) as image:
                 w,h=image.size
@@ -420,15 +538,21 @@ class FacadePhotos:
                 return np.asarray(image if image.mode=="RGB" else image.convert("RGB"))
         rgb=None
         if self.cache:
-            path=self.cache/(hashlib.sha256(cam["page"].encode()).hexdigest()+".jpg")
+            path=self.photo_cache_path(index)
             try:rgb=decode(path)
             except PhotoBudgetReached:return None
             except (OSError,ValueError,Image.DecompressionBombError):pass
             if rgb is not None:self.legacy_loads+=1
-        if rgb is None and not self.image_network.exhausted():
-            try:rgb=decode(io.BytesIO(self.image_network.read(cam["url"],8_000_000,photo=True)))
-            except (OSError,ValueError,Image.DecompressionBombError):pass
+        # Some panoramas have a cropped preview and a usable 2:1 original.
+        # Apply the same admission and memory limits to both image variants.
+        for url,limit in image_variants(cam):
+            if rgb is not None or self.image_network.exhausted(cam["provider"]):break
+            if not url:continue
+            try:rgb=decode(io.BytesIO(self.image_network.read(url,limit,photo=True,provider=cam["provider"])))
+            except PhotoBudgetReached:break
+            except (OSError,ValueError,Image.DecompressionBombError):continue
         if rgb is not None:
+            self.online_frames.add(index)
             self.frames[index]=rgb
             self.frame_bytes+=rgb.nbytes
         if len(self.frames)%8==0:self.survey_progress()
@@ -441,9 +565,10 @@ class FacadePhotos:
             if "local" in cam:
                 from survey_camera import pixels
                 return pixels(cam["local"])
+            self.online_attempts.add(index)
             url=cam["url"];parsed=urlparse(url)
             if parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password:return
-            path=self.cache/(hashlib.sha256(cam["page"].encode()).hexdigest()+".jpg") if self.cache else None
+            path=self.photo_cache_path(index)
             def decode(data):
                 with Image.open(io.BytesIO(data)) as im:
                     if im.width<800 or im.width*im.height>100_000_000:return None
@@ -454,22 +579,32 @@ class FacadePhotos:
             if path and path.is_file():
                 try:
                     rgb=decode(path.read_bytes())
-                    if rgb is not None:return rgb
+                    if rgb is not None:
+                        self.online_frames.add(index)
+                        return rgb
                 except (OSError,ValueError,Image.DecompressionBombError):pass
-            for remote,limit in ((cam.get("original"),20_000_000),(url,6_000_000)):
+            # Use the bounded-size image first. A panorama may still need its
+            # original if its thumbnail has been cropped or has the wrong ratio.
+            for remote,limit in image_variants(cam):
                 if not remote:continue
                 try:
                     if self.quick:
                         from area_downloads import cache_entry,cached,save_cache
                         entry=cache_entry(remote)
-                        hit=cached(entry,30)
-                        raw=hit[0] if hit else get(remote,limit,photo=True)
-                        rgb=decode(raw)
-                        if rgb is not None and not hit:save_cache(entry,raw,{"source":cam["page"],"license":cam["license"]})
-                    else:rgb=decode(get(remote,limit,photo=True))
+                        hit=cached(entry,30,max_bytes=limit)
+                        rgb=None
+                        if hit:
+                            try:rgb=decode(hit[0])
+                            except (OSError,ValueError,Image.DecompressionBombError):pass
+                        if rgb is None:
+                            raw=self.image_network.read(remote,limit,photo=True,provider=cam["provider"])
+                            rgb=decode(raw)
+                            if rgb is not None:save_cache(entry,raw,{"source":cam["page"],"license":cam["license"]})
+                    else:rgb=decode(self.image_network.read(remote,limit,photo=True,provider=cam["provider"]))
                 except (OSError,ValueError,Image.DecompressionBombError):continue
                 if rgb is None:continue
                 if path and index<900:Image.fromarray(rgb).save(path,quality=93)
+                self.online_frames.add(index)
                 return rgb
         except (OSError,ValueError):return
 
@@ -660,6 +795,7 @@ class FacadePhotos:
                 if len(views)<needed_peers:continue
                 self.registrations+=1
                 if self.registrations%8==0:self.survey_progress()
+            self.match_attempts+=1
             model=recover(view,crop,views,projected_registration=self.quick)
             if model is None or partial and len(model["sources"])<2:continue
             view,crop=model["view"],model["photo"]
@@ -691,6 +827,8 @@ class FacadePhotos:
                 if model["planeFit"]:
                     info["cameraPlaneOffsetMetres"],info["triangulatedTracks"]=model["planeFit"]
                 self.rows.append(({},building,info))
+                if any("local" not in photo for photo in (cam,*model["sources"])):
+                    self.online_matches+=1
                 return (tuple(a),tuple(b)),cam["page"]
             rect=clear_rectangle(crop,model["support"],blocked)
             if rect is None:continue
@@ -719,6 +857,8 @@ class FacadePhotos:
                 mask_view=WallView(self.blocked(idx),cam,view.eye,view.a,view.a+view.span,view.base,h)
             info["parts"]=survey(view,model["peer"],full_edge,base+(lo if roof_top else .16),base+full_height,mask_view)
             self.rows.append((sign,building,info))
+            if any("local" not in photo for photo in (cam,*model["sources"])):
+                self.online_matches+=1
             if bounded:
                 self.matches+=1
                 if self.matches==1:self.survey_progress()
@@ -736,4 +876,12 @@ class FacadePhotos:
                 onlineWallAttempts=self.wall_attempts,onlineWallAttemptLimit=SURVEY_WALL_ATTEMPTS,
                 registrations=self.registrations,matchedWalls=self.matches,
                 coverage="Only corroborated observations are emitted; other walls use the existing building rules.")
+        if self.discovery_network is not None:
+            report["onlinePhotoLookup"]=dict(discovery=self.discovery_network.receipt(),images=self.image_network.receipt(),
+                frameAttempts=len(self.online_attempts),framesOpened=len(self.online_frames),
+                matcherAttempts=self.match_attempts,matchedOnlineWalls=self.online_matches)
+            report["onlinePhotoLookup"]["mapillaryImages"]=self.mapillary_image_counts()
+            self.survey_progress()
+        if getattr(self,'commons_references',None):
+            report['addressPhotoDiscovery']=self.commons_references
         (source/"facade-photos.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf8")

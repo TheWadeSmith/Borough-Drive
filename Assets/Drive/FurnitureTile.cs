@@ -219,8 +219,7 @@ public sealed class FurnitureTile : MonoBehaviour
         var mount=car?GetComponent<SignMount>():null;
         if(!mount){district.Crash(id,impact);return;}
         float closing=BreakawayPole.Closing(collision,car,out var normal);
-        if(closing<mount.Threshold)return;
-        district.Shear(id,normal*closing);
+        if(closing<mount.Threshold||!district.Shear(id,normal*closing))return;
         BreakawayPole.Release(rb,normal,mount.ResidualSpeed(closing,rb.mass));
     }
     void OnDestroy(){if(live)Destroy(live);if(replacementBase)Destroy(replacementBase);}

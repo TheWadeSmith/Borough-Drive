@@ -6,11 +6,13 @@ import platform
 import struct
 import sys
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
 import shapely
 from shapely.errors import ShapelyError
+from shapely.geometry import Polygon
 from area_downloads import cached, cache_folder, save_cache
 
 _LIMIT = 8 * 1024 * 1024
@@ -22,11 +24,11 @@ _MAX_TOTAL_COORDINATES = 262144
 
 @lru_cache(maxsize=1)
 def _version():
-    root = Path(__file__).parent
-    h = hashlib.sha256(f"paving-clips-v1/{shapely.__version__}/{shapely.geos_capi_version_string}/{sys.platform}/{platform.machine()}".encode())
-    # Include the real pieces callback, material ordering and clipping code.
-    for filename in ("bake_district.py", "mapped_ground.py", "survey_clip_cache.py"):
-        h.update(hashlib.sha256((root / filename).read_bytes()).digest())
+    runtime = f"paving-clips-v2/{shapely.__version__}/{shapely.geos_capi_version_string}/{sys.platform}/{platform.machine()}"
+    # This module owns every operation contributing cached geometry. The key
+    # separately binds exact ordered source masks, including the land extent.
+    h = hashlib.sha256(runtime.encode("ascii"))
+    h.update(Path(__file__).read_bytes())
     return h.digest()
 
 
@@ -176,3 +178,44 @@ class SurveyClipCache:
             save_cache(self.path, packed, {"inputs": self.key, "result": hashlib.sha256(packed).hexdigest()},
                        budget=_LIMIT, compress=True)
         return drawn
+
+
+def _polygon_parts(shape):
+    if shape.is_empty:
+        return
+    if shape.geom_type == "Polygon":
+        yield shape
+    elif hasattr(shape, "geoms"):
+        for part in shape.geoms:
+            yield from _polygon_parts(part)
+
+
+def survey_clips(surfaces, ordered, land, roads, buildings, plan, *, threaded):
+    drawn = Polygon()
+    if plan.hit is not None:
+        for key in ordered:
+            surface = plan.hit[key]
+            yield key, surface, list(_polygon_parts(surface)), drawn
+        return
+
+    usable = land.difference(roads).difference(buildings)
+
+    def clip(key, claimed):
+        surface = surfaces[key].intersection(usable).difference(claimed)
+        parts = list(_polygon_parts(surface))
+        return surface, parts, shapely.union_all([claimed, *parts], grid_size=.025) if parts else claimed
+
+    if threaded and len(ordered) > 1:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            pending = worker.submit(clip, ordered[0], drawn)
+            for i, key in enumerate(ordered):
+                surface, parts, drawn = pending.result()
+                if i + 1 < len(ordered):
+                    pending = worker.submit(clip, ordered[i + 1], drawn)
+                plan.record(key, surface)
+                yield key, surface, parts, drawn
+    else:
+        for key in ordered:
+            surface, parts, drawn = clip(key, drawn)
+            plan.record(key, surface)
+            yield key, surface, parts, drawn

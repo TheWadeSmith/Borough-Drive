@@ -11,9 +11,17 @@ using UnityEngine;
 public partial class DriveLink : MonoBehaviour
 {
     public const int Port=47778;
-    const int FrameSize=131+DriverPresence.Size+FlightPose.Bytes,MaxFrame=FrameSize+325+StreetTraffic.CabinVoicePacketSize+StreetTraffic.Slots*49+ParkedFleetResources.RecordBytes+48+129+255*21+PedestrianCrowd.MaxRecords*(25+11*14);
+    const int FrameSize=131+DriverPresence.Size+FlightPose.Bytes,MaxFrame=FrameSize+326+StreetTraffic.CabinVoicePacketSize+StreetTraffic.Slots*49+ParkedFleetResources.RecordBytes+48+129+255*21+PedestrianCrowd.MaxRecords*(25+11*14);
     const uint Magic=0x33445242;
-    const ushort Version=42;
+    const ushort Version=43;
+    const int SuperImpactTravelFlag=8,PeerImpactTravelFlag=16,PeerImpactStrengthShift=5,PeerImpactStrengthMask=3<<PeerImpactStrengthShift;
+    float reportPeerImpactUntil;
+    int reportPeerImpactStrength;
+    bool peerImpactSeen;
+    internal void ReportPeerSuperImpact(float loss){
+        reportPeerImpactUntil=Time.unscaledTime+.24f;
+        reportPeerImpactStrength=DriveCar.SuperImpactStrength(loss);
+    }
     // Host publishes its selected pack. Guest publishes a suggestion only on
     // confirmation, and echoes whether it has the exact pack the host selected.
     internal ulong? TravelChoice {get;set;}
@@ -54,12 +62,22 @@ public partial class DriveLink : MonoBehaviour
     bool normalBackground;
     public DriverPresence Friend=>latest.driver;
     public Snapshot LastVehicle=>latest;
+    internal bool PeerSuperImpactApproach(Vector3 away)=>
+        Together&&latest.superImpact&&!latest.driver.carStored&&latest.driver.mode==DriverMode.Driving&&
+        (CorroboratesImpactApproach(latest.velocity,away)||
+         older.driver.mode==DriverMode.Driving&&latest.time-older.time<=.18f&&CorroboratesImpactApproach(older.velocity,away));
+    static bool CorroboratesImpactApproach(Vector3 velocity,Vector3 away){
+        // A sender checks the actual contact normal. The receiver only has the reported face or the gap between the bodies.
+        var horizontal=Vector3.ProjectOnPlane(velocity,Vector3.up);
+        return horizontal.sqrMagnitude>=144f&&Vector3.Dot(horizontal,away)>=6f;
+    }
 
     public struct Snapshot {
         public DriverPresence driver;public FlightPose flight;
         public Vector3 position,velocity;public Quaternion rotation;
         public float steer,health,speed,time;
         public bool night,ramps,brake,ignition;
+        internal bool superImpact;
         internal VehicleLampState lamps;
         public ulong spatter; public uint wear; public int paint;
     }
@@ -199,7 +217,12 @@ public partial class DriveLink : MonoBehaviour
         var driver=Session.Foot?Session.Foot.Snapshot():new DriverPresence{aim=Vector3.forward,hp=100,peerHp=100};
         driver.crash=car.CrashRecent;driver.Write(writer);(Session.Foot?.Aircraft?.State??default).Write(writer);writer.Write(car.Wear.State);
         bool reply=!IsHost&&FriendChoice.HasValue;
-        writer.Write((byte)((TravelChoice.HasValue?1:0)|(reply?2:0)|(reply&&localHasPack?4:0)));
+        int impact=0;
+        if(car.SuperImpactEnabled){
+            impact=SuperImpactTravelFlag;
+            if(Time.unscaledTime<reportPeerImpactUntil)impact|=PeerImpactTravelFlag|(reportPeerImpactStrength<<PeerImpactStrengthShift);
+        }
+        writer.Write((byte)((TravelChoice.HasValue?1:0)|(reply?2:0)|(reply&&localHasPack?4:0)|impact));
         writer.Write(TravelChoice.GetValueOrDefault());writer.Write(reply?FriendChoice.Value:0UL);
         writer.Write((uint)0);
         if(IsHost && Together && (Session.Ready||Session.Staged) && Time.unscaledTime>=nextCrowd){
@@ -262,7 +285,9 @@ public partial class DriveLink : MonoBehaviour
         s.driver=DriverPresence.Read(reader);s.flight=FlightPose.Read(reader);if(!s.flight.Valid||(s.driver.mode==DriverMode.Flying&&s.flight.kind==0))return false;
         s.wear=reader.ReadUInt32();if(!VehicleWear.Valid(s.wear))return false;
         byte travel=reader.ReadByte();ulong choice=reader.ReadUInt64(),checkedKey=reader.ReadUInt64();
-        if((travel&~7)!=0||(!IsHost&&(travel&6)!=0)||((travel&4)!=0&&(travel&2)==0))return false;
+        s.superImpact=(travel&SuperImpactTravelFlag)!=0;
+        bool peerImpact=(travel&PeerImpactTravelFlag)!=0;
+        if((travel&~127)!=0||peerImpact&&!s.superImpact||!peerImpact&&(travel&PeerImpactStrengthMask)!=0||(!IsHost&&(travel&6)!=0)||((travel&4)!=0&&(travel&2)==0))return false;
         if(mapId<0){
             if(!IsHost){
                 if(Together)ResetWorld();
@@ -314,6 +339,13 @@ public partial class DriveLink : MonoBehaviour
             if(!IsHost&&s.driver.parries!=older.driver.parries)Session.Foot.PeerParry();
             if(s.driver.swings!=older.driver.swings)Session.Foot.PeerSwing(s.driver);
             if(s.driver.shots!=older.driver.shots)Session.Foot.PeerShot(s.driver);
+        }
+        if(!peerImpact)peerImpactSeen=false;
+        else if(!peerImpactSeen&&Session.SuperImpactAllowed){
+            Vector3 gap=Session.Car.Body.position-s.position;
+            Vector3 away=Vector3.ProjectOnPlane(gap,Vector3.up).normalized;
+            if(gap.sqrMagnitude<81&&Mathf.Abs(gap.y)<2.5f&&PeerSuperImpactApproach(away))
+                peerImpactSeen=Session.Car.ReceiveSuperImpact(away,(travel&PeerImpactStrengthMask)>>PeerImpactStrengthShift,s.position);
         }
         if(!IsHost)Session.Foot.GuestVitals(s.driver);
         else Session.Traffic.ProcessGuest(s);
@@ -373,6 +405,7 @@ public partial class DriveLink : MonoBehaviour
         ResetWorld();
     }
     public void ResetWorld(){
+        reportPeerImpactUntil=0;peerImpactSeen=false;
         ResetCareerLink();
         CancelMapTransfer();
         TravelChoice=FriendChoice=checkedChoice=null;friendHasPack=localHasPack=false;

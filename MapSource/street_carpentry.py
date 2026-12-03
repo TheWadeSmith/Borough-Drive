@@ -338,7 +338,7 @@ def mount_shop_sign(kit, sign, ground, top, height, trim_depth):
 
 
 def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,reviewed_trim=None,
-         display_insert=None,*,inferred_sign=None,ground=None,display=None):
+         display_insert=None,*,inferred_sign=None,ground=None,display=None,entry_insert=None):
     from elevation_plan import display_profile, window_display
     display=display or display_profile({},(),None,edge)
     kit=Elevation(edge,group,face);box=kit.block;span=kit.span
@@ -348,16 +348,20 @@ def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,re
     zones=[(0,span)]
     inserted=False
     if door is not None:
-        u=min(span-1.15,max(1.15,door));zones=[(0,u-1.0),(u+1.0,span)]
-        clearance.reserve(edge,"shop entrance",u-1,u+1,.14,top-.45)
-        for side in (-1,1):
-            outer=u+side;inner=u+side*.70
-            v=[(outer,.16,.02),(outer,top-.45,.02),(inner,top-.45,-.81),(inner,.16,-.81)]
-            kit.surface(v if side<0 else v[::-1],frame)
-        box(u-.70,u+.70,.14,top-.43,-.96,-.83,frame)
-        box(u-.57,u+.57,.47,top-.65,-.83,-.80,glazing)
-        box(u-.10,u-.055,.91,1.34,-.80,-.71,((162,143,98),0))
-        kit.surface([(u-1,.15,.03),(u+1,.15,.03),(u+.7,.15,-.82),(u-.7,.15,-.82)],"cutstone")
+        if entry_insert is not None:
+            u,half=entry_insert(kit,edge,span,door,top,frame)
+            zones=[(0,u-half),(u+half,span)]
+        else:
+            u=min(span-1.15,max(1.15,door));zones=[(0,u-1.0),(u+1.0,span)]
+            clearance.reserve(edge,"shop entrance",u-1,u+1,.14,top-.45)
+            for side in (-1,1):
+                outer=u+side;inner=u+side*.70
+                v=[(outer,.16,.02),(outer,top-.45,.02),(inner,top-.45,-.81),(inner,.16,-.81)]
+                kit.surface(v if side<0 else v[::-1],frame)
+            box(u-.70,u+.70,.14,top-.43,-.96,-.83,frame)
+            box(u-.57,u+.57,.47,top-.65,-.83,-.80,glazing)
+            box(u-.10,u-.055,.91,1.34,-.80,-.71,((162,143,98),0))
+            kit.surface([(u-1,.15,.03),(u+1,.15,.03),(u+.7,.15,-.82),(u-.7,.15,-.82)],"cutstone")
     for l,r in zones:
         if r-l<.15:continue
         box(l,r,.13,.56,-.90,.08,frame);box(l,r,.56,.65,-.70,.18,"cutstone")

@@ -13,6 +13,9 @@ public sealed class DistrictLandscape : MonoBehaviour
     TerrainData terrainData;
     Texture2D coverTexture;
     Material[] blended;
+    Material regionalGrass;
+    TerrainLayer regionalGrassLayer;
+    internal Material Grass => regionalGrass ? regionalGrass : CityAssetSet.Current.gaiaGrass;
 
     public static bool IsLondon(DistrictSession session)
     {
@@ -30,10 +33,12 @@ public sealed class DistrictLandscape : MonoBehaviour
         bool urban=(map.shopSigns?.Length??0)>4*map.halfX*map.halfZ*.00009f;
         var soil=urban&&kit.urbanGround?kit.urbanGround:kit.gaiaSoil;
         var undergrowth=Resources.Load<Material>("WoodlandGround");
-        blended=NaturalMaterials(map,soil,kit.gaiaGrass,kit.gaiaSand);
+        if(map.temperateGrassFinish && kit.gaiaGrass)
+            regionalGrass=new Material(kit.gaiaGrass){name="Temperate lawn",color=new Color(.76f,1f,.93f)};
+        blended=NaturalMaterials(map,soil,Grass,kit.gaiaSand);
         foreach (var r in geometry.GetComponentsInChildren<MeshRenderer>())
         {
-            if ((r.name.StartsWith("Gardens [") || r.name.StartsWith(DistrictGeometry.NaturalLawnEdgePrefix, StringComparison.Ordinal)) && kit.gaiaGrass) r.sharedMaterial = blended?[1]??kit.gaiaGrass;
+            if ((r.name.StartsWith("Gardens [") || r.name.StartsWith(DistrictGeometry.NaturalLawnEdgePrefix, StringComparison.Ordinal)) && Grass) r.sharedMaterial = blended?[1]??Grass;
             else if ((r.name.StartsWith("Woodland ground [") || r.name.StartsWith("Shrub beds [")) && undergrowth) r.sharedMaterial=undergrowth;
             else if (r.name.StartsWith("Coastal ground [") && kit.gaiaSand) r.sharedMaterial = blended?[2]??kit.gaiaSand;
             else if ((r.name.StartsWith("Unclassified ground [") || r.name.StartsWith("Aerial ground [") || (r.sharedMaterial && r.sharedMaterial.shader && r.sharedMaterial.shader.name=="Borough/Survey ground")) && kit.gaiaSoil) r.sharedMaterial = blended?[0]??soil;
@@ -121,6 +126,11 @@ public sealed class DistrictLandscape : MonoBehaviour
         var surfaces=kit.gaiaTerrainLayers;
         if(urban && kit.urbanPavingLayer)
             surfaces=new[]{kit.urbanPavingLayer,surfaces[1],surfaces[2]};
+        if(regionalGrass && surfaces[1]){
+            regionalGrassLayer=Instantiate(surfaces[1]);
+            regionalGrassLayer.diffuseRemapMax=regionalGrass.color;
+            surfaces=new[]{surfaces[0],regionalGrassLayer,surfaces[2]};
+        }
         terrainData=new TerrainData{name="Survey elevations with Gaia Pro ground layers",heightmapResolution=n+1,
             size=new Vector3(2*map.halfX,range,2*map.halfZ),alphamapResolution=n,terrainLayers=surfaces};
         terrainData.SetHeights(0,0,heights);
@@ -205,5 +215,11 @@ public sealed class DistrictLandscape : MonoBehaviour
         }
         return root;
     }
-    void OnDestroy(){if(terrainData)Destroy(terrainData);if(coverTexture)Destroy(coverTexture);if(blended!=null)foreach(var mat in blended)Destroy(mat);}
+    void OnDestroy(){
+        if(terrainData)Destroy(terrainData);
+        if(regionalGrassLayer)Destroy(regionalGrassLayer);
+        if(regionalGrass)Destroy(regionalGrass);
+        if(coverTexture)Destroy(coverTexture);
+        if(blended!=null)foreach(var mat in blended)Destroy(mat);
+    }
 }

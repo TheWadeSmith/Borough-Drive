@@ -4,6 +4,7 @@ from statistics import median
 from shapely.geometry import LineString, Point, Polygon
 from shapely import union_all
 from shapely.strtree import STRtree
+from sports_surfaces import PitchSurfaces, pitch_finish, sport_values
 from recreation_details import grave_markers
 from east_coast_park_assets import inferred_play
 
@@ -194,6 +195,8 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
           known_lawn=None):
     facilities=[]
     occupied=None
+    pitch_surfaces=PitchSurfaces(polygons)
+    lawn_index=None
     nav = [] if nav is None else nav
     mapped=STRtree([Point(nodes[n]) for n,t in tags.items() if n in nodes and t.get("playground") not in (None,"yes","no","map")])
     for key,t,p in polygons:
@@ -203,6 +206,10 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
         if not play.intersects(p):continue
         if occupied is None:occupied=union_all([solids,water,roads,paths])
         available=p.intersection(play).difference(occupied)
+        if what in ("pitch","track"):
+            children=pitch_surfaces.children(p)
+            if children:
+                available=available.difference(union_all(children))
         if available.area<8:continue
         if barriers is not None:
             edges = [barriers.geometries[i] for i in barriers.query(p, predicate="dwithin", distance=.6)]
@@ -234,8 +241,9 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
             continue
         sport=t.get("sport","")
         surface=t.get("surface","")
-        grass_pitch = surface=="grass" or (not surface and sport in ("american_football","soccer","rugby","bowls","baseball","softball"))
-        tone=(97,125,83) if grass_pitch else (117,143,125) if sport=="tennis" else (142,128,113) if what=="playground" else (138,138,130)
+        finish = pitch_finish(t)
+        grass_pitch = finish == "turf"
+        tone=(97,125,83) if (grass_pitch or surface=="grass") else (117,143,125) if sport=="tennis" else (142,128,113) if what=="playground" else (138,138,130)
         if what == "track" and sport == "running" and p.interiors:
             tone = (125,83,77) if surface not in ("paved","asphalt","concrete") else (116,117,113)
         if sport == "basketball":
@@ -245,7 +253,22 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
         activity_parts=list(pieces(available,"Polygon"))
         if activity_surfaces is not None:
             activity_surfaces.extend(activity_parts)
-        if what=="playground" and not surface:
+        if grass_pitch:
+            # Reuse the continuous colliding Gardens mesh wherever it already owns
+            # the field. Only missing turf receives geometry, using the same datum,
+            # world-metre UVs and landscape material as the surrounding grass.
+            if lawn is not None and lawn_index is None:
+                lawn_index=STRtree(list(pieces(lawn,"Polygon")))
+            missing=available
+            if lawn_index is not None:
+                nearby=lawn_index.query(available,predicate="intersects")
+                if len(nearby):
+                    missing=missing.difference(union_all(lawn_index.geometries[nearby]))
+            if hard is not None and not missing.is_empty:
+                missing=missing.difference(hard)
+            for part in pieces(missing,"Polygon"):
+                flat("Gardens",part,.12,(118,153,79),6,True)
+        elif what=="playground" and not surface:
             # The mapped outline marks use, not coverage. Retain the underlying grass,
             # woodland and paths outside positively observed exposed surfacing.
             exposed=cover.exposed_play_surface(available) if cover is not None else Polygon()
@@ -256,8 +279,12 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
             for part in pieces(exposed,"Polygon"):
                 if part.area>=8:
                     flat("District finish earth",part,.145,tone,0,True)
-        else:
-            layer,mode="Park activity surfaces",6 if grass_pitch else 4 if sport=="basketball" and surface!="clay" else 0
+        elif what != "pitch" or finish or sport in ("tennis", "skateboard", "skateboarding"):
+            # An unclassified pitch outline says where people play. Keep the
+            # existing ground visible unless the finish or court type is known.
+            layer,mode="Park activity surfaces",6 if surface=="grass" else 4 if sport=="basketball" and surface!="clay" else 0
+            if what=="pitch" and surface in ("asphalt","concrete","concrete:plates"):
+                mode=4 if surface=="asphalt" else 5
             if what=="playground":
                 layer,mode={
                     "asphalt":(layer,4),"concrete":(layer,5),"concrete:plates":(layer,5),
@@ -282,13 +309,16 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
         def field_stripe(line, drawing_area):
             paint=line.buffer(.055,cap_style="flat").intersection(drawing_area)
             for part in pieces(paint,"Polygon"):
-                flat("Park court lines",part,.157,(224,221,202),0,False)
+                flat("Park court lines",part,.132 if grass_pitch else .157,(224,221,202),0,False)
         detail = {}
         model="mapped playground boundary" if what=="playground" and not surface else "mapped surface"
         if what=="track" and sport=="running":
             detail=running_lanes(p,t,available,field_stripe)
-        elif what=="pitch" and sport in ("soccer","american_football"):
-            detail=field_layout(sport,(length,width),pt,p,available,play,field_stripe,solid)
+        elif what=="pitch" and (layout_sports:=sport_values(t)) in ({"soccer"},{"american_football"}):
+            def field_member(layer, shape, bottom, top, color, **options):
+                drop=.025 if grass_pitch else 0.
+                solid(layer,shape,bottom-drop,top-drop,color,**options)
+            detail=field_layout(next(iter(layout_sports)),(length,width),pt,p,available,play,field_stripe,field_member)
         elif sport=="basketball":
             detail = basketball((length, width), pt, available, paths, flat, solid, pieces, group, face, nav) or {}
         elif sport=="tennis" and 20<=length<=48 and 8<=width<=29:
@@ -331,5 +361,6 @@ def build(polygons, tags, nodes, play, paths, solids, water, roads, flat, solid,
                             equipment=ornaments)
         facility = dict(osm=key,kind=what,sport=sport,model=model,x=round(anchor.x,2),z=round(anchor.y,2))
         facility.update(detail)
+        if grass_pitch:facility["playingSurface"]="regional grass"
         facilities.append(facility)
     return facilities

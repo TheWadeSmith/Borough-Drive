@@ -59,6 +59,7 @@ def fetch_surface(path,stamp,url):
 class Cover:
     def __init__(self,path,origin,scale,spacing=0,visible_only=False):
         self.rgb=None
+        self.nir=None
         if not hasattr(path,"read") and not path.exists():return
         with Image.open(path) as im:
             tie=im.tag_v2[33922];pixel=im.tag_v2[33550]

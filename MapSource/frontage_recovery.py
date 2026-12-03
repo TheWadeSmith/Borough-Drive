@@ -25,6 +25,47 @@ ROAD_EXCLUSIONS = frozenset(("service","track","motorway","motorway_link","trunk
 APPROACH = 1.20
 
 
+def inactive_building(tags):
+    states=("abandoned","disused","demolished","razed","ruins","construction")
+    return (tags.get("building") in states or tags.get("building:condition") in states
+            or any(tags.get(state)=="yes" or tags.get(state+":building") not in (None,"","no")
+                   for state in states))
+
+
+def occupied_public_place(tags):
+    if (not public_access(tags) or tags.get("level","0") not in ("","0") or tags.get("location")=="underground"
+            or inactive_building(tags)
+            or tags.get("indoor") in ("room","corridor") or not tags.get("name")):
+        return False
+    return tags.get("amenity") in ("arts_centre","cinema","clinic","community_centre","dentist","doctors",
+                                    "events_venue","library","social_centre","theatre","townhall")
+
+
+def occupied_place_owners(solids,buildings,nodes,node_tags):
+    """Only an interior point with one footprint owner can establish occupied use."""
+    owners={}
+    for node,tags in node_tags.items():
+        if node in nodes and occupied_public_place(tags):
+            hits=solids.query(Point(nodes[node]),predicate="within")
+            if len(hits)==1:
+                owners.setdefault(buildings[hits[0]][0],"node/"+node)
+    return owners
+
+
+def surveyed_frontage_use(record):
+    """A parcel usage class alone cannot distinguish a shop from its storage shed."""
+    if not record.get("source") or record.get("match") not in (
+            "parcel point inside footprint","street address","municipal entrance address"):
+        return None
+    style=(record.get("style") or "").upper()
+    if style.startswith(("WAREHOUSE","AUTO ","STORAGE","INDUSTRY","PARKING","UTILITY","AGRICULTURE")):
+        return "service"
+    if style.startswith(("OFFICE ","HOUSING ","STORE ","CARE ","REC CLUB HOUSE","REC FRATERNAL BUILDING",
+                         "RESTAURANT","PUBLIC GOVERNMENT BUILDING","SCHOOL ")):
+        return "occupied"
+    return None
+
+
 def public_access(tags):
     return not any(tags.get(key) in RESTRICTED for key in ("access","foot","entrance")) and tags.get("entrance") not in (
         "service","exit","emergency","staircase","garage","delivery","private")
@@ -85,7 +126,7 @@ def _road(index, at, normal, addresses):
     return min(choices,default=None)
 
 
-def _fit(edge, lows, road, index, addresses, width, datum, top, ground, supports, blocked, glazed, stock_height):
+def _fit(edge, lows, road, index, addresses, width, datum, top, ground, supports, blocked, glazed, stock_height, *, stock_bays=False):
     a,b=edge
     span=math.dist(a,b)
     tx,tz=(b[0]-a[0])/span,(b[1]-a[1])/span
@@ -99,6 +140,11 @@ def _fit(edge, lows, road, index, addresses, width, datum, top, ground, supports
         center=(lo+hi)*.5
         # Try the existing bay rhythm, then a few bounded nearby stations.
         options=(center,center-(hi-lo)*.21,center+(hi-lo)*.21)
+        if stock_bays:
+            # Try the remaining ground-floor bay centres on the selected wall.
+            # The outer edge of the stock threshold projects .24 m from the wall.
+            count=max(1,min(12,round((hi-lo)/(3.2 if glazed else 2.6))))
+            options=sorted((lo+(j+.5)*(hi-lo)/count for j in range(count)),key=lambda u:abs(u-center))
         for axis in options:
             if axis-half<lo+.095 or axis+half>hi-.095:
                 continue
@@ -111,7 +157,12 @@ def _fit(edge, lows, road, index, addresses, width, datum, top, ground, supports
             if blocked(approach):
                 evidence.add("physical approach blocked")
                 continue
-            if not supports(approach):
+            walk=approach
+            if stock_bays:
+                # The collision threshold covers the toe. Require a continuous
+                # full-width walk with overlap under the threshold at the joint.
+                walk=Polygon([at(axis+u,d) for u,d in ((-half,.21),(half,.21),(half,APPROACH),(-half,APPROACH))])
+            if not supports(walk):
                 evidence.add("continuous rendered walk missing")
                 unsupported_axes.append(axis)
                 continue
@@ -146,12 +197,13 @@ def _fit(edge, lows, road, index, addresses, width, datum, top, ground, supports
 
 
 def assess(index,key,tags,use,family,edges,*,known_entries,protected,authored_entry,blank,
-           ground,datum,face_top,supports,blocked,owner,preferred=None,stock_height=None,setback=None,reuse_setback=None):
+           ground,datum,face_top,supports,blocked,owner,preferred=None,stock_height=None,setback=None,reuse_setback=None,
+           ordinary_infill=False,occupancy_evidence=None):
     """Return a face ledger and possibly one supported infill, with no geometry side effects."""
     active=tags.get("building:use") or use
     if (active in SERVICE or tags.get("building") in SERVICE or tags.get("building") in ACCESSORY_BUILDINGS
             or family=="warehouse" or tags.get("man_made") in ("water_tower","chimney","silo") or
-            any(tags.get(key)=="yes" for key in ("abandoned","disused","ruins"))):
+            inactive_building(tags)):
         return assessment(owner,"service or non-occupied use","service or non-occupied use",status="not_applicable",role="outbuilding or service"),None
     if authored_entry:
         return assessment(owner,"existing sourced or fitted entrance owns this building",
@@ -166,7 +218,7 @@ def assess(index,key,tags,use,family,edges,*,known_entries,protected,authored_en
         addresses.add(street_key(tags["addr:street"]))
     use_supported=(active in HOUSING or active in COMMERCIAL or active in CIVIC or
                    family in ("house","row house","apartments","office","shop","shops below flats","civic hall","banking hall"))
-    if not addresses and not use_supported:
+    if not addresses and not use_supported and not (ordinary_infill and occupancy_evidence):
         return assessment(owner,"occupancy and public orientation unknown","use or exposure unknown",status="unknown"),None
     if len(addresses)>1:
         return assessment(owner,"multiple addressed streets need a resolved entry owner","street frontage ambiguous"),None
@@ -199,6 +251,10 @@ def assess(index,key,tags,use,family,edges,*,known_entries,protected,authored_en
     candidates.sort(key=lambda v:(v[0],v[1]))
     _,front,street,spans,top=candidates[0]
     basis="matched street address and public approach" if addresses else "public street and occupied use"
+    if ordinary_infill and addresses:
+        basis="matched street address and exposed public wall"
+    if ordinary_infill and occupancy_evidence and not addresses and not use_supported:
+        basis=occupancy_evidence+" and exposed public street"
     item=assessment(owner,"no supported low-grade threshold","no new windows confirmed",edge=front,street=street,basis=basis)
     if len(candidates)>1 and (candidates[1][0]-candidates[0][0]<2.25):
         item["entry"]["reason"]="more than one similarly supported street face"
@@ -225,6 +281,12 @@ def assess(index,key,tags,use,family,edges,*,known_entries,protected,authored_en
             item["entry"]["setbackWithheldBy"]=sorted(failures)
         return item,None
     fit,checks,unsupported_axes=_fit(front,spans,street,index,addresses,1.18 if retail else .98,datum,top,ground,supports,blocked,retail,stock_height)
+    if ordinary_infill and stock_height is not None:
+        item["exposedWindowFront"]=True
+        if fit is None and not any(known_entries.values()):
+            fit,extra,_=_fit(front,spans,street,index,addresses,1.18 if retail else .98,datum,top,
+                             ground,supports,blocked,retail,stock_height,stock_bays=True)
+            checks.update(extra)
     item["supportedPublicWalk"]="public walk fits" in checks
     if not fit:
         failures=checks-{"public walk fits"}

@@ -15,6 +15,18 @@ ROAD_TYPES = {"motorway","motorway_link","trunk","trunk_link","primary", "primar
 
 ASPHALT_ROAD = ((86, 93, 97), 4)
 CONCRETE_ROAD = ((182, 179, 170), 5)
+PARALLEL_PARKING_WIDTH = 2.37
+
+
+def lane_offset(width, lanes, division):
+    """Offset of a lane boundary or half-integer center across lane-only width."""
+    return width * (division / lanes - .5)
+
+
+def ambient_lane_offset(width, lanes, one_way, left_hand):
+    """Lateral position used by regular and distributed traffic circuits."""
+    offset = min(2.45, width * .23) if not one_way or lanes > 1 else 0
+    return -offset if left_hand else offset
 
 
 def concrete_road(tags):
@@ -78,6 +90,22 @@ def surface_level(tags):
             and tags.get("bridge") in (None,"no") and tags.get("tunnel") in (None,"no"))
 
 
+def curb_layout(tags, side):
+    """Side-specific parking overrides a both-sides default, including legacy OSM tagging."""
+    for name in (side,"both"):
+        for key in ("parking:"+name,"parking:lane:"+name):
+            if key in tags:
+                return tags[key].strip().lower()
+    return ""
+
+
+def curb_orientation(tags, side):
+    for key in (f"parking:{side}:orientation",f"parking:lane:{side}:orientation",
+                "parking:both:orientation","parking:lane:both:orientation","parking:orientation","orientation"):
+        if key in tags:return tags[key].strip().lower()
+    return ""
+
+
 class Carriageways:
     def __init__(self, ways, nodes, node_tags, polygons, survey):
         self.survey=survey
@@ -111,8 +139,9 @@ class Carriageways:
         if not lane_tag and kind in ("service","living_street"):
             width=3.4 if kind=="service" else 4.5
         for side in ("left","right"):
-            if tags.get("parking:"+side,tags.get("parking:both"))=="lane":
-                width+=2.05
+            layout=curb_layout(tags,side)
+            if layout in ("lane","parallel","on_street") or layout=="yes" and curb_orientation(tags,side)=="parallel":
+                width+=PARALLEL_PARKING_WIDTH
         lane_width=width
         carriageway=measured_width(tags.get("width:carriageway"))
         explicit=carriageway or measured_width(tags.get("width"))

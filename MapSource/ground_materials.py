@@ -1,7 +1,6 @@
 """Build and reuse the deterministic drive and terrain rasters for generated areas."""
 import base64
 from hashlib import sha256
-import inspect
 import io
 import json
 from functools import lru_cache
@@ -14,9 +13,10 @@ import zlib
 
 import numpy as np
 import PIL
-from PIL import Image, ImageDraw, ImageFilter, features
+from PIL import Image, ImageFilter, features
 import shapely
 from shapely.errors import ShapelyError
+from shapely.geometry import MultiPolygon
 from shapely.ops import unary_union
 
 import geometry_reuse
@@ -41,8 +41,49 @@ def terrain_resolution(half_x, half_z):
     return 128 if max(half_x, half_z) <= 375 else 256
 
 
+def _contains_ground_pixels(surface, xs, zs):
+    if surface.geom_type != "GeometryCollection":
+        return shapely.contains_xy(surface, xs[None, :], zs[:, None])
+
+    polygons, contacts = [], []
+    parts = list(surface.geoms)
+    while parts:
+        part = parts.pop()
+        if part.is_empty:
+            continue
+        kind = part.geom_type
+        if kind == "GeometryCollection" or kind.startswith("Multi"):
+            parts.extend(part.geoms)
+        elif kind == "Polygon":
+            polygons.append(part)
+        else:
+            contacts.append(part.bounds)
+
+    if not polygons or not np.isfinite(contacts).all():
+        return shapely.contains_xy(surface, xs[None, :], zs[:, None])
+    area = polygons[0] if len(polygons) == 1 else MultiPolygon(polygons)
+    if not area.is_valid:
+        return shapely.contains_xy(surface, xs[None, :], zs[:, None])
+
+    # GEOS can index the polygonal part. Only centers inside a line or point
+    # envelope need the original collection predicate to preserve its boundary semantics.
+    mask = shapely.contains_xy(area, xs[None, :], zs[:, None])
+    if contacts:
+        possible = np.zeros(mask.shape, dtype=bool)
+        ascending_z = zs[::-1]
+        for west, south, east, north in contacts:
+            first_col = xs.searchsorted(west)
+            last_col = xs.searchsorted(east, side="right")
+            first_row = len(zs) - ascending_z.searchsorted(north, side="right")
+            last_row = len(zs) - ascending_z.searchsorted(south)
+            possible[first_row:last_row, first_col:last_col] = True
+        if possible.any():
+            shapely.contains_xy(surface, xs[None, :], zs[:, None], out=mask, where=possible)
+    return mask
+
+
 def compute(half_x, half_z, play, surface_roads, water, building_union, hard, mapped_walks,
-            remaining, lawn, coast, transit_cut, pieces):
+            remaining, lawn, coast, transit_cut):
     data={}
     # A set bit certifies the entire cell inside the modeled carriageway.
     rw,rh=road_dimensions(half_x,half_z)
@@ -60,20 +101,22 @@ def compute(half_x, half_z, play, surface_roads, water, building_union, hard, ma
         if surface.is_empty:continue
         inset=surface.buffer(-math.hypot(dx,dz)*.51)
         if not inset.is_empty:land_layers[shapely.contains_xy(inset,xx,zz)]=code
-    # Soften only the visual transition between natural surface polygons.
-    # The physical meshes and all surveyed pavement boundaries remain exact.
+    # Soften the visual transition between natural owners without expanding
+    # polygon edges at rasterization. The physical surface stays exact.
     natural=[remaining,lawn,coast]
     if sum(not geom.is_empty for geom in natural)>1:
         w,h,metres=ground_dimensions(half_x,half_z)
-        bands=[]
-        def pixels(ring):
-            return [((x+half_x)*w/(2*half_x),(half_z-z)*h/(2*half_z)) for x,z in ring.coords]
-        for geom in natural:
-            image=Image.new("L",(w,h));painter=ImageDraw.Draw(image)
-            for patch in pieces(geom.intersection(play),"Polygon"):
-                painter.polygon(pixels(patch.exterior),fill=255)
-                for hole in patch.interiors:painter.polygon(pixels(hole),fill=0)
-            bands.append(image.filter(ImageFilter.GaussianBlur(.9/metres)))
+        xs=-half_x+(np.arange(w)+.5)*(2*half_x/w)
+        zs=half_z-(np.arange(h)+.5)*(2*half_z/h)
+        owners=np.zeros((h,w),dtype=np.uint8)
+        for code,geom in enumerate(natural,1):
+            if not geom.is_empty:
+                owners[_contains_ground_pixels(geom.intersection(play),xs,zs)]=code
+        # Exact pixel-center ownership is exclusive even where curved polygons
+        # share an edge. Keep the feather local to the material boundary.
+        feather=ImageFilter.GaussianBlur(.55/metres)
+        bands=[Image.fromarray((owners==code).astype(np.uint8)*255).filter(feather)
+               for code in (1,2,3)]
         encoded=io.BytesIO()
         Image.merge("RGB",bands).save(encoded,"PNG")
         data["groundBlend"]=base64.b64encode(encoded.getvalue()).decode("ascii")
@@ -98,7 +141,7 @@ def _version():
     return version.digest()
 
 
-def path_for(half_x, half_z, shapes, pieces):
+def path_for(half_x, half_z, shapes):
     folder = cache_folder()
     if folder is None:
         return None
@@ -108,7 +151,6 @@ def path_for(half_x, half_z, shapes, pieces):
             return None
         digest = sha256(version)
         digest.update(struct.pack("<dd", half_x, half_z))
-        digest.update(sha256(inspect.getsource(pieces).encode()).digest())
         if not geometry_reuse.add_ordered_geometries(digest, shapes):
             return None
     except (OSError, ValueError, TypeError, ShapelyError):
@@ -166,17 +208,17 @@ def store(path, result):
 
 
 def bake(half_x, half_z, play, surface_roads, water, building_union, hard, mapped_walks,
-         remaining, lawn, coast, transit_cut, pieces):
+         remaining, lawn, coast, transit_cut):
     shapes = (play, surface_roads, water, building_union, hard, mapped_walks,
               remaining, lawn, coast, transit_cut)
-    path = path_for(half_x, half_z, shapes, pieces)
+    path = path_for(half_x, half_z, shapes)
     if path is not None:
         blend = sum(not geometry.is_empty for geometry in (remaining, lawn, coast)) > 1
         result = restore(path, half_x, half_z, blend)
         if result is not None:
             activity("Reused drivable and ground material rasters")
             return result
-    result = compute(half_x, half_z, *shapes, pieces)
+    result = compute(half_x, half_z, *shapes)
     if path is not None:
         store(path, result)
     return result

@@ -13,10 +13,9 @@ public sealed class DistrictFurniture : MonoBehaviour
     Item[] streamed=Array.Empty<Item>();
     readonly List<int> history=new();
     readonly Queue<(int id,ushort speed)> requests=new();
-    // Only the host commits a fence break. A guest hides its impacted span
-    // while waiting for the existing host-validated history message.
-    readonly Dictionary<int,(float deadline,Vector3 impact)> fencePredictions=new();
-    readonly List<int> expiredFences=new();
+    // A guest hides the impacted fence or sign until the host confirms or the prediction expires.
+    readonly Dictionary<int,(float deadline,Vector3 impact)> breakPredictions=new();
+    readonly List<int> expiredPredictions=new();
     int sent;
     sealed class Item
     {
@@ -59,7 +58,7 @@ public sealed class DistrictFurniture : MonoBehaviour
     }
 
     public bool Broken(int id)=>At(id)?.broken==true;
-    internal bool Hidden(int id)=>Broken(id)||fencePredictions.ContainsKey(id);
+    internal bool Hidden(int id)=>Broken(id)||breakPredictions.ContainsKey(id);
     static int Strength(string kind)=>kind switch{
         "litter bin" or "recycling bin" or "news box"=>2,
         "fence section" or "guardrail span"=>3,
@@ -189,7 +188,7 @@ public sealed class DistrictFurniture : MonoBehaviour
             // request independently and supplies the replicated break history.
             foreach(int id in panels){
                 requests.Enqueue((id+1,(ushort)Mathf.CeilToInt(Mathf.Min(90,closing)*100)));
-                fencePredictions.Add(id,(Time.unscaledTime+2,impact));
+                breakPredictions.Add(id,(Time.unscaledTime+2,impact));
             }
             ChangeTile(panels.Min,null);
             // A bumper can overlap a fence tile boundary.
@@ -209,13 +208,15 @@ public sealed class DistrictFurniture : MonoBehaviour
             body.linearVelocity+=forward*Mathf.Min(missing,fenceDelta);
     }
     void Update(){
-        if(fencePredictions.Count==0)return;
-        expiredFences.Clear();
-        foreach(var pending in fencePredictions)
-            if(Time.unscaledTime>=pending.Value.deadline)expiredFences.Add(pending.Key);
-        foreach(int id in expiredFences){
-            fencePredictions.Remove(id);
-            ChangeTile(id,null);
+        if(breakPredictions.Count==0)return;
+        expiredPredictions.Clear();
+        foreach(var pending in breakPredictions)
+            if(Time.unscaledTime>=pending.Value.deadline)expiredPredictions.Add(pending.Key);
+        foreach(int id in expiredPredictions){
+            breakPredictions.Remove(id);
+            var item=At(id);
+            if(item!=null&&item.prop)item.prop.SetActive(true);
+            else ChangeTile(id,null);
         }
     }
     void ChangeTile(int id,FractureFragments debris){
@@ -232,24 +233,27 @@ public sealed class DistrictFurniture : MonoBehaviour
             if(bounds.SqrDistance(point)<20*20)tile.Remove(id,debris);
         }
     }
-    public void Crash(int id,Vector3 impact){
+    public bool Crash(int id,Vector3 impact){
         var item=At(id);
-        if(!session.Ready||item==null||item.broken||item.limit==0||impact.magnitude<2+item.limit*.85f)return;
+        if(!session.Ready||item==null||item.broken||item.limit==0||impact.magnitude<2+item.limit*.85f)return false;
         if(session.Link.IsGuest){
-            if(requests.Count<16)
-                requests.Enqueue((id+1,(ushort)(Mathf.Min(90,impact.magnitude)*100)));
+            if(requests.Count>=16)return false;
+            requests.Enqueue((id+1,(ushort)(Mathf.Min(90,impact.magnitude)*100)));
         }else Break(id,impact,true);
+        return true;
     }
     // A guest clears a sheared post at once. The host's replicated break supplies the debris.
-    internal void Shear(int id,Vector3 impact){
-        var item=At(id);
-        if(!session.Ready||item==null||item.broken)return;
-        Crash(id,impact);
-        if(session.Link.IsGuest&&item.prop)item.prop.SetActive(false);
+    internal bool Shear(int id,Vector3 impact){
+        if(Hidden(id)||!Crash(id,impact))return false;
+        if(session.Link.IsGuest){
+            breakPredictions.Add(id,(Time.unscaledTime+2,impact));
+            At(id).prop.SetActive(false);
+        }
+        return true;
     }
     void Break(int id,Vector3 push,bool show){
         var item=At(id);if(item==null||item.broken||item.limit==0)return;
-        fencePredictions.Remove(id);
+        breakPredictions.Remove(id);
         item.broken=true;history.Add(id);
         if(show)session.Feel.Play(CityFeel.Cue.Break,Mathf.Clamp(push.magnitude*.12f,.35f,1),item.basePoint);
         var debris=show?new FractureFragments(transform,item.basePoint,push):null;
@@ -258,11 +262,12 @@ public sealed class DistrictFurniture : MonoBehaviour
         }else if(item.prop){
             if(item.extinguish!=null){
                 item.extinguish();
-                debris?.CopySignal(item.prop);
+                debris?.CopyMast(item.prop,"Galvanized mast");
             }else debris?.CopyProp(item.prop);
             item.prop.SetActive(false);
         }else ChangeTile(id,debris);
-        debris?.Finish(item.fence?session.Car:null);
+        bool breakaway=item.fence||item.prop&&item.prop.GetComponent<SignMount>();
+        debris?.Finish(breakaway?session.Car:null);
     }
     public bool HasRequest=>requests.Count>0;
     public void WriteRequest(BinaryWriter w){
@@ -286,14 +291,14 @@ public sealed class DistrictFurniture : MonoBehaviour
         int n=r.ReadByte();if(n>32||end-r.BaseStream.Position<n*4)return false;
         for(int i=0;i<n;i++){
             int id=r.ReadInt32();var item=At(id);if(item==null)return false;
-            var push=fencePredictions.TryGetValue(id,out var predicted)?predicted.impact:Vector3.forward*2;
+            var push=breakPredictions.TryGetValue(id,out var predicted)?predicted.impact:Vector3.forward*2;
             bool show=(id<TownRoadside.FirstOwner || item.streamedTile) && (item.basePoint-session.PlayerPosition).sqrMagnitude<45*45;
             Break(id,push,show);
         }
         return true;
     }
     public void Join(){
-        requests.Clear();fencePredictions.Clear();sent=0;
+        requests.Clear();breakPredictions.Clear();sent=0;
         foreach(var item in items){if(item.broken&&item.paneTile)item.paneTile.Restore();item.hits=0;item.broken=false;if(item.prop)item.prop.SetActive(true);}
         foreach(var tile in tiles)tile.Restore();
         foreach(var item in streamed){item.hits=0;item.broken=false;}

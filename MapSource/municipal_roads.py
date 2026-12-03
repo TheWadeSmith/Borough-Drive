@@ -22,7 +22,15 @@ def acquire(geo, load, activity):
     # One aggregate request keeps page boundaries from becoming false abutments.
     walk_query=(f'way["bridge"]["highway"~"^({walk_types})$"]({bbox})->.walkbridges;'
                 f'node(w.walkbridges)->.walknodes;way(bn.walknodes)["highway"~"^({walk_types})$"]->.walkjoins;')
-    query=f'[out:xml][timeout:25];{walk_query}(.walkbridges;.walkjoins;way["highway"~"^({classes})$"]({bbox});rel["type"="restriction"]({bbox});way["barrier"~"^(guard_rail|jersey_barrier|barrier_block|fence|wall)$"]({bbox}););(._;>>;);out body;'
+    sports_query=f'way["leisure"="pitch"]({bbox});'
+    site_query=(f'nwr["building"~"^(school|warehouse|mall|supermarket)$"]({bbox});'
+                f'nwr["shop"~"^(mall|shopping_centre|storage_rental|self_storage)$"]({bbox});'
+                f'nwr["amenity"~"^(school|college|university)$"]({bbox});'
+                f'nwr["landuse"="depot"]({bbox});')
+    fuel_query=(f'nwr["amenity"="fuel"]({bbox})->.fuel;'
+                'nwr["building"~"^(roof|canopy)$"](around.fuel:32)->.fuelcovers;'
+                'nwr["building:part"="roof"](around.fuel:32)->.fuelparts;')
+    query=f'[out:xml][timeout:25];{walk_query}{fuel_query}(.walkbridges;.walkjoins;.fuel;.fuelcovers;.fuelparts;{sports_query}{site_query}way["highway"~"^({classes})$"]({bbox});rel["type"="restriction"]({bbox});way["barrier"~"^(guard_rail|jersey_barrier|barrier_block|fence|wall)$"]({bbox}););(._;>>;);out body;'
     for service in ("https://overpass-api.de/api/interpreter","https://overpass.private.coffee/api/interpreter"):
         url=service+"?"+urlencode({"data":query})
         try:

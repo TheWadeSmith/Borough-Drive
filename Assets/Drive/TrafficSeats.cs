@@ -4,6 +4,16 @@ using System.IO;
 using UnityEngine;
 using UnityEngine.AI;
 
+internal static class TrafficSeatCode
+{
+    const int Passenger=1<<8;
+    internal static ushort Encode(int slot,bool ride)=>(ushort)((slot+1)|(ride?Passenger:0));
+    internal static int Slot(ushort code)=>(code&~Passenger)-1;
+    internal static bool IsRide(ushort code)=>(code&Passenger)!=0;
+    internal static bool IsTheft(ushort code)=>code!=0&&!IsRide(code);
+    internal static bool Valid(ushort code)=>code==0||(uint)Slot(code)<StreetTraffic.Slots;
+}
+
 public struct ParkedCar
 {
     public bool valid,abandoned;
@@ -29,20 +39,38 @@ public struct ParkedCar
 public sealed partial class StreetTraffic
 {
     ushort ack;
-    byte granted;
+    ushort granted;
     ParkedCar grantedCar;
     int reserved=-1;
     float reservationEnds;
     public int Ejections {get;private set;}
+    const byte SuperImpactAxisFlag=128,ParkedProxyAxisFlag=64;
     readonly Queue<(byte slot,byte revision,Vector3 point,byte axis,byte loss)> impacts=new();
     public bool HasCollision=>impacts.Count>0;
-    public void CollisionAt(byte slot,Vector3 point,Vector3 normal,float loss){
+    public void CollisionAt(byte slot,Vector3 point,Vector3 normal,float loss,Vector3 launchDirection=default){
         var c=cars[slot];var wear=c.wear;
-        if(!Watching){wear.Impact(point,normal,loss,Mathf.Max(0,wear.Condition-loss));return;}
+        if(!Watching){
+            if(launchDirection!=Vector3.zero)LaunchTraffic(slot,launchDirection,loss,point);
+            wear.Impact(point,normal,loss,Mathf.Max(0,wear.Condition-loss));return;
+        }
         if(!session.Link.Together||impacts.Count>=Capacity)return;
-        var tr=c.body.transform;var n=tr.InverseTransformDirection(normal);
+        QueueCollision(slot,c.revision,c.body.transform,point,normal,loss,launchDirection!=Vector3.zero?SuperImpactAxisFlag:(byte)0);
+    }
+    void QueueCollision(byte slot,byte revision,Transform target,Vector3 point,Vector3 normal,float loss,byte flags){
+        var n=target.InverseTransformDirection(normal);
         byte axis=(byte)(Mathf.Abs(n.y)>.8f?2:Mathf.Abs(n.x)>Mathf.Abs(n.z)?1:0);
-        impacts.Enqueue((slot,c.revision,tr.InverseTransformPoint(point),axis,(byte)Mathf.Clamp(Mathf.RoundToInt(loss),1,100)));
+        impacts.Enqueue((slot,revision,target.InverseTransformPoint(point),(byte)(axis|flags),(byte)Mathf.Clamp(Mathf.RoundToInt(loss),1,100)));
+    }
+    internal void HitParkedProxy(Transform target,Vector3 point,Vector3 normal,float loss,Vector3 away){
+        var fleet=session.ParkedFleet;
+        if(!fleet||!fleet.TryImpactProxy(target,out int record))return;
+        if(Watching){
+            if(session.Link.Together&&impacts.Count<Capacity&&record<=ushort.MaxValue)
+                QueueCollision((byte)(record&255),(byte)(record>>8),target,point,normal,loss,SuperImpactAxisFlag|ParkedProxyAxisFlag);
+            return;
+        }
+        int id=PromoteImpactLot(fleet,record,point);
+        if(id>=0)CollisionAt((byte)id,point,normal,loss,away);
     }
     public void WriteCollision(BinaryWriter w){
         if(!HasCollision)return;
@@ -52,19 +80,46 @@ public sealed partial class StreetTraffic
     public void ReadCollision(BinaryReader r,Vector3 guest){
         byte slot=r.ReadByte(),revision=r.ReadByte();
         var local=new Vector3(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());byte axis=r.ReadByte(),loss=r.ReadByte();
-        if(slot>=Count||axis>2||loss>100||!(local.sqrMagnitude<16))return;
-        var c=cars[slot];if(!c.body.gameObject.activeSelf||c.revision!=revision)return;
-        var tr=c.body.transform;Vector3 point=tr.TransformPoint(local);
+        bool launch=(axis&SuperImpactAxisFlag)!=0,proxy=(axis&ParkedProxyAxisFlag)!=0;
+        axis&=unchecked((byte)~(SuperImpactAxisFlag|ParkedProxyAxisFlag));
+        if(axis>2||loss>100||!(local.sqrMagnitude<16))return;
+        Transform tr;
+        int record=slot|(revision<<8);
+        var fleet=session.ParkedFleet;
+        if(proxy){
+            // For a static proxy, the two identity bytes instead carry the fleet record ID.
+            if(!launch||!fleet||!(tr=fleet.ImpactProxy(record)))return;
+        }else{
+            if(slot>=Count||!cars[slot].Active||cars[slot].revision!=revision)return;
+            tr=cars[slot].body.transform;
+        }
+        Vector3 point=tr.TransformPoint(local);
         if((guest-point).sqrMagnitude>64)return;
-        c.wear.Impact(point,axis==0?tr.forward:axis==1?tr.right:tr.up,loss,Mathf.Max(0,c.wear.Condition-loss));
+        Vector3 normal=axis==0?tr.forward:axis==1?tr.right:tr.up;
+        Vector3 away=Vector3.zero;
+        if(launch&&axis!=2&&loss>=6&&session.SuperImpactAllowed){
+            float face=axis==0?local.z:local.x;
+            var outward=Vector3.ProjectOnPlane(face>0?-normal:normal,Vector3.up).normalized;
+            if(Mathf.Abs(face)>.55f&&Vector3.Dot(guest-point,outward)<.6f&&session.Link.PeerSuperImpactApproach(outward))
+                away=outward;
+        }
+        if(proxy){
+            if(away==Vector3.zero)return;
+            int id=fleet.LiveSlot(record);
+            if(id>=0&&(cars[id].body.position-tr.position).sqrMagnitude>16)return;
+            id=PromoteImpactLot(fleet,record,point);
+            if(id<0)return;
+            slot=(byte)id;
+        }
+        CollisionAt(slot,point,normal,loss,away);
         // This host-validated guest damage report carries the player's absorbed impact energy.
         if(axis!=2&&loss>=12)ObserveCabinImpact(slot);
     }
     public void ResetGuestRequests(){ack=0;granted=0;reserved=-1;impacts.Clear();}
     public void ResumeSolo(){ResetGuestRequests();SetDensity(PopulationScale.Traffic,false);}
-    public Transform VehicleTransform(int id)=>id>=0&&id<Count&&cars[id].body.gameObject.activeSelf?cars[id].body.transform:null;
+    public Transform VehicleTransform(int id)=>id>=0&&id<Count&&cars[id].Active?cars[id].body.transform:null;
     public bool OwnsBody(Rigidbody body){
-        for(int i=0;i<Count;i++)if(cars[i].body==body)return true;
+        for(int i=0;i<Count;i++)if(body && cars[i].body==body)return true;
         return false;
     }
     public void SetPassengerDoor(int id,float amount){
@@ -72,7 +127,7 @@ public sealed partial class StreetTraffic
     }
     public int PaintAt(int id)=>Parked(id)?cars[id].parked.paint:TrafficBody.Paint(id,session.Location.key);
     public int ModelAt(int id)=>Parked(id)?cars[id].parked.model:TrafficBody.Model(id,session.Location.key);
-    public float SpeedAt(int id)=>id>=0&&id<Count?Mathf.Max(cars[id].speed,cars[id].body.isKinematic?0:cars[id].body.linearVelocity.magnitude):0;
+    public float SpeedAt(int id)=>id>=0&&id<Count&&cars[id].Active?Mathf.Max(cars[id].speed,cars[id].body.isKinematic?0:cars[id].body.linearVelocity.magnitude):0;
     public bool Parked(int id)=>id>=0&&id<Count&&cars[id].parked.valid;
     public byte Revision(int id)=>cars[id].revision;
 
@@ -96,7 +151,7 @@ public sealed partial class StreetTraffic
     public int ClosestDoor(Vector3 feet,int side,float maxDistance){
         float best=maxDistance*maxDistance;int result=-1;
         for(int i=0;i<Count;i++){
-            if(!cars[i].body.gameObject.activeSelf)continue;
+            if(!cars[i].Active)continue;
             var tr=cars[i].body.transform;
             Vector3 door=tr.TransformPoint(CityFleet.Road(ModelAt(i)).Entry(side));
             float delta=(feet-door).sqrMagnitude;
@@ -115,16 +170,16 @@ public sealed partial class StreetTraffic
             model=d.model,paint=(byte)peer.paint,spatter=peer.spatter,wear=peer.wear};
         granted=Resolve(d.request,d.vehicleRevision,d.position,old,false,out grantedCar);
     }
-    public byte LocalRequest(byte code,byte revision,Vector3 feet,out ParkedCar acquired){
+    public ushort LocalRequest(ushort code,byte revision,Vector3 feet,out ParkedCar acquired){
         var c=session.Car;
         var old=new ParkedCar{valid=!c.Stored,position=c.transform.position,yaw=c.transform.eulerAngles.y,condition=c.Condition,
             model=(byte)c.ModelType,paint=(byte)c.PaintIndex,spatter=c.Spatter.Packed,wear=c.Wear.State};
         return Resolve(code,revision,feet,old,true,out acquired);
     }
-    byte Resolve(byte code,byte revision,Vector3 feet,ParkedCar old,bool local,out ParkedCar acquired){
+    ushort Resolve(ushort code,byte revision,Vector3 feet,ParkedCar old,bool local,out ParkedCar acquired){
         acquired=default;
-        int id=(code&127)-1;bool ride=(code&128)!=0;
-        if(id<0||id>=Count||cars[id].revision!=revision||SpeedAt(id)>1.4f||IsRidden(id)||cars[id].wantsOut)return 0;
+        int id=TrafficSeatCode.Slot(code);bool ride=TrafficSeatCode.IsRide(code);
+        if(id<0||id>=Count||!cars[id].Active||cars[id].revision!=revision||SpeedAt(id)>1.4f||IsRidden(id)||cars[id].wantsOut)return 0;
         if(ClosestDoor(feet,ride?1:-1,2.65f)!=id)return 0;
         if(ride){
             reserved=id;reservationEnds=Time.time+1.6f;cars[id].speed=0;return code;
@@ -161,7 +216,7 @@ public sealed partial class StreetTraffic
     }
     void Park(int id,ParkedCar car,byte revision){
         var c=cars[id];
-        bool sawDriverExit=Watching&&Received>0&&c.body.gameObject.activeSelf&&!c.parked.valid&&revision==1;
+        bool sawDriverExit=Watching&&Received>0&&c.Active&&!c.parked.valid&&revision==1;
         if(sawDriverExit)
             BeginEjection(id,c.body.position,c.body.rotation,false,car.abandoned);
         if(c.occupant)c.occupant.gameObject.SetActive(false);

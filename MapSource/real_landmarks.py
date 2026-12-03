@@ -79,10 +79,15 @@ class LandmarkDistrict:
                         indices=mesh[texture+"_i"].reshape(-1,3)
                         if key in ("white-house","liberty"):
                             indices=indices[:,[0,2,1]]
-                        target=group("Landmark "+key+" "+texture,(x,z),local)
+                        if texture=="clock":
+                            target=group("Landmark "+key+"-dials stone",(x,z),False)
+                        else:
+                            target=group("Landmark "+key+" "+texture,(x,z),local)
                         face(target,coords,verts[:,3:5],(255,255,255),255,indices.ravel(),vertex_colors=colors,world_space=True)
             records.append(dict(id=key,name=site["name"],osm=site["identity"],x=round(x,3),z=round(z,3),
                 y=round(base,3),context="district" if local else "skyline",status=site.get("status","specific model"),source=site["modelSource"]))
+            if site.get("roofComponents"):records[-1]["roofComponents"]=site["roofComponents"]
+            if site.get("clockFaces"):records[-1]["clockFaces"]=site["clockFaces"]
         from skyline_context import build as build_skyline
         build_skyline(ASSETS/"lower-manhattan-skyline.json.gz",self.sites,self.view,
                       self.origin,self.scale,ground.datum,group,face)

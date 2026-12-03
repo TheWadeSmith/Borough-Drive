@@ -18,7 +18,7 @@ public sealed partial class StreetTraffic
         float length=Mathf.Min(NearMissRange,impactDistance);
         for(int i=0;i<Count;i++){
             var c=cars[i];
-            if(struck==c.wear||!c.body.gameObject.activeSelf||c.parked.valid)continue;
+            if(struck==c.wear||!c.Active||c.parked.valid)continue;
             var center=c.body.position+c.body.rotation*c.hull.center;
             if(!TryGunfireProjection(origin,direction,length,center,out var near))continue;
             var hull=c.hull.ClosestPoint(near);
@@ -29,7 +29,7 @@ public sealed partial class StreetTraffic
     }
     bool CanFleeGunfire(int id){
         var c=cars[id];
-        return c.body.gameObject.activeSelf&&!c.parked.valid&&c.outfit>=0&&!c.officerOutside&&
+        return c.Active&&!c.parked.valid&&c.outfit>=0&&!c.officerOutside&&
             !c.responding&&!c.wantsOut&&!c.wear.Burning&&c.wear.Condition>0&&ModelAt(id)!=8;
     }
     static bool TryGunfireProjection(Vector3 origin,Vector3 direction,float length,Vector3 center,out Vector3 near){

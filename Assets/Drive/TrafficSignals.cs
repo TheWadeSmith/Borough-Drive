@@ -193,10 +193,15 @@ public sealed class TrafficSignals
             var root=new GameObject("Speed limit "+sign.mph+" mph").transform;
             root.SetParent(parent,false);
             root.SetPositionAndRotation(new Vector3(sign.x,ground.Height(sign.x,sign.z)+.12f,sign.z),Quaternion.Euler(0,sign.yaw,0));
-            Part(root,"Galvanized sign post",PrimitiveType.Cube,Vector3.up*1.17f,new Vector3(.06f,2.34f,.06f),galvanized,true);
+            var postCenter=Vector3.up*1.17f;
+            var postSize=new Vector3(.06f,2.34f,.06f);
+            Part(root,"Galvanized sign post",PrimitiveType.Cube,postCenter,postSize,galvanized);
+            // Both contacts must reach the breakable fixture on the root, including bumper-height hits.
+            var post=root.gameObject.AddComponent<BoxCollider>();post.center=postCenter;post.size=postSize;
             var centre=new Vector3(0,2.40f,-.045f);
             Part(root,"Speed limit face",PrimitiveType.Quad,centre,new Vector3(.61f,.762f,1),material);
             var plate=root.gameObject.AddComponent<BoxCollider>();plate.center=centre;plate.size=new Vector3(.61f,.762f,.055f);
+            root.gameObject.AddComponent<SignMount>();
             SignMount.CarvePost(root.gameObject);
             furniture.AddSignPost(root.gameObject,first+i);
         }

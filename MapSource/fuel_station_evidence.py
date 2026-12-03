@@ -99,7 +99,7 @@ def mapped_fuel_canopy(tags):
             (tags.get("building") in ("roof","canopy","pavilion") or tags.get("building:part")=="roof"))
 
 
-def fallback_canopy_levels(tags):
+def fallback_canopy_levels(tags, *, default=2.55):
     """Use the mapped structure when it cannot serve a generated forecourt."""
     from carriageways import measured_width
     low=measured_width(tags.get("min_height"))
@@ -109,7 +109,7 @@ def fallback_canopy_levels(tags):
         return (low if low is not None and .12<=top-low<=1.6 else max(.10,top-.24),top)
     if low is None:
         signed=measured_width(tags.get("maxheight"))
-        low=max(2.55,signed or 0)
+        low=max(2.55,signed) if signed is not None else default
     return low,low+.24
 
 
@@ -205,6 +205,14 @@ def store_matches(stations, buildings, parcels):
             if (85 <= geom.area <= 1200 and geom.disjoint(anchor)
                     and store_compatible(info, verified_or_roof=roof is not None and parcel is not None)):
                 nearby.append((bkey, geom, info))
+        operator = tags.get("brand:wikidata")
+        if roof is not None and operator and parcel is None:
+            branded = [(bkey,geom) for bkey,geom,info in nearby
+                       if info.get("brand:wikidata")==operator and store_compatible(info)
+                       and geom.distance(roof)<24]
+            if len(branded)==1:
+                result[key] = branded[0]
+                continue
         if parcel is not None:
             nearby = [(bkey, geom, info) for bkey, geom, info in nearby
                       if parcel.intersection(geom).area > geom.area*.75]

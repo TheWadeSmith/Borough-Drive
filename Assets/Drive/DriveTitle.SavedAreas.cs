@@ -86,6 +86,8 @@ public sealed partial class DriveTitle
             if(!confirmDelete&&FormButton(new Rect(x+302,y+296,193,40),"Drive here",buttonStyle)){
                 OpenBuiltArea(loc);
             }
+            if(!confirmDelete&&FormButton(new Rect(x,y+344,280,37),BoroughPad.Active?"Building Photos":"Building Photos  F6",buttonStyle))
+                OpenBuildingPhotos(loc);
             if(owned&&FormButton(new Rect(x+290,y+390,205,52),confirmDelete?"Confirm delete":"Delete…",buttonStyle))DeleteSaved();
         }else Label(new Rect(x,y+132,609,58),"Your generated locations appear here.",23,Cream);
         GUI.Label(new Rect(x,y+451,611,48),feedback,bodyStyle);

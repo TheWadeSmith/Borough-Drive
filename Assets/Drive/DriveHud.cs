@@ -70,7 +70,8 @@ public partial class DriveHud : MonoBehaviour
     static readonly string[] Tabs={"Drive","Vehicle","World","Multiplayer","Graphics","Controls","Sound"};
     static readonly int[] GraphicsOrder={0,11,1,2,5,4,3,10,6,7,8,9};
     Page Current=>(Page)tab;
-    int RowCount=>travelOpen?TravelVisible+2:Current switch {Page.Drive=>8,Page.Vehicle=>spawnMenu?DriveCar.Models.Length+CityFleet.AircraftNames.Length+1:tuningOpen?7:8,Page.World=>9,Page.Controls=>2,Page.Graphics=>GraphicsOrder.Length,Page.Sound=>DriveSound.Labels.Length,Page.Multiplayer=>MultiplayerRows,_=>0};
+    const int VehicleSpawnRow=8;
+    int RowCount=>travelOpen?TravelVisible+2:Current switch {Page.Drive=>8,Page.Vehicle=>spawnMenu?DriveCar.Models.Length+CityFleet.AircraftNames.Length+1:tuningOpen?7:VehicleSpawnRow+1,Page.World=>10,Page.Controls=>2,Page.Graphics=>GraphicsOrder.Length,Page.Sound=>DriveSound.Labels.Length,Page.Multiplayer=>MultiplayerRows,_=>0};
     public void OpenMultiplayer(){advancedConnection=false;enterInvite=false;PickTab((int)Page.Multiplayer);session.Car.Pause(true);}
     void Update(){
         if(session?.Car==null||PadTextEntry.Open||BoroughPad.Blocked||DriverCareer.MenuVisible||areaOverlay&&areaOverlay.AreaOverlayOpen)return;
@@ -86,7 +87,7 @@ public partial class DriveHud : MonoBehaviour
             if(confirmAreaExit>=0){confirmAreaExit=-1;BoroughPad.Consume();return;}
             if(BackFromRoom()){BoroughPad.Consume();return;}
             if(travelOpen)CloseTravel();
-            else if(spawnMenu){spawnMenu=false;selected=7;}
+            else if(spawnMenu){spawnMenu=false;selected=VehicleSpawnRow;}
             else if(tuningOpen){tuningOpen=false;selected=2;}
             else car.Pause(false);
             BoroughPad.Consume();return;
@@ -148,11 +149,11 @@ public partial class DriveHud : MonoBehaviour
         if(Current==Page.Vehicle){
             // Campaign and Free play keep paint and headlights; vehicle changes, tuning, assists and spawning are Sandbox-only.
             if(CheatsLocked&&(spawnMenu||tuningOpen||i!=1&&i!=3)){
-                if(spawnMenu||tuningOpen){selected=spawnMenu?7:2;spawnMenu=tuningOpen=false;}
+                if(spawnMenu||tuningOpen){selected=spawnMenu?VehicleSpawnRow:2;spawnMenu=tuningOpen=false;}
                 Say(GetComponent<DriverCareer>().CheatLockNote);return;
             }
             if(spawnMenu){
-                if(i==DriveCar.Models.Length+CityFleet.AircraftNames.Length){spawnMenu=false;selected=7;}
+                if(i==DriveCar.Models.Length+CityFleet.AircraftNames.Length){spawnMenu=false;selected=VehicleSpawnRow;}
                 else if(i>=DriveCar.Models.Length){var previous=session.Foot.Aircraft;string result=session.Foot.SpawnAircraft(i-DriveCar.Models.Length);Say(result);if(session.Foot.Aircraft!=previous){spawnMenu=false;car.Pause(false);}}
                 else Say(session.Foot.SpawnPlayerCar(i));
                 return;
@@ -171,7 +172,8 @@ public partial class DriveHud : MonoBehaviour
                 case 4:car.SuperSpeed=!car.SuperSpeed;break;
                 case 5:car.SuperHandling=!car.SuperHandling;break;
                 case 6:car.SetImmunity(!car.Immune);break;
-                case 7:spawnMenu=true;selected=car.ModelType;break;
+                case 7:car.SuperImpact=!car.SuperImpact;break;
+                case VehicleSpawnRow:spawnMenu=true;selected=car.ModelType;break;
             }
             return;
         }
@@ -185,8 +187,9 @@ public partial class DriveHud : MonoBehaviour
                 case 4:OpenTravel();break;
                 case 5:var career=GetComponent<DriverCareer>();if(career)CycleMode(career,step);break;
                 case 6:PickTab((int)Page.Sound);break;
-                case 7:OpenAreaOverlay(false);break;
-                case 8:OpenAreaOverlay(true);break;
+                case 7:OpenAreaOverlay(DriveTitle.AreaView.Create);break;
+                case 8:OpenAreaOverlay(DriveTitle.AreaView.Saved);break;
+                case 9:OpenAreaOverlay(DriveTitle.AreaView.BuildingPhotos);break;
             }
             return;
         }

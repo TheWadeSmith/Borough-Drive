@@ -47,9 +47,14 @@ def street_walks(roads,carriageway,surveyed,buildings,water,bounds):
     inferred=union_all(estimated).intersection(bounds).difference(occupied.union(surveyed.buffer(3)).union(tagged))
     return tagged,inferred
 
-def imagery_walk_corridors(ways, nodes, surveyed_sidewalks):
-    """Trace aerial pavement only where a mapped alignment lacks measured coverage."""
-    measured=STRtree(surveyed_sidewalks)
+def imagery_walk_corridors(ways, nodes, surveyed_frontage):
+    """Trace aerial pavement only on unmapped stretches of a pedestrian alignment."""
+    # Regional inventories often give us one district-wide MultiPolygon.
+    # Index each slab so a footway only buffers the nearby measured geometry.
+    polygons=[_polygonal_area(geometry) for geometry in surveyed_frontage]
+    slabs=[slab for geometry in polygons if not geometry.is_empty
+           for slab in getattr(geometry,"geoms",(geometry,))]
+    measured=STRtree(slabs)
     corridors=[]
     for tags,refs in ways.values():
         if tags.get("highway") not in ("footway","path","pedestrian") or tags.get("footway")=="crossing":
@@ -62,17 +67,17 @@ def imagery_walk_corridors(ways, nodes, surveyed_sidewalks):
             continue
         line=LineString(points)
         if tags.get("footway")=="sidewalk":
-            # A single continuous survey run is enough. Tolerate a small
-            # endpoint registration offset while keeping partial runs eligible.
-            covered=False
-            for index in measured.query(line,predicate="intersects"):
-                overlap=line.intersection(measured.geometries[index])
-                if overlap.geom_type=="LineString" and line.length-overlap.length<=.30:
-                    covered=True
-                    break
-            if covered:
+            # Keep the footprint (and its setbacks) along measured runs. A
+            # missing span elsewhere must not reopen the whole line for tracing.
+            support=measured.query(line,predicate="dwithin",distance=.35)
+            if len(support):
+                covered=union_all(measured.geometries[support]).buffer(.35)
+                missing=line.difference(covered)
+                for part in getattr(missing,"geoms",(missing,)):
+                    if part.geom_type=="LineString" and part.length>.30:
+                        corridors.append(part.buffer(2.2,cap_style="flat"))
                 continue
-        corridors.append(line.buffer(2.2,cap_style=2))
+        corridors.append(line.buffer(2.2,cap_style="flat"))
     return corridors
 
 
@@ -84,6 +89,32 @@ def _polygonal_area(geometry):
     # Overlay operations can retain lines and points alongside filled surfaces.
     # A GeometryCollection has no boundary in Shapely, even when it has area.
     return union_all([_polygonal_area(part) for part in geometry.geoms])
+
+
+def surveyed_walk_recesses(road, surveyed_walks):
+    """Preserve small curbside cutouts inside individual surveyed slabs."""
+    if road.is_empty:
+        return Polygon()
+    recesses=[]
+    for surveyed in surveyed_walks:
+        footprint=_polygonal_area(surveyed)
+        if footprint.is_empty:
+            continue
+        for slab in getattr(footprint,"geoms",(footprint,)):
+            # Comparing individual slabs keeps gaps between different surveyed
+            # segments eligible for continuity repair.
+            cutouts=_polygonal_area(slab.convex_hull.difference(slab))
+            for cutout in getattr(cutouts,"geoms",(cutouts,)):
+                if not .35<=cutout.area<=8:
+                    continue
+                # Disregard narrow survey-registration slivers at the mouth.
+                core=cutout.buffer(-.12)
+                if core.is_empty or core.area<.22:
+                    continue
+                x0,z0,x1,z1=core.bounds
+                if max(x1-x0,z1-z0)<=3.2 and cutout.distance(road)<=.40:
+                    recesses.append(cutout)
+    return union_all(recesses,grid_size=.025) if recesses else Polygon()
 
 
 def sidewalk_seams(road, sidewalks, available):

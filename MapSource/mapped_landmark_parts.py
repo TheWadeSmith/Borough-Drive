@@ -7,6 +7,7 @@ from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 from shapely.ops import unary_union
 from roof_forms import SHAPES, build as roof
+from civic_roof_components import clock_faces, kind as roof_kind, roof_component
 
 
 def metres(value):
@@ -46,9 +47,14 @@ def reconstructions(xml,features,occupied,directory,covered):
         if len({round(p[4],1) for p in selected})<2 or unary_union([p[0] for p in selected]).intersection(site).area<.88*site.area:continue
         sx=111320*math.cos(math.radians(center.y));sz=111070
         pieces=[]
-        def surface(_,coords,uv,color,mode,indices):
+        dials=[]
+        stages={}
+        roof_components=[]
+        def vertex_rows(coords,color,indices):
             xyz=np.array(coords,dtype=np.float32)[indices]
-            pieces.append(np.column_stack((xyz,np.zeros((len(xyz),2)),np.broadcast_to(np.asarray(color)/255,(len(xyz),3)))))
+            return np.column_stack((xyz,np.zeros((len(xyz),2)),np.broadcast_to(np.asarray(color)/255,(len(xyz),3))))
+        def surface(_,coords,uv,color,mode,indices):
+            pieces.append(vertex_rows(coords,color,indices))
         for polygon,t,ref,bottom,top,rise in selected:
             local=orient(Polygon([((x-center.x)*sx,(z-center.y)*sz) for x,z in polygon.exterior.coords]),1)
             eave=top-rise
@@ -64,13 +70,26 @@ def reconstructions(xml,features,occupied,directory,covered):
                 for tri in shapely.constrained_delaunay_triangles(local).geoms:
                     pts=list(orient(tri,-1).exterior.coords)[:3]
                     surface(None,[(x,top,z) for x,z in pts],None,(116,110,104),0,[0,1,2])
-        key="osm3d-"+identity.replace("/","-");mesh=np.concatenate(pieces).astype("float32")
-        vertices,indices=np.unique(mesh,axis=0,return_inverse=True)
-        np.savez_compressed(directory/(key+".npz"),stone_v=vertices,stone_i=indices.astype("int32").ravel())
+            if roof_kind(tags):
+                roof_components.append(roof_component(ref,t,local,bottom,eave,top,"mapped height and roof rise","mapped 3D reconstruction"))
+            stages[ref]=(local,bottom,eave)
+        def dial_surface(_,coords,uv,color,mode,indices):
+            dials.append(vertex_rows(coords,color,indices))
+        clocks=clock_faces(identity,stages,dial_surface)
+        key="osm3d-"+identity.replace("/","-")
+        asset={}
+        for layer,faces in (("stone",pieces),("clock",dials)):
+            if faces:
+                vertices,indices=np.unique(np.concatenate(faces).astype("float32"),axis=0,return_inverse=True)
+                asset[layer+"_v"]=vertices
+                asset[layer+"_i"]=indices.astype("int32").ravel()
+        np.savez_compressed(directory/(key+".npz"),**asset)
         url="https://www.openstreetmap.org/"+identity
         out.append(dict(id=key,name=tags["name"],identity=identity,longitude=center.x,latitude=center.y,
                         footprint=list(site.exterior.coords),radius=0,altitude=0,modelSource=url,mapSource=url,
                         references=[url],parts=[p[2] for p in selected],license="OpenStreetMap contributors, ODbL 1.0",
                         status="mapped 3D reconstruction",verification="Measured mapped volumes. Facades, ornament and photographic resemblance need review."))
+        if roof_components:out[-1]["roofComponents"]=roof_components
+        if clocks:out[-1]["clockFaces"]=clocks
         occupied[identity]=site
     return out

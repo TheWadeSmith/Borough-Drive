@@ -18,12 +18,16 @@ using UnityEngine.Rendering;
     }
 }
 [Serializable] public class DistrictGround : HeightGrid {
-    public HeightGrid regional;
+    public HeightGrid regional,local;
     public float Height(float east,float north){
-        float local=Sample(east,north);
-        if(regional?.values==null||regional.values.Length==0)return local;
+        if(local?.values!=null&&local.step==1&&local.cols>=2&&local.rows>=2&&
+           local.values.LongLength==(long)local.cols*local.rows&&
+           east>local.x&&east<(float)local.x+local.cols-1&&north>local.z&&north<(float)local.z+local.rows-1)
+            return local.Sample(east,north);
+        float height=Sample(east,north);
+        if(regional?.values==null||regional.values.Length==0)return height;
         float gap=Mathf.Max(Mathf.Max(x-east,east-(x+(cols-1)*step)),Mathf.Max(z-north,north-(z+(rows-1)*step)));
-        return gap<=0?local:Mathf.Lerp(local,regional.Sample(east,north),gap/60);
+        return gap<=0?height:Mathf.Lerp(height,regional.Sample(east,north),gap/60);
     }
 }
 [Serializable] public class DistrictPlace {public string osm,name,address,icon;public float x,z;}
@@ -66,7 +70,7 @@ using UnityEngine.Rendering;
         return setting;
     }
 }
-[Serializable] public class DistrictData {public string furnitureTraffic;public string parkingLayout;public CareerStreets.Building[] buildings;public StreetscapeSetting streetscape;public string drivingSide;public CrossingApproaches.Crossing[] curbCrossings;public DistrictLandmark[] landmarks;public bool landmarkWater;public float landmarkWaterY;public ModernCityPlacement[] modernCity,londonRoofs;public GaiaLandCover gaiaTerrain;public string groundBlend,roadCells;public int roadCols,roadRows;public TownExtent town;[NonSerialized] public DistrictBoundary Boundary;public bool HasTown=>town?.pages!=null&&!string.IsNullOrEmpty(town.name);public float WorldX=>HasTown?town.halfX:halfX;public float WorldZ=>HasTown?town.halfZ:halfZ;public float halfX,halfZ;public string spawnStreet;public float[] spawn,guestSpawn;public StreetLine[] roads;public StreetSign[] signs;public Vector2[] lamps;public RampSite[] ramps;public DistrictGround ground;public DistrictPlace[] places,parks,treeLocations;public StreetObject[] streetObjects,parkStops;public ParkCircuit[] parkCircuits;public ParkFacility[] parkFacilities;public ShopSign[] shopSigns,shopBlades,plaques,civicSigns,facadePhotos;}
+[Serializable] public class DistrictData {public string furnitureTraffic;public string parkingLayout;public CareerStreets.Building[] buildings;public StreetscapeSetting streetscape;public string drivingSide;public CrossingApproaches.Crossing[] curbCrossings;public DistrictLandmark[] landmarks;public bool landmarkWater;public float landmarkWaterY;public ModernCityPlacement[] modernCity,londonRoofs;public bool temperateGrassFinish;public GaiaLandCover gaiaTerrain;public string groundBlend,roadCells;public int roadCols,roadRows;public TownExtent town;[NonSerialized] public DistrictBoundary Boundary;public bool HasTown=>town?.pages!=null&&!string.IsNullOrEmpty(town.name);public float WorldX=>HasTown?town.halfX:halfX;public float WorldZ=>HasTown?town.halfZ:halfZ;public float halfX,halfZ;public string spawnStreet;public float[] spawn,guestSpawn;public StreetLine[] roads;public StreetSign[] signs;public Vector2[] lamps;public RampSite[] ramps;public DistrictGround ground;public DistrictPlace[] places,parks,treeLocations;public StreetObject[] streetObjects,parkStops;public ParkCircuit[] parkCircuits;public ParkFacility[] parkFacilities;public ShopSign[] shopSigns,shopBlades,plaques,civicSigns,facadePhotos;}
 
 public class DistrictSession : MonoBehaviour
 {
@@ -87,6 +91,7 @@ public class DistrictSession : MonoBehaviour
     DriveHud hud;
     public Camera lens;
     public DriveGraphics GraphicsOptions {get;private set;}
+    internal bool SuperImpactAllowed=>Ready&&GetComponent<DriverCareer>()?.CheatsLocked!=true;
     public DriveExtras Extras {get;private set;}
     public DriveLink Link {get;private set;}
     public PedestrianCrowd Crowd {get;private set;}
@@ -281,7 +286,7 @@ public class DistrictSession : MonoBehaviour
         treeWells.AddComponent<PavementTreeWells>().Build(Map,streetSurface);
         districtRoot.AddComponent<FrontagePlanting>().Build(this,streetSurface);
         if(!Car)Car=new GameObject("Player vehicle").AddComponent<DriveCar>();
-        Car.Feel=Feel;Car.Body.isKinematic=false;
+        Car.Session=this;Car.Feel=Feel;Car.Body.isKinematic=false;
         Vector3 start=new Vector3(Map.spawn[0],Map.ground.Height(Map.spawn[0],Map.spawn[1])+.22f,Map.spawn[1]);var direction=Quaternion.Euler(0,Map.spawn[2],0);
         Physics.SyncTransforms();
         if(!Car.SetSpawn(start,direction,Map,Link&&Link.IsGuest)){

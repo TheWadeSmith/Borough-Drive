@@ -1,6 +1,28 @@
 {
   "entries": [
     {
+      "version": "1.23.41",
+      "title": "City buildings, roads and traffic",
+      "notes": [
+        "Open Pause → World → Create new map to build while driving. Create Area’s Cache settings can clear downloaded sources and temporary build data while keeping saved maps.",
+        "In Create Area, drag a rectangle’s corners or sides to change the area range that gets generated. Controller players can use Resize area.",
+        "Fixed a Create Area failure at 80% when calculating tree clearance around a sharply bent footbridge.",
+        "Create Area builds open parking garages, recognizes mapped church roof parts and gives supported humpback footbridges a walkable crest.",
+        "Fuel stations keep their pump aisles clear. Surveyed driveways meet through streets at road level.",
+        "Grass sports pitches blend into nearby turf, picnic tables have separate boards and benches, and mapped chain-link fences have breakaway spans.",
+        "In Maryland, Create Area can use state aerial photography to trace mapped pavement and sample residential roof colours. Survey checks selected roofs and surface lots at higher resolution.",
+        "Create Area uses Mapillary street photos when configured and reports which views match building fronts. Other photo sources remain available if a provider times out.",
+        "Building Photos lets you link multiple views to one address, select the wall in each photo and see which views the render used.",
+        "Sidewalks use mapped pavement finishes, including the documented red brick on East Third Street in Frederick.",
+        "Larger road networks support more moving traffic, and speed-limit posts can break away in a collision.",
+        "Parked cars can occupy mapped parallel parking along public streets even when nearby lots are full.",
+        "In Sandbox, turn on Super Impact under Pause → Vehicle to send cars flying with hard hits.",
+        "Occupied buildings can gain street-facing windows and supported entrances in the detailed area and across Whole City maps.",
+        "Create Area uses healthier grass in supported eastern U.S. yards and parks while preserving mapped paths and paved surfaces.",
+        "Shopping centers, schools, warehouses and storage buildings use exterior details fitted to their mapped use and footprint."
+      ]
+    },
+    {
       "version": "1.23.40",
       "title": "Smoother pavement lighting",
       "notes": [

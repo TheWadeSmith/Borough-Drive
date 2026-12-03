@@ -5,7 +5,7 @@ import random
 import re
 import numpy as np
 from shapely.geometry import Point, LineString
-from carriageways import surface_level, travel_direction
+from carriageways import ambient_lane_offset, lane_offset, surface_level, travel_direction
 from street_markings import unpainted_surface
 from street_infrastructure import posted_speed_tag
 
@@ -175,11 +175,11 @@ def bake(query,ways,nodes,play,roads,controls,left_hand=False,restrictions=None,
         if t.get("highway")=="service" and (not public_services or t.get("service","") not in ("","alley","parking_aisle") or t.get("access:conditional") or t.get("motor_vehicle:conditional")):continue
         refs=ways[key][1];one=t.get("oneway","yes" if t.get("junction") in ("roundabout","circular") else "").lower()
         if one=="true":one="yes"
+        if one=="reverse":one="-1"
         for a,b in zip(refs,refs[1:]):
             if a not in nodes or b not in nodes or math.dist(nodes[a],nodes[b])<.03:continue
             if not play.covers(Point(nodes[a])) or not play.covers(Point(nodes[b])):continue
-            offset=min(2.45,width*.23) if one not in ("yes","1","-1") or lanes>1 else 0
-            if left_hand:offset=-offset
+            offset=ambient_lane_offset(width,lanes,one in ("yes","1","-1"),left_hand)
             if one!="-1":graph[a][b]=offset;edgeways[a,b]=key
             if one not in ("yes","1"):graph[b][a]=offset;edgeways[b,a]=key
             if place_nodes is not None:
@@ -284,6 +284,28 @@ def line_parts(geometry):
             yield from line_parts(part)
 
 
+def _link_sides(main, links, *, merging=False):
+    """Travel-relative sides of directed ramps at the shared junction."""
+    dx, dz = np.subtract(main[3], main[2])
+    sides = set()
+    for link in links:
+        x, z = np.subtract(link[3], link[2])
+        side = (x*dz - z*dx) * (-1 if merging else 1)
+        # A tangent or opposing arm does not identify a lane taper side.
+        if x*dx + z*dz > 0 and abs(side) > .035 * math.hypot(dx, dz) * math.hypot(x, z):
+            sides.add(1 if side > 0 else -1)
+    return sides
+
+
+def _portal_exit_lane_count(turns, side):
+    name = "right" if side > 0 else "left"
+    allowed = {name, "slight_"+name, "sharp_"+name}
+    for index, turn in enumerate(reversed(turns) if side > 0 else turns):
+        if not set(turn.split(";")) <= allowed:
+            return index
+    return len(turns)
+
+
 def open_motorways(query, ways, nodes, play, roads, height, left_hand=False, restrictions=None, limit=48, *, controls=()):
     """Connect true outer-boundary portals through directed, shared OSM junctions."""
     from shapely import prepare
@@ -300,6 +322,9 @@ def open_motorways(query, ways, nodes, play, roads, height, left_hand=False, res
     prepare(play)
     prepare(drivable)
     edges = defaultdict(list)
+    incoming = defaultdict(list)
+    outgoing_links = defaultdict(list)
+    layout = {}
     entries = []
     exits = set()
 
@@ -321,6 +346,8 @@ def open_motorways(query, ways, nodes, play, roads, height, left_hand=False, res
         direction = travel_direction(tags)
         if direction == 0 and tags.get("highway") == "motorway" and not tags.get("oneway"):
             direction = 1
+        layout[key] = (width, lanes, bool(direction))
+        link = tags["highway"].endswith("_link") and bool(direction)
         refs = ways[key][1]
         for i, (a,b) in enumerate(zip(refs, refs[1:])):
             if a not in nodes or b not in nodes or math.dist(nodes[a], nodes[b]) < .03:
@@ -343,9 +370,11 @@ def open_motorways(query, ways, nodes, play, roads, height, left_hand=False, res
                 after = (b in edge_nodes or not play.covers(Point(nodes[b]))) and outer.distance(Point(pb)) < .05
                 for sign in (1,-1) if direction == 0 else (direction,):
                     u,v,origin,dest,enter,leave = (start,end,pa,pb,before,after) if sign == 1 else (end,start,pb,pa,after,before)
-                    offset = min(2.45,width*.23) if direction==0 or lanes>1 else 0
-                    edge=(u,v,origin,dest,key,sign,offset*(-1 if left_hand else 1))
+                    edge=(u,v,origin,dest,key,sign)
                     edges[u].append(edge)
+                    incoming[v].append(edge)
+                    if link:
+                        outgoing_links[u].append(edge)
                     if enter: entries.append(edge)
                     if leave: exits.add((u,v,key))
 
@@ -380,34 +409,115 @@ def open_motorways(query, ways, nodes, play, roads, height, left_hand=False, res
                     return False
         return True
 
+    curb = -1 if left_hand else 1
+    prefer_lane = max if curb > 0 else min
+    lane_sets = {key: frozenset(range(count if one_way else 1))
+                 for key, (_,count,one_way) in layout.items()}
+
+    def known_link(edge):
+        key = edge[4]
+        return layout[key][2] and ways[key][0]["highway"].endswith("_link")
+
+    def mainline(edge):
+        return layout[edge[4]][2] and not known_link(edge)
+
+    def turn_lanes(edge):
+        key = edge[4]
+        tags = ways[key][0]
+        direction = "forward" if edge[5] == 1 else "backward"
+        turns = tags.get("turn:lanes:"+direction, tags.get("turn:lanes", "")).split("|")
+        return turns if len(turns) == layout[key][1] else ()
+
+    def lane_join(a, b, available):
+        """Propagate feasible lane ranks and retain the inverse for route emission."""
+        if a[4:] == b[4:] and (a[1] not in outgoing_links or not mainline(a)):
+            return available, 0, None
+        old, new = len(lane_sets[a[4]]), len(lane_sets[b[4]])
+        if mainline(a) and mainline(b):
+            branches = _link_sides(b, outgoing_links.get(a[1], ()))
+            turns = turn_lanes(a) if branches or old > new else ()
+            low = _portal_exit_lane_count(turns, -1) if -1 in branches else 0
+            high = old - (_portal_exit_lane_count(turns, 1) if 1 in branches else 0)
+            sides = branches
+            if old < new:
+                ramps = (edge for edge in incoming.get(a[1], ()) if known_link(edge))
+                sides = _link_sides(a, ramps, merging=True)
+            elif old > new and turns:
+                if turns[-1] == "merge_to_left":
+                    sides = {1}
+                elif turns[0] == "merge_to_right":
+                    sides = {-1}
+            # A right-side taper preserves lane numbers counted from the left.
+            # If no side is evidenced, preserve distance in lanes from the curb.
+            side = next(iter(sides)) if len(sides) == 1 else -curb
+            shift = new-old if side < 0 else 0
+            return frozenset(lane+shift for lane in available if low <= lane < high
+                             and 0 <= lane+shift < new), shift, None
+
+        # A verified ramp must use the adjacent lane bands on both ends.
+        # If the route would later require a lane change, the search can still
+        # consider another portal or a different approach with viable lanes.
+        arrivals = lane_sets[b[4]]
+        if mainline(a) and known_link(b):
+            sides = _link_sides(a, (b,))
+            if sides:
+                side = next(iter(sides))
+                reserved = max(1, _portal_exit_lane_count(turn_lanes(a), side))
+                first = old-reserved if side > 0 else 0
+                available = frozenset(lane for lane in available if first <= lane < first+reserved)
+                if reserved == new:
+                    return frozenset(lane-first for lane in available), -first, None
+        elif known_link(a) and mainline(b):
+            through = [edge for edge in incoming.get(b[0], ()) if mainline(edge)]
+            main = through[0] if len(through) == 1 else b
+            added = max(1, new-len(lane_sets[main[4]]))
+            sides = _link_sides(main, (a,), merging=True)
+            if sides:
+                first = new-added if 1 in sides else 0
+                if added == old:
+                    return frozenset(lane+first for lane in available), first, None
+                arrivals = frozenset(range(first,first+added))
+        return (arrivals, 0, prefer_lane(available)) if available else (frozenset(), 0, None)
+
     def find_path(entry):
-        queue=deque([(entry,)])
-        visited={(entry[0],entry[1],entry[4])}
+        initial = lane_sets[entry[4]]
+        queue = deque([(((entry, 0, None),), initial)])
+        visited = {(entry[:2], entry[4], initial)}
         while queue and len(visited) < 25000:
-            path=queue.popleft()
-            edge=path[-1]
+            path, available = queue.popleft()
+            edge = path[-1][0]
             if (edge[0],edge[1],edge[4]) in exits:
-                yield path
+                lane = prefer_lane(available)
+                offsets = []
+                for span, shift, prior_lane in reversed(path):
+                    width, count, one_way = layout[span[4]]
+                    offset = lane_offset(width, count, lane+.5) if one_way else curb*min(2.45,width*.23)
+                    offsets.append(offset)
+                    lane = lane-shift if prior_lane is None else prior_lane
+                yield [span for span,_,_ in path], offsets[::-1]
                 continue
             for following in edges.get(edge[1],()):
-                key=(following[0],following[1],following[4])
-                if key in visited or not can_turn(edge,following):
+                if not can_turn(edge,following):
+                    continue
+                arrival, shift, prior_lane = lane_join(edge, following, available)
+                key = (following[:2], following[4], arrival)
+                if not arrival or key in visited:
                     continue
                 visited.add(key)
-                queue.append(path+(following,))
+                queue.append((path+((following, shift, prior_lane),), arrival))
 
     routes=[]
     used=set()
     for entry in entries:
-        for path in find_path(entry):
+        for path, offsets in find_path(entry):
             key=(entry[0],path[-1][1])
             if key in used:
                 continue
             pieces=[]
-            for i,edge in enumerate(path):
+            for i,(edge,offset) in enumerate(zip(path,offsets)):
                 a,b=np.array(edge[2]),np.array(edge[3])
                 vector=b-a;length=np.linalg.norm(vector);vector/=length
-                lateral=np.array([vector[1],-vector[0]])*edge[6]
+                lateral=np.array([vector[1],-vector[0]])*offset
                 trim=min(4.6,length*.32)
                 pieces.append((a+lateral+(trim*vector if pieces else -10*vector),
                     b+lateral-(trim*vector if i+1<len(path) else -10*vector),vector))

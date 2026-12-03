@@ -6,8 +6,8 @@ import math
 
 import numpy as np
 from shapely import get_coordinates, union_all
-from shapely.geometry import Point, Polygon
-from shapely.ops import substring
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import split, substring
 from shapely.strtree import STRtree
 
 from carriageways import MOTORWAYS, ROAD_TYPES
@@ -97,6 +97,88 @@ class Profile:
     def packed(self):
         return [[round(x,5),round(z,5),round(h,4)]
                 for d,h in self.anchors.items() for x,z in self.line.interpolate(d).coords]
+
+
+class StationCuts:
+    """Embed solved vertical breaks in both faces of a straight road slab."""
+    def __init__(self, line, footprint, profile=None, core=()):
+        self.tree = None
+        coords = np.asarray(line.coords)
+        axis = coords[-1] - coords[0]
+        length = np.linalg.norm(axis)
+        if length < .01:
+            return
+        along = axis / length
+        normal = np.array((-along[1], along[0]))
+        # Perpendicular stations describe the height field only on a straight
+        # axis. On bends the nearest-axis projection can switch within a lane.
+        local = coords - coords[0]
+        if np.max(np.abs(local @ normal)) > .01 or np.any(np.diff(local @ along) <= 0):
+            return
+
+        def breaks(stations, heights):
+            if len(stations) < 2:
+                return []
+            # Packed core XY stations may round together. Such a point adds no
+            # representable face and must not be used as a divisor.
+            runs = np.diff(stations)
+            grade = np.divide(np.diff(heights), runs, out=np.zeros(len(runs)), where=runs>1e-5)
+            # The profile clamps outside its first and last station. Include
+            # those grade changes where the actual pavement overhangs the axis.
+            return stations[np.abs(np.diff(np.r_[0.,grade,0.]))>1e-4]
+
+        stations = []
+        if profile is not None:
+            stations.extend(breaks(profile.positions, profile.values))
+        if core:
+            recorded = np.asarray(core)
+            distances = (recorded[:,:2] - coords[0]) @ along
+            order = np.argsort(distances)
+            stations.extend(breaks(distances[order], recorded[order,2]))
+        paved = get_coordinates(footprint) - coords[0]
+        if not len(paved):
+            return
+        transverse = paved @ normal
+        start, end = np.min(transverse)-1., np.max(transverse)+1.
+        longitudinal = paved @ along
+        low, high = np.min(longitudinal), np.max(longitudinal)
+        cuts = []
+        for d in sorted({round(d, 4) for d in stations if low+.0001 < d < high-.0001}):
+            point = np.asarray(line.interpolate(max(0.,d)).coords[0])
+            cuts.append(LineString((point+normal*start, point+normal*end)))
+        if cuts:
+            self.tree = STRtree(cuts)
+
+    def surface(self, polygon):
+        if self.tree is None:
+            return (polygon,)
+        pieces = [polygon]
+        for i in sorted(self.tree.query(polygon, predicate="crosses")):
+            blade = self.tree.geometries[i]
+            divided = []
+            for piece in pieces:
+                if not blade.crosses(piece):
+                    divided.append(piece)
+                    continue
+                divided.extend(split(piece, blade).geoms)
+            pieces = divided
+        return pieces
+
+    def edge(self, line):
+        if self.tree is None:
+            return (line,)
+        stations = {0., line.length}
+        for i in self.tree.query(line, predicate="crosses"):
+            hit = line.intersection(self.tree.geometries[i])
+            for p in getattr(hit, "geoms", (hit,)):
+                if p.geom_type == "Point":
+                    station = round(line.project(p),7)
+                    if .0001 < station < line.length-.0001:
+                        stations.add(station)
+        d = sorted(stations)
+        # Substring by station avoids exact point-on-line predicates on a
+        # floating-point intersection, which can leave the edge unsplit.
+        return tuple(substring(line,a,b) for a,b in zip(d,d[1:]))
 
 
 def _stations(road, knots):

@@ -6,9 +6,9 @@ window rows with masonry evidence in separate piers qualify for this path.
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import gzip
-import html
 import json
 import math
+import os
 import re
 from urllib.parse import urlencode, urlsplit
 
@@ -18,18 +18,15 @@ from shapely.geometry import Point
 from shapely.strtree import STRtree
 
 from area_downloads import cache_entry, cached, fetch, save_cache, ServiceError
+from commons_address_photos import camera_location, clean, discover_references, known_url
 from facade_records import address_key
-
-
-def plain(text):
-    return html.unescape(re.sub('<[^>]+>', '', text)).strip()
 
 
 def download(url, cap, revision=""):
     if urlsplit(url).hostname not in ('commons.wikimedia.org', 'thumb.wikimedia.org', 'upload.wikimedia.org'):
         return None
     path = cache_entry(url+"|"+revision if revision else url)
-    prior = cached(path, 14)
+    prior = cached(path, 14, max_bytes=cap)
     if prior:
         return prior[0]
     try:
@@ -40,9 +37,12 @@ def download(url, cap, revision=""):
     return data
 
 
-def discover(folder, city, request, origin, scale, buildings, roads, survey, signs=()):
+def discover(folder, city, request, origin, scale, buildings, roads, survey, signs=(), *, report=None):
     town = (request.get('municipality') or request.get('region', '').split(',')[0]).strip()
-    if not town or request.get('localPhotosOnly'):
+    local = request.get('localPhotosOnly') or os.environ.get('BOROUGH_PHOTO_SOURCES') == 'local'
+    if not town or local:
+        if report is not None:
+            report.update(status='local only' if local else 'missing locality', references=[], previewsDecoded=0)
         return {}
     road_names = {address_key('', t['name']).strip(): t['name'] for _, t, _, _, _ in roads if t.get('name')}
     owners = defaultdict(set)
@@ -70,7 +70,8 @@ def discover(folder, city, request, origin, scale, buildings, roads, survey, sig
         name = road_names[street]
         params = dict(action='query',generator='search',gsrnamespace=6,gsrlimit=35,
                       gsrsearch='"'+name.rsplit(' ',1)[0]+'" '+request.get('region',town).replace(',', ' '),
-                      prop='imageinfo',iiprop='extmetadata|url|sha1',iiurlwidth=1280,format='json')
+                      prop='imageinfo|revisions',rvprop='content',rvslots='main',
+                      iiprop='extmetadata|url|sha1',iiurlwidth=1280,format='json')
         raw = download('https://commons.wikimedia.org/w/api.php?'+urlencode(params), 2_500_000)
         try:
             pages = json.loads(raw or b'{}').get('query',{}).get('pages',{}).values()
@@ -78,16 +79,21 @@ def discover(folder, city, request, origin, scale, buildings, roads, survey, sig
             return []
         hits = []
         for page in pages:
-            info = (page.get('imageinfo') or [{}])[0]
+            if not isinstance(page, dict) or not isinstance(page.get('imageinfo'), list) or not page['imageinfo']:
+                continue
+            info = page['imageinfo'][0]
+            if not isinstance(info, dict) or not isinstance(info.get('extmetadata'),dict):
+                continue
             meta = info.get('extmetadata',{})
             def field(key):
-                return plain(meta.get(key,{}).get('value',''))
+                item=meta.get(key)
+                return clean(item.get('value')) if isinstance(item,dict) else ''
             desc = field('ImageDescription')
             match = re.match(r'^([0-9]+[A-Za-z]?)\s+([^,]+),\s*([^,]+),', desc)
             if not match or match[3].casefold()!=town.casefold() or address_key('',match[2]).strip()!=street:
                 continue
             number = match[1]
-            title = page.get('title','').removeprefix('File:')
+            title = clean(page.get('title')).removeprefix('File:')
             title_address = address_key('', re.split(r'\s+'+re.escape(town)+r'\b',title,flags=re.I)[0]).strip()
             address = address_key(number, match[2])
             if title_address != address or len(owners.get(address,()))!=1 or re.search(r'\b(interior|rear|backyard|side view)\b',desc+' '+title,re.I):
@@ -95,11 +101,11 @@ def discover(folder, city, request, origin, scale, buildings, roads, survey, sig
             license = field('LicenseShortName')
             if license not in ('CC BY-SA 4.0','CC BY 4.0','CC0','Public domain') or not field('DateTimeOriginal'):
                 continue
-            try:
-                cam = [(float(field('GPSLongitude'))-origin[0])*scale[0],(float(field('GPSLatitude'))-origin[1])*scale[1]]
-            except ValueError:
+            if license.startswith('CC BY') and not field('Artist'):
                 continue
-            if info.get('thumburl'):
+            position = camera_location(page)
+            cam = [(position[0]-origin[0])*scale[0],(position[1]-origin[1])*scale[1]] if position else None
+            if known_url(info.get('thumburl'),{'thumb.wikimedia.org','upload.wikimedia.org'}) and known_url(info.get('descriptionurl'),{'commons.wikimedia.org'}):
                 hits.append((next(iter(owners[address])),dict(address=address,street=name,page=info['descriptionurl'],
                             date=field('DateTimeOriginal'),author=field('Artist'),license=license,
                             revision=info.get('sha1',''),licenseURL=field('LicenseUrl'),image=info['thumburl'],camera=cam)))
@@ -107,10 +113,31 @@ def discover(folder, city, request, origin, scale, buildings, roads, survey, sig
 
     out = defaultdict(list)
     with ThreadPoolExecutor(max_workers=2) as pool:
+        spatial = None
+        if report is not None and not request.get('quickBuild'):
+            spatial = pool.submit(discover_references, request, origin, town, owners, download)
         for hits in pool.map(search, sorted(frequency,key=lambda s:(-frequency[s],s))[:4]):
             for key,obs in hits:
                 out[key].append(obs)
-    return resolve_lettering(out, signs, owners, road_names)
+        if spatial is not None:
+            report.update(spatial.result())
+        elif report is not None:
+            report.update(status='quick build', references=[], previewsDecoded=0)
+    candidates={key:[obs for obs in refs if obs['camera']] for key,refs in out.items()}
+    resolved=resolve_lettering(candidates, signs, owners, road_names)
+    if report is not None:
+        registered={obs['page']:(key,obs) for key,items in resolved.items() for obs in items}
+        rows=[]
+        for caption_key,items in out.items():
+            for original in items:
+                fit=registered.get(original['page'])
+                key,obs=fit if fit else (caption_key,original)
+                rows.append(dict(building=str(key),address=obs['address'],captionAddress=original['address'],
+                    page=obs['page'],author=obs['author'],license=obs['license'],licenseURL=obs['licenseURL'],
+                    catalogueDate=obs['date'],preview=obs['image'],revision=obs['revision'],
+                    registration=obs.get('registration','candidate camera') if fit else 'unverified caption'))
+        report['streetSearchReferences']=rows
+    return resolved
 
 
 def signed_front(sign, camera):
@@ -188,6 +215,9 @@ def resolve_lettering(captions, signs, owners, road_names):
                     result[key].append(dict(obs,captionAddress=obs['address'],address=address,
                                        matchedBusiness=name,recognizedWords=words,registration='street-facing camera, visible business lettering and unique mapped tenant address'))
                     continue
+                # Camera points toward a different signed property. Leave the
+                # caption in discovery history until the actual tenant is known.
+                continue
             result[caption_key].append(obs)
     return result
 
@@ -226,6 +256,10 @@ def window_rows(gray):
 
 def measure(image, span):
     pixels=cv2.imdecode(np.frombuffer(image,np.uint8),cv2.IMREAD_COLOR)
+    return _measure_pixels(pixels, span)
+
+
+def _measure_pixels(pixels, span):
     if pixels is None or pixels.shape[1]<800:
         return None
     h,w=pixels.shape[:2]
@@ -272,15 +306,75 @@ def measure(image, span):
                 pixelWidth=1280,confidence='moderate; one address-captioned frontal view and independent masonry record',
                 inferred='wall margins, absolute window heights, recess depth and painted surface response')
 
-def apply(candidates, edge, street_lines, wall_record, upper, group, face):
-    from shapely.geometry import LineString, box
+def supports_wall(wall_record, upper):
+    from facade_records import surface
+    return surface(wall_record.get("wall",""))=="brick" and upper>=6.7
+
+
+def measure_local(image, span):
+    return _measure_pixels(cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR), span)
+
+
+def window_bounds(fit, span, upper):
+    # Preserve the independently surveyed eave and the existing shop level.
+    # Margins are inferred from the bay pitch and gaps between storeys.
+    rows=fit['rows']
+    gap=float(np.median([b[1]-a[1]-a[3] for a,b in zip(*rows)]))
+    y0=min(v[1] for v in rows[0])-.85*gap
+    y1=max(v[1]+v[3] for v in rows[1])+.29*gap
+    def height(y):return upper-(upper-3.68)*(y-y0)/(y1-y0)
+    openings=[]
+    axes=np.array([[x+w*.5 for x,y,w,h in row] for row in rows])
+    shared_axes=np.median(axes,axis=0)
+    for row in rows:
+        widths=np.array([v[2] for v in row])
+        heights=np.array([v[3] for v in row])
+        tops=np.array([v[1] for v in row])
+        for i,(x,y,w,h) in enumerate(row):
+            center=x+w*.5
+            if np.ptp(axes[:,i])<.075*np.median(widths):center=shared_axes[i]
+            if np.ptp(widths)<.09*np.median(widths):w=float(np.median(widths))
+            if np.ptp(heights)<.09*np.median(heights):h=float(np.median(heights))
+            if np.ptp(tops)<.06*np.median(heights):y=float(np.median(tops))
+            x=center-w*.5
+            l=(x-fit['left'])*span/(fit['right']-fit['left'])
+            r=l+w*span/(fit['right']-fit['left'])
+            openings.append((l,height(y+h),r,height(y)))
+    return openings if all(r-l>=.40 and hi-lo>=.65 for l,lo,r,hi in openings) else None
+
+
+def emit_front(obs, fit, edge, wall_record, upper, openings, group, face):
+    from shapely.geometry import box
     from shapely.ops import unary_union
     from measured_elevation import Front
-    from facade_records import surface
 
-    if surface(wall_record.get('wall',''))!='brick' or upper<6.7 or not candidates:
-        return None
-    if len({item["address"] for item in candidates})!=1:
+    span=math.dist(*edge)
+    front=Front(edge,group,face)
+    key='paintedbrick'+bytes(fit['paint']).hex()
+    brick=front.finish(key)
+    # 24 courses per 1.92 metre tile.
+    def scaled(g,pts,uv,*args):
+        return face(g,pts,[(u*.08/fit['courseM'],v*.08/fit['courseM']) for u,v in uv],*args)
+    brick.emit=scaled
+    field=box(0,3.68,span,upper).difference(unary_union([box(*bounds) for bounds in openings]))
+    brick.fill(field,.135,(255,255,255))
+    trim=tuple(max(0,c-22) for c in fit['paint'])
+    for l,lo,r,hi in openings:
+        for start,end in [((l,lo),(l,hi)),((r,hi),(r,lo)),((l,hi),(r,hi))]:
+            brick.face([(*start,.135),(*start,.032),(*end,.032),(*end,.135)],(255,255,255),0)
+        front.pane(l,r,lo,hi,.023,(62,78,79))
+        front.shelf(l-.05,r+.05,lo-.05,lo+.02,.185,.032,trim)
+        for x in (l,r-.035):front.pane(x,x+.035,lo,hi,.041,trim)
+        front.pane(l,r,(lo+hi)*.5-.021,(lo+hi)*.5+.021,.043,trim)
+    return dict(**obs,**fit,edge=edge,assessment=wall_record.get('source'),assessmentWall=wall_record['wall'],
+                material=key,windowBoundsM=[[round(v,3) for v in bounds] for bounds in openings],renderedWindows=len(openings),scope='upper street face only',
+                measured='separate aligned dark openings and repeating bed joints across masonry piers')
+
+
+def apply(candidates, edge, street_lines, wall_record, upper, group, face):
+    from shapely.geometry import LineString
+
+    if not supports_wall(wall_record, upper) or len({obs["address"] for obs in candidates})!=1:
         return None
     axis=LineString(edge)
     span=axis.length
@@ -297,8 +391,7 @@ def apply(candidates, edge, street_lines, wall_record, upper, group, face):
                    (lambda p:(p.x-mid.x)*nx+(p.y-mid.y)*nz>.82*line.distance(mid))(line.interpolate(line.project(mid)))
                    for name,line in street_lines):
             continue
-        # Cache resolved measurements including negative results. Physical scale
-        # and image revision are part of the key. Refresh with the raw imagery.
+        # Scope online cached measurements to the image revision and wall span.
         path=cache_entry('captioned-brick-v1|'+obs['image']+'|'+obs['revision']+'|'+format(span,'.4f'))
         prior=cached(path, 7)
         if prior:
@@ -308,50 +401,6 @@ def apply(candidates, edge, street_lines, wall_record, upper, group, face):
             if not raw:continue
             fit=measure(raw,span)
             save_cache(path,json.dumps(fit).encode(),{'source':obs['page']})
-        if not fit:continue
-        # Preserve the independently surveyed eave and the existing shop level.
-        # Margins are inferred from the bay pitch and gaps between storeys.
-        rows=fit['rows']
-        gap=float(np.median([b[1]-a[1]-a[3] for a,b in zip(*rows)]))
-        y0=min(v[1] for v in rows[0])-.85*gap
-        y1=max(v[1]+v[3] for v in rows[1])+.29*gap
-        def height(y):return upper-(upper-3.68)*(y-y0)/(y1-y0)
-        openings=[]
-        axes=np.array([[x+w*.5 for x,y,w,h in row] for row in rows])
-        shared_axes=np.median(axes,axis=0)
-        for row in rows:
-            widths=np.array([v[2] for v in row])
-            heights=np.array([v[3] for v in row])
-            tops=np.array([v[1] for v in row])
-            for i,(x,y,w,h) in enumerate(row):
-                center=x+w*.5
-                if np.ptp(axes[:,i])<.075*np.median(widths):center=shared_axes[i]
-                if np.ptp(widths)<.09*np.median(widths):w=float(np.median(widths))
-                if np.ptp(heights)<.09*np.median(heights):h=float(np.median(heights))
-                if np.ptp(tops)<.06*np.median(heights):y=float(np.median(tops))
-                x=center-w*.5
-                l=(x-fit['left'])*span/(fit['right']-fit['left'])
-                r=l+w*span/(fit['right']-fit['left'])
-                openings.append((l,height(y+h),r,height(y)))
-        if any(r-l<.40 or hi-lo<.65 for l,lo,r,hi in openings):continue
-        front=Front(edge,group,face)
-        key='paintedbrick'+bytes(fit['paint']).hex()
-        brick=front.finish(key)
-        # 24 courses per 1.92 metre tile.
-        def scaled(g,pts,uv,*args):
-            return face(g,pts,[(u*.08/fit['courseM'],v*.08/fit['courseM']) for u,v in uv],*args)
-        brick.emit=scaled
-        field=box(0,3.68,span,upper).difference(unary_union([box(*bounds) for bounds in openings]))
-        brick.fill(field,.135,(255,255,255))
-        trim=tuple(max(0,c-22) for c in fit['paint'])
-        for l,lo,r,hi in openings:
-            for start,end in [((l,lo),(l,hi)),((r,hi),(r,lo)),((l,hi),(r,hi))]:
-                brick.face([(*start,.135),(*start,.032),(*end,.032),(*end,.135)],(255,255,255),0)
-            front.pane(l,r,lo,hi,.023,(62,78,79))
-            front.shelf(l-.05,r+.05,lo-.05,lo+.02,.185,.032,trim)
-            for x in (l,r-.035):front.pane(x,x+.035,lo,hi,.041,trim)
-            front.pane(l,r,(lo+hi)*.5-.021,(lo+hi)*.5+.021,.043,trim)
-        return dict(**obs,**fit,edge=edge,assessment=wall_record.get('source'),assessmentWall=wall_record['wall'],
-                    material=key,windowBoundsM=[[round(v,3) for v in bounds] for bounds in openings],renderedWindows=len(openings),scope='upper street face only',
-                    measured='separate aligned dark openings and repeating bed joints across masonry piers')
+        if fit and (openings:=window_bounds(fit,span,upper)):
+            return emit_front(obs,fit,edge,wall_record,upper,openings,group,face)
     return None

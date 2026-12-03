@@ -42,7 +42,7 @@ public sealed partial class StreetTraffic
     {
         if (slot < 0 || slot >= Count) return false;
         var car = cars[slot];
-        return car.body.gameObject.activeSelf && !car.parked.valid && !car.responding && !car.officerOutside &&
+        return car.Active && !car.parked.valid && !car.responding && !car.officerOutside &&
             !car.wantsOut && !car.wear.Burning && car.wear.Condition > 0 && ModelAt(slot) != 8;
     }
 

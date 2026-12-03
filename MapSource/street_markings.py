@@ -6,7 +6,7 @@ from itertools import accumulate
 from shapely import STRtree
 from shapely.geometry import LineString
 from shapely.ops import substring
-from carriageways import travel_direction
+from carriageways import lane_offset, travel_direction
 from street_infrastructure import us_edge_lines
 
 def _lines(geometry):
@@ -16,22 +16,26 @@ def _lines(geometry):
         for part in getattr(geometry,"geoms",()):
             yield from _lines(part)
 
-def dividers(ls,width,lanes,t,left_hand,junction_cut,surface_roads):
-    one=t.get("oneway") in ("yes","1","-1")
+def _legacy_dividers(width,lanes,t,left_hand):
+    one=bool(travel_direction(t))
     # Offset every divider by its actual share of the carriageway. Keep an
     # unsurveyed odd two-way layout free of invented opposing-lane assignments.
     offsets=[]
     if 2<=lanes<=10:
         if one:
-            offsets=[(width*(j/lanes-.5),True) for j in range(1,lanes)]
+            offsets=[(lane_offset(width,lanes,j),True) for j in range(1,lanes)]
         else:
             forward=t.get("lanes:forward","")
             backward=t.get("lanes:backward","")
             split=int(forward) if str(forward).isdigit() else lanes-int(backward) if str(backward).isdigit() else lanes//2 if lanes%2==0 else 0
             if 0<split<lanes:
                 if left_hand:split=lanes-split
-                offsets=[(width*(j/lanes-.5),j!=split) for j in range(1,lanes)]
-    for offset,dash in offsets:
+                offsets=[(lane_offset(width,lanes,j),j!=split) for j in range(1,lanes)]
+    return offsets
+
+
+def dividers(ls,width,lanes,t,left_hand,junction_cut,surface_roads):
+    for offset,dash in _legacy_dividers(width,lanes,t,left_hand):
         for seg in _lines(ls.offset_curve(offset) if abs(offset)>.01 else ls):
             for j in range(0,max(1,math.ceil(seg.length)),9 if dash else 100000):
                 stroke=substring(seg,j,min(seg.length,j+(3.2 if dash else 100000)))
@@ -125,7 +129,7 @@ def _us_dividers(width, lanes, tags, left_hand):
     index = 0
     for group_index, (sign, count) in enumerate(groups):
         if group_index:
-            offset = width * (index / lanes - .5)
+            offset = lane_offset(width, lanes, index)
             previous = groups[group_index-1][0]
             if 0 in (sign, previous):
                 # A two-way turn lane has the broken stripe on the inside.
@@ -141,7 +145,7 @@ def _us_dividers(width, lanes, tags, left_hand):
         for divider in range(1, count):
             lane_from_right = divider if sign == 1 else count-divider
             solid = _lane_change_barred(tags, sign, count, lane_from_right)
-            yield width * ((index+divider)/lanes-.5), "white", not solid
+            yield lane_offset(width, lanes, index+divider), "white", not solid
         index += count
 
 
@@ -149,6 +153,16 @@ def us_paint_allowed(tags):
     return (not unpainted_surface(tags) and tags.get("lane_markings") not in ("no", "none")
             and all(tags.get(k) not in ("no", "private") for k in ("access", "vehicle", "motor_vehicle", "motorcar"))
             and tags.get("service") not in ("parking_aisle", "driveway", "drive-through"))
+
+
+def painted_lane_divisions(width,lanes,tags,left_hand,*,us):
+    """Return lane boundaries without counting the two strokes of a paired stripe twice."""
+    if not us:
+        return tuple(offset for offset,_ in _legacy_dividers(width,lanes,tags,left_hand))
+    if not us_paint_allowed(tags):
+        return ()
+    return tuple(sorted({lane_offset(width,lanes,round((offset/width+.5)*lanes))
+                         for offset,_,_ in _us_dividers(width,lanes,tags,left_hand)}))
 
 
 def _dashes(stripe):

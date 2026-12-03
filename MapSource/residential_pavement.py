@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from shapely import affinity, make_valid
-from shapely.geometry import LineString, Polygon, shape
+from shapely.geometry import LineString, Polygon, box, shape
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
@@ -14,6 +14,11 @@ SERVICE = "https://fcgis.frederickcountymd.gov/server_pub/rest/services/Basemap/
 NAME = "county-pavement.geojson.gz"
 MATERIALS = {"CONCR": (5, "b6b3aa"), "BRICK": (11, "a87861"), "ASPH": (4, "555b60"),
              "GRAVL": (0, "a49b88"), "DIRT": (0, "988368"), "UNPVD": (0, "a09179")}
+
+# The west end of the north East Third Street walk is red brick in the
+# Maryland iMAP mosaic and KartaView photos 1733404825 and 1733404841.
+# Stay inside county sidewalk 146806 and the visible portion of the block.
+EAST_THIRD_BRICK = (-77.407175, 39.417620, -77.406854, 39.417710)
 
 
 def acquire(source, bounds):
@@ -54,6 +59,7 @@ class Pavement:
         self.records = []
         self.unspecified_parking = {}
         self.sidewalks = []
+        self.sidewalk_finishes = []
         self.ids = []
         self.groups = {}
         self.counts = {}
@@ -72,6 +78,14 @@ class Pavement:
                 self.counts[kind] = 1 + self.counts.get(kind, 0)
                 use={"DRIVE":"Driveway","SIDE":"Sidewalk","PARK":"Parking Lot"}.get(kind)
                 material_name={"CONCR":"Concrete","BRICK":"Brickpaver","ASPH":"Asphalt","GRAVL":"Gravel","DIRT":"Dirt"}.get(attr["Surface_Type"],"Unknown")
+                if kind=="SIDE" and attr["Surface_Type"]=="PAVED":
+                    material_name="Paved"
+                    if attr["OBJECTID"]==146806:
+                        bounds=box(*EAST_THIRD_BRICK)
+                        bounds=affinity.scale(affinity.translate(bounds,-origin[0],-origin[1]),*scale,origin=(0,0))
+                        brick=geom.intersection(bounds)
+                        if brick.area:
+                            self.sidewalk_finishes.append(("Brickpaver",brick,MATERIALS["BRICK"][1]))
                 if use:self.records.append((use,material_name,geom))
                 if kind=="PARK" and attr["Surface_Type"]=="PAVED":
                     self.unspecified_parking[str(attr["OBJECTID"])]=geom

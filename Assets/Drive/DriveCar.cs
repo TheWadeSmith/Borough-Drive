@@ -20,7 +20,26 @@ public class DriveCar : MonoBehaviour
     public int View {get;private set;}
     public int Grounded {get;private set;}
     public int Repairs {get;private set;}
-    public bool SuperSpeed,SuperHandling;
+    public bool SuperSpeed,SuperHandling,SuperImpact;
+    internal DistrictSession Session {get;set;}
+    internal bool SuperImpactEnabled=>SuperImpact&&Session&&Session.SuperImpactAllowed;
+    const float SuperImpactApproachSpeed=12f,SuperImpactContactSpeed=10f,SuperImpactDeltaV=6f;
+    float nextSuperImpact;
+    internal static bool SuperImpactApproach(Vector3 velocity,Vector3 away)=>
+        Vector3.Dot(velocity,away)>=SuperImpactApproachSpeed;
+    internal static int SuperImpactStrength(float loss){
+        int energy=Mathf.RoundToInt(loss);
+        return energy>=28?3:energy>=18?2:energy>=11?1:0;
+    }
+    internal static Vector3 SuperImpactVelocity(Vector3 away,int strength){
+        float lift=strength switch {1=>5f,2=>11f,3=>16f,_=>0f};
+        return away*(22f+strength*3f)+Vector3.up*lift;
+    }
+    internal static Vector3 SuperImpactSpin(Rigidbody body,Vector3 contact,Vector3 launch){
+        var lever=contact-body.worldCenterOfMass;
+        var spin=Vector3.Cross(lever,launch-body.linearVelocity)*.055f;
+        return Vector3.ClampMagnitude(body.angularVelocity+spin,1.65f);
+    }
     public const float SteeringStop=55f;
     public const int SportModel=0;
     public static readonly string[] Models={"Sedan","Minari","LuxSport","Stepvan","Van","Phantom","SUV","Roadster","PoliceCar"};
@@ -473,8 +492,18 @@ public class DriveCar : MonoBehaviour
         // Energy absorbed per unit mass scales with the square of normal delta-v.
         float energy=.205f*(deltaV*deltaV-6.25f);
         var other=hit.rigidbody?hit.rigidbody.GetComponent<VehicleWear>():null;
+        Vector3 away=Vector3.zero;
+        if(SuperImpactEnabled&&!Away&&!Stored&&Condition>0&&Session.Foot.Mode==DriverMode.Driving&&
+           normalSpeed>=SuperImpactContactSpeed&&deltaV>=SuperImpactDeltaV&&Mathf.Abs(strongest.normal.y)<.6f){
+            var outward=Vector3.ProjectOnPlane(-strongest.normal,Vector3.up).normalized;
+            if(SuperImpactApproach(ApproachVelocity,outward))away=outward;
+        }
         if(other&&other.Traffic)
-            other.Traffic.CollisionAt(other.Slot,strongest.point,strongest.normal,energy);
+            other.Traffic.CollisionAt(other.Slot,strongest.point,strongest.normal,energy,away);
+        else if(away!=Vector3.zero){
+            if(other&&Session.Link.Peer&&other==Session.Link.Peer.Wear)Session.Link.ReportPeerSuperImpact(energy);
+            else if(!hit.rigidbody)Session.Traffic.HitParkedProxy(hit.collider.transform,strongest.point,strongest.normal,energy,away);
+        }
         if(Immune||Condition<=0)return;
         float loss=Mathf.Min(energy,Condition);
         Condition-=loss;LastDamage=loss;DamageTime=Time.time;
@@ -483,6 +512,18 @@ public class DriveCar : MonoBehaviour
             var career=FindAnyObjectByType<DriverCareer>();
             if(career)career.FareImpact(this);
         }
+    }
+    internal bool ReceiveSuperImpact(Vector3 away,int strength,Vector3 attackerPosition){
+        if(Away||Stored||Body.isKinematic||Time.fixedTime<nextSuperImpact||
+           Session.Foot.Mode!=DriverMode.Driving)return false;
+        nextSuperImpact=Time.fixedTime+1.5f;
+        var launch=SuperImpactVelocity(away,strength);
+        if(strength>0){
+            var contact=chassis.ClosestPoint(attackerPosition+Vector3.up*.65f);
+            Body.angularVelocity=SuperImpactSpin(Body,contact,launch);
+        }
+        Body.linearVelocity=launch;
+        return true;
     }
     void OnDestroy(){EndMouseLook();model?.Dispose();Time.timeScale=1;AudioListener.pause=false;}
 }

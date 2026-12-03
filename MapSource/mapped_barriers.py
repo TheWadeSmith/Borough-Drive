@@ -17,6 +17,13 @@ DIMENSIONS = {
     "jersey_barrier": (.48, .85), "fence": (.14, 1.05), "hedge": (.85, 1.05),
 }
 OPEN_GATES = {"gate", "lift_gate", "swing_gate", "entrance", "chain", "kissing_gate", "cycle_barrier"}
+FENCE_MASONRY = {"brick", "stone", "concrete", "masonry"}
+
+
+def tagged_chain_link(tags):
+    style=re.sub(r"[\s_-]+","_",(tags.get("fence_type") or "").strip().lower())
+    return (tags.get("barrier")=="fence" and style in ("chain_link","chainlink","chain_link_fence")
+            and (tags.get("material") or "").lower() not in FENCE_MASONRY)
 
 
 @dataclass(frozen=True)
@@ -130,19 +137,22 @@ def plan(ways, nodes, node_tags, gate_widths, view, buildings, clearance, decks,
         material = (tags.get("material") or "").lower()
         style = (tags.get("fence_type") or material or wall_type).lower().strip().replace("-", "_").replace(" ", "_")
         if kind == "fence":
-            masonry = {"brick", "stone", "concrete", "masonry"}
-            if style in masonry or material in masonry:
+            if style in FENCE_MASONRY or material in FENCE_MASONRY:
                 kind = "wall"
-                style = material if material in masonry else style
+                style = material if material in FENCE_MASONRY else style
                 width, height = DIMENSIONS[kind]
             elif style in ("picket","wooden_picket","picket_fence"):
                 style, height = "picket", 1.04
             elif style in ("split_rail","post_and_rail","wood_rail","wooden_rail") or (
                     style in ("rail","rails","rail_fence") and material in ("wood","wooden","timber")):
                 style, height = "split rail", 1.10
-            elif style in ("chain_link","chainlink","wire","mesh","wire_mesh"):
+            elif tagged_chain_link(tags):
+                style, height = "chain_link", 1.24
+            elif style == "wire":
+                style, height = "wire", 1.24
+            elif style in ("chain_link","chainlink","mesh","wire_mesh"):
                 style, height = "mesh", 1.24
-            elif style in ("iron","wrought_iron","cast_iron","metal","steel","iron_railings","railings"):
+            elif style in ("iron","wrought_iron","cast_iron","metal","steel","iron_railings","railing","railings","bars"):
                 style, height = "iron", 1.13
             elif style in ("wood","wooden","timber","palisade","privacy","privacy_fence","board","boards") or (
                     not style and tags.get("height") in ("1.8","2","2.0")):
@@ -210,10 +220,9 @@ def fence(row, group, face, nav_solids):
     for section, line in enumerate(row.lines):
         panel = 0
         points = list(line.simplify(.025, preserve_topology=False).coords)
-        for a,b in zip(points, points[1:]):
+        edges=[(a,b) for a,b in zip(points,points[1:]) if math.dist(a,b)>=.12]
+        for segment,(a,b) in enumerate(edges):
             length = math.dist(a,b)
-            if length < .12:
-                continue
             count = math.ceil(length/2.5)
             for i in range(count):
                 p,q = [tuple(x+(y-x)*f/count for x,y in zip(a,b)) for f in (i,i+1)]
@@ -223,7 +232,8 @@ def fence(row, group, face, nav_solids):
                 kit.closed_blocks = True
                 batch = group(kit.detail_layer,kit.center,True)
                 offset = len(batch[1])
-                fence_panel(kit, row.style, row.height)
+                end_post=segment+1==len(edges) and i+1==count and not line.is_ring
+                fence_panel(kit,row.style,row.height,end_post=end_post)
                 nav_solids.append(LineString((p,q)).buffer(row.width/2,cap_style="flat"))
                 x,z=kit.center
                 items.append(dict(osm=f"way/{row.key}/fence/{section}/{panel}",kind="fence section",

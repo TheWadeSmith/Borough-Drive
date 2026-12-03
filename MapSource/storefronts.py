@@ -12,6 +12,7 @@ from shapely.geometry import LineString, Point
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 from map_icons import category as map_category
+from retail_exteriors import documented_direction, identity as retail_identity
 
 
 # Typeset interpretations of the venue names, with provenance alongside the OSM data.
@@ -114,14 +115,20 @@ def collect(root,res,play,buildings,roads,node_tags,nodes,ways,all_polys,ground,
         addressed=set(roadsByName.get(addr,[]))
         if not lines:continue
         options=[]
+        direction=documented_direction(item["osm"],t)
         ring=list(orient(ground_plans.get(building[0],building[2]),1).exterior.coords)
         for a,b in zip(ring,ring[1:]):
             length=math.dist(a,b)
             if length<2:continue
             dx,dz=(b[0]-a[0])/length,(b[1]-a[1])/length
             nx,nz=dz,-dx
+            if direction and nx*direction[0]+nz*direction[1]<.88:continue
             width=min(5.9,length-.36,max(2.1,.18*len(name)+1.15))
             pos=(poi.x-a[0])*dx+(poi.y-a[1])*dz
+            if item["osm"]=="way/157797266" and direction and "1700510718" in nodes and "1700510729" in nodes:
+                site=LineString([nodes["1700510718"],nodes["1700510729"]])
+                if max(LineString([a,b]).distance(Point(pt)) for pt in site.coords)>.45:continue
+                pos=LineString([a,b]).project(site.interpolate(20.))
             for off in (0,-width,width,-2*width,2*width):
                 along=min(length-width/2-.1,max(width/2+.1,pos+off))
                 x,z=a[0]+along*dx,a[1]+along*dz
@@ -138,6 +145,7 @@ def collect(root,res,play,buildings,roads,node_tags,nodes,ways,all_polys,ground,
                     if len(walls.query(ray,predicate="intersects")):continue
                     bonus=2 if item["osm"].startswith("node/") else 8
                     score=poi.distance(face)+distance*.35-(bonus if road in addressed else 0)
+                    if item["osm"]=="way/157797266" and direction:score+=abs(off)*5
                     options.append((score,center,width,nx,nz,(a,b)))
         if not options:continue
         _,p,width,nx,nz,edge=min(options,key=lambda o:o[0])
@@ -151,6 +159,8 @@ def collect(root,res,play,buildings,roads,node_tags,nodes,ways,all_polys,ground,
                   nx=round(nx,6),nz=round(nz,6),w=round(width,3),building=building[0],edge=edge,
                   tenant=name,tenantAddress=item.get("address",""),sourceOsm=item["osm"],
                   mark=mark,kind=t.get("tourism") or t.get("amenity") or t.get("shop","shop"))
+        chain=retail_identity(t)
+        if chain:sign["retailBrand"]=chain
         if building[0] in ("1050341484","278076359"):
             a,b=edge;span=math.dist(a,b);indigo=building[0]=="1050341484"
             along=.70 if indigo else .30;depth=1.30 if indigo else .19

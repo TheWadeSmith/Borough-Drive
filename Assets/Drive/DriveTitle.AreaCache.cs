@@ -1,22 +1,80 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 static class AreaSourceCache
 {
     internal const string RootPreference="Borough.Area.CacheRoot";
+    const string CustomFolderName="Borough Drive Area Downloads";
+    static string LocalCachePath=>Environment.GetEnvironmentVariable("LOCALAPPDATA") is string local&&local.Length>0
+        ?Path.Combine(local,"Borough Drive","AreaDownloads"):null;
     internal static string DefaultPath=>Environment.GetEnvironmentVariable("BOROUGH_AREA_CACHE") is string configured&&configured.Length>0
-        ?configured:Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Borough Drive","AreaDownloads");
+        ?configured:LocalCachePath;
 
     static bool InFolder(string directory,string parent){
         string root=Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar);
         return directory.Equals(root,StringComparison.OrdinalIgnoreCase)||
             directory.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void RejectLinkedPath(string path){
+        for(var part=new DirectoryInfo(path);part!=null;part=part.Parent){
+            try{
+                if((File.GetAttributes(part.FullName)&FileAttributes.ReparsePoint)!=0)
+                    throw new ArgumentException("Choose the cache folder directly, without a junction or folder link.");
+            }catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+        }
+    }
+
+    static bool IsWorkerArchive(FileInfo file){
+        // An environment override can point at a folder shared with other software.
+        using var archive=ZipFile.OpenRead(file.FullName);
+        if(archive.Entries.Count!=2||archive.GetEntry("data")==null)return false;
+        var source=GeneratedArea.Read(archive,"source.json",4096);
+        return JObject.Parse(Encoding.UTF8.GetString(source)).HasValues;
+    }
+
+    internal static string Clear(string path,string userFolder,string gameFolder){
+        if(string.IsNullOrWhiteSpace(path)||(Path.GetPathRoot(path)?.Length??0)<=2)
+            throw new ArgumentException("Choose an absolute cache folder.");
+        string root=Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar);
+        if(root.Length<=Path.GetPathRoot(path).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar).Length||
+            InFolder(root,userFolder)||InFolder(Path.GetFullPath(userFolder),root)||
+            InFolder(root,gameFolder)||InFolder(Path.GetFullPath(gameFolder),root))
+            throw new ArgumentException("Choose a dedicated cache folder outside Saved Areas.");
+        int count=0,skipped=0;
+        long bytes=0;
+        RejectLinkedPath(root);
+        bool dedicated=string.Equals(new DirectoryInfo(root).Name,CustomFolderName,StringComparison.OrdinalIgnoreCase)||
+            (LocalCachePath is string local&&string.Equals(Path.GetFullPath(local),root,StringComparison.OrdinalIgnoreCase));
+        // The worker publishes SHA-256-named entries directly in these four folders.
+        foreach(string name in new[]{"","SurfaceMasks","GroundMaterials","Navigation"}){
+            string folder=Path.Combine(root,name);
+            try{
+                RejectLinkedPath(folder);
+                foreach(var file in new DirectoryInfo(folder).EnumerateFiles("*.cache")){
+                    if(!Regex.IsMatch(file.Name,@"\A[0-9a-fA-F]{64}\.cache\z"))continue;
+                    try{
+                        if((file.Attributes&FileAttributes.ReparsePoint)!=0){skipped++;continue;}
+                        if(!dedicated&&!IsWorkerArchive(file)){skipped++;continue;}
+                        long size=file.Length;
+                        file.Delete();bytes+=size;count++;
+                    }catch(FileNotFoundException){}catch(Exception error) when(error is InvalidDataException||
+                        error is IOException||error is UnauthorizedAccessException||error is JsonException){skipped++;}
+                }
+            }catch(DirectoryNotFoundException){}catch(ArgumentException){skipped++;}catch(IOException){skipped++;}catch(UnauthorizedAccessException){skipped++;}
+        }
+        string result=count==0?"No cache entries cleared.":$"Cleared {count:N0} cache entries ({bytes/1048576d:N1} MiB).";
+        return skipped==0?result:result+" Some entries could not be cleared.";
     }
 
     static string Validate(string root,string userFolder,string gameFolder){
@@ -25,15 +83,10 @@ static class AreaSourceCache
         string drive=Path.GetPathRoot(expanded);
         if(string.IsNullOrEmpty(drive)||drive.Length<=2)
             throw new ArgumentException("Enter an absolute Windows folder such as L:\\Maps.");
-        string folder=Path.Combine(Path.GetFullPath(expanded),"Borough Drive Area Downloads");
+        string folder=Path.Combine(Path.GetFullPath(expanded),CustomFolderName);
         if(InFolder(folder,userFolder)||InFolder(folder,gameFolder))
             throw new ArgumentException("Choose a cache folder outside Saved Areas.");
-        for(var part=new DirectoryInfo(folder);part!=null;part=part.Parent){
-            try{
-                if((File.GetAttributes(part.FullName)&FileAttributes.ReparsePoint)!=0)
-                    throw new ArgumentException("Choose the cache folder directly, without a junction or folder link.");
-            }catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
-        }
+        RejectLinkedPath(folder);
         Directory.CreateDirectory(folder);
         string probe=Path.Combine(folder,Guid.NewGuid().ToString("N")+".write-check");
         using(var stream=new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)){}
@@ -67,6 +120,7 @@ static class AreaSourceCache
 public sealed partial class DriveTitle
 {
     bool cacheSettings;
+    static Task<string> clearingCache;
     string cacheRootOverride, cacheRootDraft, cachePathLabel, cacheStatus;
     bool? reuseSourcesOverride;
     string CacheRoot=>cacheRootOverride??PlayerPrefs.GetString(AreaSourceCache.RootPreference,"");
@@ -143,8 +197,14 @@ public sealed partial class DriveTitle
     }
 
     void DrawAreaCache(float x,float y){
+        if(clearingCache!=null&&clearingCache.IsCompleted){
+            cacheStatus=clearingCache.IsFaulted?clearingCache.Exception.GetBaseException().Message:clearingCache.Result;
+            clearingCache=null;
+        }
+        bool enabled=GUI.enabled;
+        GUI.enabled=enabled&&clearingCache==null;
         Label(new Rect(x,y+8,611,52),"AREA CACHE",45,Cream,true);
-        GUI.Label(new Rect(x,y+64,611,45),"Downloaded map sources are kept separately from Saved Areas. The download cache keeps up to 160 MiB.",bodyStyle);
+        GUI.Label(new Rect(x,y+64,611,52),"Clear downloaded sources and temporary build data from the location below. Saved areas and learned observations are kept.",bodyStyle);
         if(FormButton(new Rect(x,y+130,304,44),ReuseSources?"Reuse downloads and saved match":"Fresh sources",buttonStyle)){
             reuseSourcesOverride=!ReuseSources;
             PlayerPrefs.SetInt("Borough.Area.ReuseSources",ReuseSources?1:0);PlayerPrefs.Save();
@@ -154,10 +214,16 @@ public sealed partial class DriveTitle
         GlassPanel.Round(input,new Color(.44f,.67f,.80f,.19f),9);
         cacheRootDraft=FormField(input,"Cache parent folder",cacheRootDraft,240,fieldStyle,true);
         Label(new Rect(x,y+306,611,24),"Download cache location",18,GlassPanel.Seafoam);
-        GUI.Label(new Rect(x,y+334,611,65),cachePathLabel,bodyStyle);
-        if(!string.IsNullOrEmpty(cacheStatus))GUI.Label(new Rect(x,y+407,611,54),cacheStatus,bodyStyle);
+        GUI.Label(new Rect(x,y+334,611,65),cachePathLabel??"No download cache configured",bodyStyle);
+        if(!string.IsNullOrEmpty(cachePathLabel)&&!Job.Busy&&FormButton(new Rect(x,y+459,190,44),"Clear cache",buttonStyle)){
+            string path=cachePathLabel,user=LocationCatalog.UserFolder,game=LocationCatalog.Folder;
+            cacheStatus="Clearing cache…";
+            clearingCache=Task.Run(()=>AreaSourceCache.Clear(path,user,game));
+        }
+        if(!string.IsNullOrEmpty(cacheStatus))GUI.Label(new Rect(x,y+403,611,52),cacheStatus,bodyStyle);
         if(FormButton(new Rect(x,y+515,175,46),"Apply folder",buttonStyle))ApplyAreaCache(cacheRootDraft);
         if(FormButton(new Rect(x+190,y+515,190,46),"Use default",buttonStyle))ApplyAreaCache("");
         if(FormButton(new Rect(x+421,y+515,190,46),"Back",buttonStyle))cacheSettings=false;
+        GUI.enabled=enabled;
     }
 }

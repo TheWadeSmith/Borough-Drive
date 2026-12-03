@@ -17,7 +17,7 @@ public sealed partial class StreetTraffic
     float nextLotUpdate,nextLotSweep;
     static int[] NoRecords(){var none=new int[LotSlots];Array.Fill(none,-1);return none;}
     // Road cars fill the slots below Capacity; lot slots must not stretch Count into a faster refill.
-    int RoadCount{get{int n=Mathf.Min(Count,Capacity);while(n>0&&!cars[n-1].body.gameObject.activeSelf)n--;return n;}}
+    int RoadCount{get{int n=Mathf.Min(Count,Capacity);while(n>0&&!cars[n-1].Active)n--;return n;}}
     float Lift(Vehicle c)=>c.wear.Slot>=Capacity?lotLift[c.wear.Slot-Capacity]:-.025f;
     // Road parking is flat on the road; a lot car keeps the grade and height it was baked with.
     Quaternion ParkedRotation(int id,ParkedCar car){
@@ -50,7 +50,7 @@ public sealed partial class StreetTraffic
             int record=lotRecord[s],id=Capacity+s;
             if(record<0)continue;
             fleet.Track(record,cars[id].body.position);
-            if(lotWanted.Contains(record)||IsRidden(id)||SpeedAt(id)>.35f||WatchedWithin(cars[id].body.position,8))continue;
+            if(cars[id].InSuperImpact||lotWanted.Contains(record)||IsRidden(id)||SpeedAt(id)>.35f||WatchedWithin(cars[id].body.position,8))continue;
             Retire(id);
         }
         foreach(int record in lotWanted){
@@ -61,9 +61,29 @@ public sealed partial class StreetTraffic
         }
         if(Time.fixedTime>=nextLotSweep){nextLotSweep=Time.fixedTime+1;fleet.Sweep(session.Crowd.SceneVacant);}
     }
+    int PromoteImpactLot(ParkedFleetResources fleet,int record,Vector3 point){
+        int live=fleet.LiveSlot(record);
+        if(live>=0)return live;
+        int slot=Array.IndexOf(lotRecord,-1);
+        if(slot<0){
+            float farthest=-1;
+            for(int i=0;i<LotSlots;i++){
+                int id=Capacity+i;
+                var c=cars[id];
+                if(c.InSuperImpact||SpeedAt(id)>.35f||IsRidden(id)||ShouldWaitAtDoor(id))continue;
+                float distance=(c.body.position-point).sqrMagnitude;
+                if(distance<=farthest)continue;
+                farthest=distance;slot=i;
+            }
+            if(slot<0)return -1;
+            Retire(Capacity+slot);
+        }
+        PromoteLot(fleet,record,slot);
+        return Capacity+slot;
+    }
     void PromoteLot(ParkedFleetResources fleet,int record,int slot){
         int id=Capacity+slot;
-        EnsureSlots(id+1);
+        EnsureVehicle(id);
         // Revisions only count up, so a guest that missed the car's whole stay still rebuilds the next one.
         byte revision=lotRevision[slot]==255?(byte)1:(byte)(lotRevision[slot]+1);
         var car=fleet.Take(record,slot);

@@ -1,6 +1,8 @@
 """Grade-separated pedestrian decks shared by rendering, collision and navigation."""
 import math
 from collections import defaultdict
+
+import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 from shapely import union_all
 from shapely.ops import substring
@@ -141,6 +143,168 @@ def bank_ramp_axes(index, end, first, reach):
             if result.is_simple and result.length>2:yield result
 
 
+def humpback_spans(ways, nodes, spans, sidewalk_decks, view):
+    """Find an explicitly mapped deck shape, with one shared crest for split steps."""
+    shapes = {}
+    ends = defaultdict(list)
+    for span in spans:
+        key, tags, refs, line, _ = span
+        ends[refs[0]].append(span)
+        if refs[-1] != refs[0]:
+            ends[refs[-1]].append(span)
+        if (key not in sidewalk_decks and tags.get("bridge:structure") == "humpback"
+                and line.is_simple and not line.is_ring):
+            shapes[key] = (key, line, 0., 1, line.length * .5, line.length * .5)
+    outlines = []
+    layers = []
+    for tags, refs in ways.values():
+        if (tags.get("man_made") != "bridge" or tags.get("bridge:structure") != "humpback"
+                or len(refs) < 4 or refs[0] != refs[-1] or any(ref not in nodes for ref in refs)):
+            continue
+        polygon = Polygon([nodes[ref] for ref in refs])
+        if polygon.is_valid and view.intersects(polygon):
+            outlines.append(polygon)
+            layers.append(tags.get("layer", "0"))
+    if not outlines:
+        return shapes
+    outline_index = STRtree(outlines)
+    proposals = {}
+    for key, tags, refs, line, _ in spans:
+        # A mapped main landing between two incident step runs is the crest.
+        # The parent polygon supplies the profile type, never an extra deck.
+        if (key in sidewalk_decks or tags.get("highway") == "steps" or tags.get("bridge:structure")
+                or not line.is_simple or line.is_ring):
+            continue
+        layer = tags.get("layer", "0")
+        for i in outline_index.query(line, predicate="intersects"):
+            outline = outlines[i]
+            if layers[i] != layer or not outline.covers(line):
+                continue
+            wings = []
+            for inner, opposite in ((refs[0], refs[-1]), (refs[-1], refs[0])):
+                if len(ends[inner]) != 2:
+                    break
+                step = next(span for span in ends[inner] if span[0] != key)
+                step_key, step_tags, step_refs, step_line, _ = step
+                if (step_key in sidewalk_decks or step_tags.get("bridge:structure")
+                        or step_tags.get("highway") != "steps" or step_tags.get("layer", "0") != layer
+                        or not step_line.is_simple or step_line.is_ring
+                        or outline.intersection(step_line).length < .4 * step_line.length):
+                    break
+                outer = step_refs[-1] if step_refs[0] == inner else step_refs[0]
+                # Reject a switchback or a wing that leads toward the other landing.
+                dx, dz = (a - b for a, b in zip(nodes[outer], nodes[inner]))
+                lx, lz = (a - b for a, b in zip(nodes[opposite], nodes[inner]))
+                if dx * lx + dz * lz >= -.7 * math.hypot(dx, dz) * math.hypot(lx, lz):
+                    break
+                wings.append((step_key, step_refs[0] == outer, step_line))
+            if len(wings) != 2 or wings[0][0] == wings[1][0]:
+                continue
+            (first, first_forward, first_run), (last, last_backward, last_run) = wings
+            left, right = first_run.length, first_run.length + line.length
+            axis = LineString([
+                *(first_run.coords if first_forward else reversed(first_run.coords)),
+                *list(line.coords)[1:],
+                *list(reversed(last_run.coords) if last_backward else last_run.coords)[1:],
+            ])
+            if not axis.is_simple:
+                continue
+            proposals[first,key,last] = {
+                first: (key, axis, 0. if first_forward else left, 1 if first_forward else -1, left, right),
+                key: (key, axis, left, 1, left, right),
+                last: (key, axis, axis.length if last_backward else right, -1 if last_backward else 1, left, right),
+            }
+            break
+    claimed = defaultdict(int)
+    for parts in proposals:
+        for part in parts:
+            claimed[part] += 1
+    for parts, proposal in proposals.items():
+        if all(claimed[part] == 1 for part in parts):
+            shapes.update(proposal)
+    return shapes
+
+
+def humpback_height(shape, ground):
+    """Ease in and out of a grade-limited crest while keeping both bank portals."""
+    _, axis, offset, direction, left, right = shape
+    start = ground.height(*axis.coords[0])
+    end = ground.height(*axis.coords[-1])
+    grade = (end - start) / axis.length
+    left_run, right_run = left, axis.length - right
+    left_ease, right_ease = min(.75, left_run * .25), min(.75, right_run * .25)
+    # Reserve grade for the slope between banks. The OSM outline supplies
+    # the profile type without measured heights.
+    lift = min(2., (MAX_GRADE - abs(grade)) * min(left_run-left_ease, right_run-right_ease))
+    if lift <= 0:
+        return None
+
+    def progress(station, run, ease):
+        distance = min(station, run - station)
+        edge = .5 * distance * distance / ease if distance < ease else distance - .5 * ease
+        return (edge if station <= run * .5 else run - ease - edge) / (run - ease)
+
+    def height(local):
+        at = max(0., min(axis.length, offset + direction * local))
+        if at < left:
+            fraction = progress(at, left_run, left_ease)
+        elif at > right:
+            fraction = progress(axis.length - at, right_run, right_ease)
+        else:
+            fraction = 1.
+        return start + grade * at + lift * fraction
+
+    return height
+
+
+def ribbon_sections(line,refs,width,ends,samples,ids):
+    """Share the actual mesh section across profile validation and emission."""
+    for d,node in zip(samples,ids):
+        p=line.interpolate(d);a=line.interpolate(max(0,d-.22));b=line.interpolate(min(line.length,d+.22))
+        length=a.distance(b)
+        if length<.001:continue
+        nx,nz=(b.y-a.y)/length,-(b.x-a.x)/length
+        if d < 1e-6 or line.length-d < 1e-6:
+            # Two aligned spans sharing an OSM endpoint use the same edge
+            # section. Leave genuine junctions and sharp turns independent.
+            ref=refs[0] if d < 1e-6 else refs[-1]
+            incident=ends[ref]
+            if len(incident)==2:
+                (ax,az,wa,la),(bx,bz,wb,lb)=incident
+                if la==lb and abs(wa-wb)<.02 and ax*bx+az*bz<-.75:
+                    dx,dz=ax-bx,az-bz
+                    mag=math.hypot(dx,dz)
+                    if nx*dz-nz*dx<0:mag=-mag
+                    nx,nz=dz/mag,-dx/mag
+        yield d,node,p,[(p.x+side*nx*width*.5,p.y+side*nz*width*.5) for side in (-1,1)]
+
+
+def safe_crown(spans,profiles,ends,ground,solved,lifted):
+    """Check triangle slopes in the same float32 coordinates as BD01 collision."""
+    for key,_,refs,line,width in spans:
+        samples,ids,approach=profiles[key]
+        if all(lifted.get(node,-math.inf)<=solved.get(node,-math.inf)+1e-6 for node in ids):
+            continue
+        changed,after=[],[]
+        for _,node,p,edges in ribbon_sections(line,refs,width,ends,samples,ids):
+            base=ground.height(p.x,p.y)
+            old=solved.get(node,base)
+            new=max(old,lifted.get(node,-math.inf))
+            if approach:
+                old,new=max(base,old),max(base,new)
+            changed.append(new-old>1e-6)
+            after.append([(x,new+.12,z) for x,z in edges])
+        for i in range(1,len(after)):
+            if not (changed[i-1] or changed[i]):
+                continue
+            a,b,c,d=np.asarray([*after[i-1],*after[i]],dtype=np.float32).astype(np.float64)
+            for first,second in ((c-a,d-a),(d-a,b-a)):
+                normal=np.cross(first,second)
+                if math.hypot(normal[0],normal[2]) > .401*abs(normal[1]) or abs(normal[1]) < 1e-9:
+                    return False
+    return True
+
+
 def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None,edge_rows=None,barriers=None,sidewalk_decks=None,walking_surfaces=(),solid_ground=None,rail_face=None):
     walks=[]
     approaches=[]
@@ -180,10 +344,12 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
                 ends[ref].append(((q.x-p.x)/mag,(q.y-p.y)/mag,width,tags.get("layer","0")))
 
     if not spans:return decks
+    humpbacks=humpback_spans(ways,nodes,spans,sidewalk_decks,view)
     graph=defaultdict(list)
     limits={}
+    shape_limits=defaultdict(dict)
     profiles={}
-    def profile(key,refs,line,anchors,is_approach=False):
+    def profile(key,refs,line,anchors,is_approach=False,shape=None):
         # Include bends and real OSM nodes so a split bridge has one elevation
         # at a shared junction and a grade change cannot cut across a corner.
         along=0.
@@ -206,6 +372,9 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
             while j+2<len(knots) and d>knots[j+1][0]:j+=1
             (a,lo),(b,hi)=knots[j:j+2]
             h=lo+(hi-lo)*(d-a)/(b-a)
+            if shape is not None:
+                crest=shape_limits[humpbacks[key][0]]
+                crest[node]=max(crest.get(node,-math.inf),shape(d))
             limits[node]=max(limits.get(node,-math.inf),h)
 
     for key,tags,refs,line,width in spans:
@@ -251,7 +420,8 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
             baseline = start + (end - start) * at / line.length
             if height>baseline:
                 anchors[at] = max(anchors.get(at, baseline), height)
-        profile(key,refs,line,anchors)
+        shape=humpback_height(humpbacks[key],ground) if key in humpbacks else None
+        profile(key,refs,line,anchors,shape=shape)
 
     # Carry required clearance through the mapped landing, even when an OSM
     # bridge is cut into several ways at steps, intermediate nodes or a bank.
@@ -263,6 +433,28 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
         profile(key,refs,line,{},True)
         spans.append((key,tags,refs,line,width))
     solved=_propagate(graph,limits)
+    # Keep neighbouring decks on their own profiles, including sidewalks
+    # owned by a carriageway. Only the crown and its bank approaches can rise.
+    if shape_limits:
+        deck_owners=defaultdict(set)
+        for key,(_, ids, approach) in profiles.items():
+            if not approach:
+                for node in ids:
+                    deck_owners[node].add(key)
+        crown_members=defaultdict(set)
+        for key,shape in humpbacks.items():
+            crown_members[shape[0]].add(key)
+        for owner,crest in sorted(shape_limits.items()):
+            lifted=_propagate(graph,crest)
+            if any(height>solved.get(node,-math.inf)+1e-6
+                   and deck_owners.get(node,set())-crown_members[owner]
+                   for node,height in lifted.items()):
+                continue
+            if not safe_crown(spans,profiles,ends,ground,solved,lifted):
+                continue
+            for node,height in lifted.items():
+                if height>solved.get(node,-math.inf):
+                    solved[node]=height
     # An endpoint fixed above grade needs an actual route back to its bank.
     # Verify terminals of raised approach ways as well as the bridge itself.
     owners=defaultdict(set)
@@ -339,29 +531,13 @@ def build(ways,nodes,view,ground,roads,group,face,*,water=None,water_height=None
             rail_post(point,axis,group,rail_face or face,wood)
 
         previous_lift=0.
-        for d,node in zip(samples,ids):
-            p=line.interpolate(d);a=line.interpolate(max(0,d-.22));b=line.interpolate(min(line.length,d+.22))
-            length=a.distance(b)
-            if length<.001:continue
-            nx,nz=(b.y-a.y)/length,-(b.x-a.x)/length
-            if d < 1e-6 or line.length-d < 1e-6:
-                # Two aligned spans sharing an OSM endpoint use the same edge
-                # section. Leave genuine junctions and sharp turns independent.
-                ref=refs[0] if d < 1e-6 else refs[-1]
-                incident=ends[ref]
-                if len(incident)==2:
-                    (ax,az,wa,la),(bx,bz,wb,lb)=incident
-                    if la==lb and abs(wa-wb)<.02 and ax*bx+az*bz<-.75:
-                        dx,dz=ax-bx,az-bz
-                        mag=math.hypot(dx,dz)
-                        if nx*dz-nz*dx<0:mag=-mag
-                        nx,nz=dz/mag,-dx/mag
+        for d,node,p,edges in ribbon_sections(line,refs,width,ends,samples,ids):
             base=ground.height(p.x,p.y)
             h=solved.get(node,base)
             lift=h-base
             if is_approach:h=max(base,h)
             h+=.12
-            pair=[(p.x+side*nx*width*.5,h,p.y+side*nz*width*.5) for side in (-1,1)]
+            pair=[(x,h,z) for x,z in edges]
             if deck is not None:
                 inner=min(range(2),key=lambda i:deck.line.distance(Point(pair[i][0],pair[i][2])))
                 ix,iy,iz=pair[inner]

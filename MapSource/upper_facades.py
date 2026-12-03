@@ -14,7 +14,7 @@ def punched_masonry_sash(material, construction, floors, span, shared, surveyed_
             (historic or (shared and bool(surveyed_wall or masonry_agreement))))
 
 
-def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof_rise=0,storey_pitch=None,layout=None,punched=False,*,persistent_glass=False,wall_finish=None):
+def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof_rise=0,storey_pitch=None,layout=None,punched=False,*,persistent_glass=False,wall_finish=None,upper_clearance=None):
     span=math.dist(a,b)
     if span<2.1 or top<=bottom or (storey_pitch is None and top-bottom<2.1):return 0
     dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span
@@ -108,9 +108,11 @@ def build(a,b,bottom,top,floors,bay,mode,color,period,group,face,profile="",roof
             if punched and r-l<.54:continue
             clearance_top=head+.075 if punched else head
             minimum_width=.54+2*trim_pad if punched else .42
-            if not clearance.window((a,b),l-trim_pad,r+trim_pad,sill-.095,clearance_top):
+            # Only the complete bay and surround may clear a lower roof.
+            if not clearance.window((a,b),l-trim_pad,r+trim_pad,sill-.095,clearance_top,
+                                    upper_clearance=upper_clearance):
                 fitted=clearance.free_span((a,b),l-trim_pad,r+trim_pad,sill-.095,clearance_top,
-                                            minimum_width=minimum_width)
+                                            minimum_width=minimum_width,upper_clearance=upper_clearance)
                 if not fitted:continue
                 l,r=fitted[0]+trim_pad,fitted[1]-trim_pad
                 u=(l+r)*.5

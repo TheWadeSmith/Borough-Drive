@@ -65,9 +65,10 @@ sealed class FractureFragments
             var props=new MaterialPropertyBlock();renderer.GetPropertyBlock(props);shown.SetPropertyBlock(props);
         }
     }
-    public void CopySignal(GameObject mast){
-        foreach(var mesh in mast.GetComponentsInChildren<MeshFilter>()){
-            int part=mesh.name=="Galvanized mast"?0:1;
+    public void CopyMast(GameObject mast,string shaftName){
+        // A guest can have hidden the intact mount pending host confirmation.
+        foreach(var mesh in mast.GetComponentsInChildren<MeshFilter>(true)){
+            int part=mesh.name==shaftName?0:1;
             bool first=!parts[part];
             var root=Root(part);
             var piece=new GameObject(mesh.name);
@@ -83,7 +84,11 @@ sealed class FractureFragments
         }
     }
     public void CopyProp(GameObject prop){
-        var model=prop.GetComponent<MeshFilter>();var renderer=prop.GetComponent<MeshRenderer>();if(!model||!renderer)return;
+        var model=prop.GetComponent<MeshFilter>();var renderer=prop.GetComponent<MeshRenderer>();
+        if(!model&&prop.GetComponent<SignMount>()){
+            CopyMast(prop,"Galvanized sign post");return;
+        }
+        if(!model||!renderer)return;
         if(prop.GetComponent<OwnedFurnitureMesh>()){
             AddFaces(model.sharedMesh,new List<int>(model.sharedMesh.triangles),renderer,prop.transform.localToWorldMatrix);
         }else{
@@ -92,10 +97,9 @@ sealed class FractureFragments
             bounds[0]=model.sharedMesh.bounds;
         }
     }
-    public void Finish(DriveCar fenceVehicle=null){
-        // A fallen fence is loose debris, never a second barrier for the
-        // local car on either peer. Keep collision with the ground and scenery.
-        var vehicleColliders=fenceVehicle?fenceVehicle.GetComponentsInChildren<Collider>():null;
+    public void Finish(DriveCar ignoreVehicle=null){
+        // Loose signs and fences keep contact with the ground without snagging the passing car.
+        var vehicleColliders=ignoreVehicle?ignoreVehicle.GetComponentsInChildren<Collider>():null;
         for(int i=0;i<parts.Length;i++){
             var root=parts[i];if(!root)continue;
             var box=root.AddComponent<BoxCollider>();box.center=bounds[i].center;

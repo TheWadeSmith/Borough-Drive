@@ -2,29 +2,29 @@
 import math
 import re
 from struct import Struct
-from survey_clip_cache import SurveyClipCache
+from survey_clip_cache import SurveyClipCache, survey_clips
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 import numpy as np
-from shapely import contains_xy, get_coordinates, union_all
+from shapely import contains_xy, get_coordinates, get_parts, union_all
 from shapely.geometry import LineString,MultiLineString,Polygon
 from shapely.strtree import STRtree
 
 from town_surface_details import BROOM_SUFFIX,GRAVEL_SUFFIX,broom_projection
 
 BROOM_KINDS={"Sidewalk","Walking Path","Driveway","Parking Lot"}
-MATERIALS={"Asphalt":("5e6060",4),"Concrete":("c0bdb3",5),"Brickpaver":("aea294",119),
+MATERIALS={"Asphalt":("5e6060",4),"Concrete":("c0bdb3",5),"Paved":("b4b0a6",118),"Brickpaver":("aea294",119),
            "Cobblestone":("89857c",12),"Gravel":("a49b87",0),"Shell":("cecab7",0),
            "Dirt":("99836b",0),"Chip and Seal":("74726b",4),"Decking":("9c8770",0),
            "Grass":("76994f",6),"Paving stones":("a7a29a",119)}
 LAYERS_3D={"Sidewalk":"Sidewalks (survey)","Driveway":"Driveways","Walking Path":"Surveyed paths",
            "Bike Path":"Surveyed paths","Golf Cart Path":"Surveyed paths","Parking Lot":"Surveyed parking"}
-OSM_MATERIAL={"asphalt":"Asphalt","concrete":"Concrete","concrete:plates":"Concrete",
+OSM_MATERIAL={"asphalt":"Asphalt","paved":"Paved","concrete":"Concrete","concrete:plates":"Concrete",
               "concrete:broom":"Concrete","concrete:broom_finished":"Concrete",
               "brick":"Brickpaver","sett":"Cobblestone","cobblestone":"Cobblestone","wood":"Decking",
               "compacted":"Dirt","ground":"Dirt","unpaved":"Dirt","woodchips":"Dirt","boardwalk":"Decking","gravel":"Gravel","fine_gravel":"Gravel","dirt":"Dirt","earth":"Dirt","shells":"Shell",
               "grass":"Grass","grass_paver":"Paving stones","paving_stones":"Paving stones"}
+SPECIFIC_PAVING={"Asphalt","Brickpaver","Cobblestone","Concrete","Paving stones"}
 
 def broom_basis(tags):
     surface=tags.get("surface")
@@ -98,8 +98,17 @@ class GroundSurfaces:
                     broom[kind,basis].append(g)
         self.broom_evidence={key:STRtree(geoms) for key,geoms in broom.items()}
         self.sources["osmFootprintsOrMeasuredWidths"]=count
-        for k,parts in osm.items():
-            g=union_all(parts,grid_size=.025).difference(official)
+        generic=union_all(groups.get(("Sidewalk","Paved"),()),grid_size=.025)
+        self.sidewalk_finishes=list(county.sidewalk_finishes)
+        for k,parts in sorted(osm.items()):
+            measured=union_all(parts,grid_size=.025)
+            g=measured.difference(official)
+            if not generic.is_empty and k[0]=="Sidewalk" and k[1] in SPECIFIC_PAVING:
+                # A measured OSM footprint can supply the finish inside a
+                # county outline whose material is recorded only as paved.
+                finish=measured.intersection(generic)
+                if finish.area:
+                    self.sidewalk_finishes.append((k[1],finish,None))
             if g.area>0:groups[k].append(g)
         if inferred:
             measured=union_all([official,*[g for parts in osm.values() for g in parts]],grid_size=.025)
@@ -312,6 +321,20 @@ def lawn_margins(remaining, public_open, surveyed_grass, protected, cover):
     return cover.lawn_growth(eligible)
 
 
+def connected_lawn_margins(remaining, lawn, surveyed_grass, protected, cover):
+    """Extend an existing lawn only where current vegetation continues its edge."""
+    if cover.nir is None or any(g.is_empty for g in (remaining,lawn,surveyed_grass)):
+        return Polygon()
+    fringe=area_intersection(remaining,surveyed_grass.buffer(1.8))
+    fringe=area_difference(area_intersection(fringe,lawn.buffer(.8)),union_all([protected,lawn]))
+    traced=cover.lawn_growth(fringe)
+    if traced.is_empty:
+        return Polygon()
+    edge=lawn.buffer(.10)
+    return union_all([part for part in get_parts(traced)
+        if part.geom_type=="Polygon" and part.area>.15 and part.boundary.intersection(edge).length>=.30])
+
+
 def fountain_apron(remaining, public_open, basins, impervious, protected, cover):
     """Recover exposed hardscape beside mapped park basins using survey and imagery."""
     if cover.rgb is None or cover.nir is None or public_open.is_empty or remaining.is_empty:
@@ -379,8 +402,9 @@ def frontage_hardscape(remaining, measured_walk, impervious, cover):
     margin=area_intersection(area_intersection(remaining,measured_walk.buffer(1.30)),impervious)
     if margin.is_empty:
         return Polygon()
-    # Widen only the sample window at coarse NAIP spacing. Geometry remains in the supported margin.
-    sampled=cover.path_surface(margin.buffer(.72),max_spacing=2.5)
+    # Require a mineral return in four-band coverage. RGB alone can turn a shaded
+    # verge beside a paved walk into concrete. Retain RGB tracing for RGB-only maps.
+    sampled=cover.path_surface(margin.buffer(.72),max_spacing=2.5,verify_mineral=cover.nir is not None)
     return area_intersection(margin,sampled)
 
 
@@ -404,53 +428,42 @@ def select_broom_basis(evidence,kind,slab):
     return None
 
 
-def _survey_clips(surfaces, ordered, usable, pieces, plan, threaded):
-    drawn=Polygon()
-
-    def clip(key, claimed):
-        surface=surfaces[key].intersection(usable).difference(claimed)
-        parts=list(pieces(surface,"Polygon"))
-        return surface,parts,union_all([claimed,*parts],grid_size=.025) if parts else claimed
-
-    if plan.hit is not None:
-        for key in ordered:
-            surface=plan.hit[key]
-            yield key,surface,list(pieces(surface,"Polygon")),drawn
-    elif threaded and len(ordered)>1:
-        with ThreadPoolExecutor(max_workers=1) as worker:
-            pending=worker.submit(clip,ordered[0],drawn)
-            for i,key in enumerate(ordered):
-                surface,parts,drawn=pending.result()
-                if i+1<len(ordered):
-                    pending=worker.submit(clip,ordered[i+1],drawn)
-                plan.record(key,surface)
-                yield key,surface,parts,drawn
-    else:
-        for key in ordered:
-            surface,parts,drawn=clip(key,drawn)
-            plan.record(key,surface)
-            yield key,surface,parts,drawn
+def _pavement_finishes(kind, material, slabs, finishes, pieces):
+    if kind!="Sidewalk" or material!="Paved" or not finishes:
+        yield from ((material,slab,None) for slab in slabs)
+        return
+    for slab in slabs:
+        for finish, footprint, tint in finishes:
+            if slab.disjoint(footprint):continue
+            patch=slab.intersection(footprint)
+            for part in pieces(patch,"Polygon"):
+                yield finish,part,tint
+            slab=slab.difference(patch)
+        for part in pieces(slab,"Polygon"):
+            yield material,part,None
 
 
-def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None,*,concrete_aprons=None,connected_aprons=None,concrete_walks=None,broom=False,progress=None):
+def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None,*,concrete_aprons=None,connected_aprons=None,concrete_walks=None,broom=False,progress=None,driveway_joins=None):
     drawn=Polygon();areas=defaultdict(float)
     broom_areas=defaultdict(float)
     if survey.hard.is_empty:return drawn,{}
     last_progress=monotonic() if progress else 0.
     kinds=("Sidewalk","Walking Path","Bike Path","Golf Cart Path","Driveway","Parking Lot")
-    ordered=[key for kind in kinds for key in sorted(survey.surfaces,key=lambda key:(key[1] not in MATERIALS,key)) if key[0]==kind]
+    ordered=[key for kind in kinds for key in sorted(survey.surfaces,key=lambda key:(key[1] not in MATERIALS,key[1]=="Paved",key)) if key[0]==kind]
     plan=SurveyClipCache(land,roads,buildings,survey.surfaces,ordered,enabled=concrete_aprons is not None)
-    usable=land.difference(roads).difference(buildings) if plan.hit is None else None
+    if progress and plan.hit is not None:
+        progress("Reusing exact surveyed paving clips")
     parking_asphalt=union_all([g for g in (reviewed_parking_asphalt,connected_aprons)
                                if g is not None and not g.is_empty])
-    for (kind,material),surface,parts,drawn in _survey_clips(
-            survey.surfaces,ordered,usable,pieces,plan,threaded=concrete_aprons is not None):
+    for (kind,material),surface,parts,drawn in survey_clips(
+            survey.surfaces,ordered,land,roads,buildings,plan,threaded=concrete_aprons is not None):
         if not parts:continue
         if concrete_aprons is not None and material=="Concrete" and kind in ("Driveway","Parking Lot"):
-            concrete_aprons.append((surface,.12))
+            ordinary=driveway_joins.ordinary_area(surface,pieces) if driveway_joins and kind=="Driveway" else surface
+            if not ordinary.is_empty:
+                concrete_aprons.append((ordinary,.12))
         if concrete_walks is not None and material=="Concrete" and kind=="Sidewalk":
             concrete_walks.append(surface)
-        tone,mode=MATERIALS.get(material,("9d9b92",0))
         shown=parts
         if kind=="Parking Lot" and material=="Unknown" and not parking_asphalt.is_empty:
             seen=surface.intersection(parking_asphalt)
@@ -459,20 +472,30 @@ def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewe
                 for p in pieces(seen,"Polygon"):
                     flat(LAYERS_3D[kind],p,.12,rgb(asphalt_tone),asphalt_mode,True)
                 shown=pieces(surface.difference(seen),"Polygon")
-        for p in shown:
-            if kind=="Parking Lot" and material=="Gravel":
+        grade_driveway=driveway_joins.draw if driveway_joins and kind=="Driveway" else None
+        for finish,p,tint in _pavement_finishes(kind,material,shown,survey.sidewalk_finishes,pieces):
+            tone,mode=MATERIALS.get(finish,("9d9b92",0))
+            if tint is not None:tone=tint
+            if kind=="Parking Lot" and finish=="Gravel":
                 # Bind the documented finish without changing the parking layer or slab.
                 flat(LAYERS_3D[kind]+GRAVEL_SUFFIX,p,.12,rgb(tone),mode,True)
                 continue
-            if broom and material=="Concrete" and kind in BROOM_KINDS:
+            if broom and finish=="Concrete" and kind in BROOM_KINDS:
                 uv=broom_projection(p)
                 basis=select_broom_basis(survey.broom_evidence,kind,p) if uv else None
                 if basis:
-                    flat(LAYERS_3D[kind]+BROOM_SUFFIX,p,.12,rgb(tone),mode,True,uv_axes=uv)
+                    if grade_driveway:
+                        grade_driveway(flat,pieces,LAYERS_3D[kind]+BROOM_SUFFIX,p,rgb(tone),mode,uv_axes=uv)
+                    else:
+                        flat(LAYERS_3D[kind]+BROOM_SUFFIX,p,.12,rgb(tone),mode,True,uv_axes=uv)
                     broom_areas[basis]+=p.area
                     continue
-            observed=photo.surface_color(p) if photo is not None and material in ("Brickpaver","Gravel","Shell","Dirt") else None
-            flat(("District finish "+{"Gravel":"gravel","Dirt":"earth","Decking":"boardwalk"}[material]) if material in ("Gravel","Dirt","Decking") and kind=="Walking Path" else LAYERS_3D[kind],p,.12,observed or rgb(tone),mode,True)
+            observed=photo.surface_color(p) if tint is None and photo is not None and finish in ("Brickpaver","Gravel","Shell","Dirt") else None
+            layer=("District finish "+{"Gravel":"gravel","Dirt":"earth","Decking":"boardwalk"}[finish]) if finish in ("Gravel","Dirt","Decking") and kind=="Walking Path" else LAYERS_3D[kind]
+            if grade_driveway:
+                grade_driveway(flat,pieces,layer,p,observed or rgb(tone),mode)
+            else:
+                flat(layer,p,.12,observed or rgb(tone),mode,True)
         areas[kind]+=sum(p.area for p in parts)
         if progress:
             now=monotonic()

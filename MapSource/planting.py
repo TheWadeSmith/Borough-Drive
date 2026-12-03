@@ -34,6 +34,7 @@ class LandCover:
     scrub: BaseGeometry = field(default_factory=Polygon)
     overhanging: BaseGeometry = field(default_factory=Polygon)
     other_impervious: BaseGeometry = field(default_factory=Polygon)
+    ground_classes: np.ndarray | None = field(default=None, compare=False, repr=False)
 
 
 def local_random(key, x, z):
@@ -228,9 +229,9 @@ def survey(source, city, origin, scale, view, *, include_woody=True):
             return Cover.contour(mask,x0,z1,(x1-x0)/cols,(z1-z0)/rows)
         grass=trace(labels==5)
         if not include_woody:
-            return LandCover(grass=grass)
+            return LandCover(grass=grass,ground_classes=labels)
         # Canopy over roads and other pavement is evidence of foliage, not ground cover.
-        return LandCover(grass=grass,woodland=trace(labels==3),scrub=trace(labels==4),
+        return LandCover(grass=grass,ground_classes=labels,woodland=trace(labels==3),scrub=trace(labels==4),
                          overhanging=trace((labels==11)|(labels==12)),other_impervious=trace(labels==8))
     except (OSError,ValueError) as exc:
         print("Regional canopy data unavailable, using OSM planting:",exc,flush=True)

@@ -1,8 +1,10 @@
 """Discover georeferenced, individually authored exteriors for a player-selected place."""
+from datetime import date
 import time
 import json
 import math
 import re
+from shutil import copyfile
 import unicodedata
 from pathlib import Path
 from urllib.error import HTTPError
@@ -29,9 +31,9 @@ GENERIC={"tower","church","statue","museum","bridge","cathedral","stadium","monu
 _deadline = None
 
 
-def fetch(url, limit=6000000):
-    entry=cache_entry("landmark-v1:"+url)
-    saved=cached(entry,30)
+def fetch(url, limit=6000000, *, current_only=False):
+    entry=None if current_only else cache_entry("landmark-v1:"+url)
+    saved=cached(entry,30) if entry else None
     if saved is not None:
         if len(saved[0])>limit:raise ValueError("asset exceeds supported size")
         return saved[0]
@@ -42,12 +44,12 @@ def fetch(url, limit=6000000):
         with urlopen(request,timeout=min(6,remaining)) as response:
             raw=response.read(limit+1)
     except OSError:
-        prior=cached(entry,3650)
+        prior=cached(entry,3650) if entry else None
         if prior and len(prior[0])<=limit:return prior[0]
         raise
     if len(raw)>limit:
         raise ValueError("asset exceeds supported size")
-    save_cache(entry,raw,{"url":url})
+    if entry:save_cache(entry,raw,{"url":url})
     return raw
 
 
@@ -146,7 +148,75 @@ def enrich_refs(tags):
     return list(dict.fromkeys(refs)),height
 
 
-def acquire(source,c,xml,municipality=None):
+def _closed_franchise(tags):
+    states=("abandoned","disused","demolished","razed","construction")
+    if (tags.get("closed")=="yes" or tags.get("opening_hours","").strip().casefold() in ("closed","off")
+            or tags.get("building:condition") in (*states,"ruins")
+            or tags.get("building") in (*states,"ruins")
+            or any(tags.get(state)=="yes" or any(
+                tags.get(f"{state}:{key}") not in (None,"","no") for key in ("amenity","building","shop"))
+                for state in states)
+            or tags.get("access") in ("no","private","permit","employees")):
+        return True
+    # A partial date is past only after its entire month or year has elapsed.
+    end=tags.get("end_date","")
+    if not re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}){0,2}",end):
+        return False
+    try:
+        date.fromisoformat({4:end+"-01-01",7:end+"-01"}.get(len(end),end))
+    except ValueError:
+        return False
+    today=date.today().isoformat()
+    return end<today[:len(end)] if len(end)<10 else end<=today
+
+
+def _municipal_franchise_row(site,detail_bounds,detail_ids,issues):
+    point=Point(site["longitude"],site["latitude"])
+    identity=site["identity"]
+    if detail_bounds.covers(point) or identity in detail_ids or not re.fullmatch(r"way/[0-9]+",identity):
+        return None
+    url="https://api.openstreetmap.org/api/0.6/"+identity+"/full"
+    try:
+        # A cached active branch cannot establish that a missing or deleted way is still in use.
+        xml=ET.fromstring(fetch(url,262144,current_only=True))
+        exact=xml.findall(f"way[@id='{identity[4:]}']")
+        nodes={node.get("id") for node in xml.iterfind("node")}
+        if len(exact)!=1 or exact[0].get("visible")=="false" or any(
+                node.get("ref") not in nodes for node in exact[0].iterfind("nd")):
+            raise ValueError("Exact OSM building outline is unavailable or incomplete")
+        return next((row for row in features(xml) if row[4]==identity),None)
+    except ERRORS as exc:
+        issues.append(dict(feature=identity,source=url,issue=str(exc)[:180]))
+        return None
+
+
+def franchise_sites(features, area, directory, *, municipal_lookup=None):
+    """Load reviewed, branch-specific exteriors only while the mapped owner and outline agree."""
+    assets = Path(__file__).with_name("Landmarks")
+    records = []
+    for site in json.loads((assets / "franchise-sites.json").read_text(encoding="utf8")):
+        if not area.covers(Point(site["longitude"], site["latitude"])):
+            continue
+        row = next((row for row in features if row[4] == site["identity"]), None)
+        if row is None and municipal_lookup is not None:
+            row = municipal_lookup(site)
+        if row is None:
+            continue
+        tags, _, _, footprint, _ = row
+        if (tags.get("brand:wikidata") != site["brandWikidata"] or tags.get("amenity") != site["amenity"]
+                or tags.get("building") in (None, "no", "roof") or _closed_franchise(tags)
+                or footprint is None or footprint.is_empty):
+            continue
+        reference = Polygon(site["sourceFootprint"])
+        if reference.intersection(footprint).area < .985 * reference.union(footprint).area:
+            continue
+        filename = site["id"] + ".npz"
+        copyfile(assets / filename, directory / filename)
+        records.append(site)
+    return records
+
+
+def acquire(source,c,xml,municipality=None,*,detail_bounds=None):
     global _deadline
     _deadline=time.monotonic()+90
     directory=source/"DiscoveredLandmarks";directory.mkdir(exist_ok=True)
@@ -159,7 +229,15 @@ def acquire(source,c,xml,municipality=None):
     urls=list(tile_urls((west-3500/sx,south-3500/sz,east+3500/sx,north+3500/sz)))
     core=features(xml)
     installed=json.loads((Path(__file__).with_name("Landmarks")/"catalog.json").read_text("utf8"))
-    entries=[];issues=[];records=[];assigned={r["identity"] for r in installed}
+    entries=[];issues=[];records=[]
+    municipal_lookup=None
+    if municipality:
+        detailed=box(*detail_bounds) if detail_bounds is not None else core_bounds
+        detailed_ids={"way/"+way.get("id") for way in xml.iterfind("way") if way.get("id")}
+        def municipal_lookup(site):
+            return _municipal_franchise_row(site,detailed,detailed_ids,issues)
+    franchises=franchise_sites(core,area,directory,municipal_lookup=municipal_lookup)
+    assigned={r["identity"] for r in installed+franchises}
     for url in urls[:60]:
         try:raw=fetch(url,1200000)
         except HTTPError as exc:
@@ -262,6 +340,7 @@ def acquire(source,c,xml,municipality=None):
                 archive.writestr("COPYING",license_pack.read("COPYING"))
             archive.writestr("Credits.json",json.dumps(records,ensure_ascii=False))
     from mapped_landmark_parts import reconstructions
+    records.extend(franchises)
     occupied={r["identity"]:Polygon(r["footprint"]).buffer(0) if r["footprint"] else None for r in installed+records}
     records.extend(reconstructions(xml,core,occupied,directory,area))
     (directory/"catalog.json").write_text(json.dumps(records,ensure_ascii=False),"utf8")

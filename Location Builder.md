@@ -74,6 +74,8 @@ Frederick County GIS pavement inventory: https://fcgis.frederickcountymd.gov/ser
 
 In Create Area, select **Detail · Survey**. **Photos · Local + online** combines the configured imagery services with your own capture. **Photos · Local only** uses your survey folder while the other geographic data services continue to supply the map. The **Photo folder** button opens the folder you can copy images into. Each immediate subfolder can hold a separate capture.
 
+For ordinary JPG or PNG files, open **Building Photos** and link each picture to an address and the face it shows. You can use several pictures at the same address. Include a straight-on photo of each wall you want to reference. For an oblique photo, select the same wall and turn on **Corner view**. After you generate or rerender the area, the gallery shows which pictures contributed. You can edit or unlink each picture independently.
+
 Walk along a public sidewalk taking overlapping photos of the same frontage from several positions. Keep the entrance, porch and eaves visible. Straight-on and oblique views of the same features help estimate depth. Keep people and parked cars out of frame where possible. Use images you have permission to share with the map. A phone JPEG can supply latitude, longitude, true camera heading and 35 mm equivalent focal length through EXIF. For cameras without all four fields, place a cameras.json manifest beside the images.
 
 ```json

@@ -28,17 +28,17 @@ public partial class DriveHud
         var job=CurrentAreaBuild;
         if(!job||!job.Busy&&!job.Unread)return;
         string message=job.Busy?(job.Progress.AwaitingSave?AreaBuildProgress.PauseToSave:job.Name+"  ·  "+job.Progress.Percent+"%"):
-            job.Result!=null?job.Result.name+" saved  ·  World → Create area":"Area build stopped  ·  World → Create area";
+            job.Result!=null?job.Result.name+" saved  ·  World → Build activity":"Area build stopped  ·  World → Build activity";
         Box(width*.5f-220,53,440,30,ink);
         Label(width*.5f-214,53,428,30,message,16,ivory,false,TextAnchor.MiddleCenter);
     }
-    void OpenAreaOverlay(bool saved){
+    void OpenAreaOverlay(DriveTitle.AreaView view){
         if(areaOverlay||!session.Ready)return;
         var panel=new GameObject("Area form");
         panel.transform.SetParent(transform,false);
         areaOverlay=panel.AddComponent<DriveTitle>();
         session.Car.AreaFormOpen=true;
-        areaOverlay.InitializeAreaOverlay(session,this,saved);
+        areaOverlay.InitializeAreaOverlay(session,this,view);
     }
     internal void AreaOverlayClosed(DriveTitle panel){
         if(!ReferenceEquals(areaOverlay,panel))return;

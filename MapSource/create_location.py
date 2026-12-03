@@ -175,9 +175,11 @@ def run(c):
     stage(39,"Matching building surveys and addresses")
     with gzip.open(osmfile) as saved:
         osm_data=ET.parse(saved).getroot()
+    from maryland_aerial import acquire as acquire_maryland_aerial
+    acquire_maryland_aerial(source,c,osm_data,bounds,activity,outline)
     activity("Finding site-specific landmark exteriors for this area")
     from geographic_landmarks import acquire as acquire_landmarks
-    discovered=acquire_landmarks(source,c,osm_data,municipality)
+    discovered=acquire_landmarks(source,c,osm_data,municipality,detail_bounds=tuple(map(float,bounds.split(","))))
     enrich(source,slug,bounds,osm_data)
     from building_evidence import acquire as acquire_buildings
     stage(44,"Matching architectural records to buildings")
@@ -225,6 +227,12 @@ def run(c):
               water_plan=source/"municipal-water.json.gz",core_osm=osmfile)
         desc["name"]=municipality[0][:60]
     landmarks=streets.get("landmarks",[])
+    modeled={r["id"] for r in landmarks}
+    catalog=ROOT/"MapSource/Landmarks"
+    records=json.loads((catalog/"catalog.json").read_text(encoding="utf8")) if modeled else []
+    credits=[r for r in records+discovered if r["id"] in modeled]
+    from reviewed_rights import landmark_model_credits
+    landmark_credit=landmark_model_credits(credits)
     desc["landmarkModels"]=sum(r["status"] in ("specific model","source-matched model") for r in landmarks)
     review={r["osm"] or r.get("sourceId") for r in streets.get("landmarkInventory",[]) if r["status"]!="specific model"}
     review.update(r["osm"] for r in landmarks if r["status"]!="specific model")
@@ -271,13 +279,9 @@ def run(c):
             evidence=route_evidence_summary(roads["routes"])
             if evidence:report["trafficRouteEvidence"]=evidence
             archive.writestr("Sources/Generation-report.json",json.dumps(report,indent=2,ensure_ascii=False))
-            modeled={r["id"] for r in streets.get("landmarks",[])}
-            catalog=ROOT/"MapSource/Landmarks"
             if "freedom-tower" in modeled:
                 archive.write(catalog/"lower-manhattan-skyline.json.gz","Sources/lower-manhattan-skyline.json.gz")
             if modeled:
-                records=json.loads((catalog/"catalog.json").read_text(encoding="utf8"))
-                credits=[r for r in records+discovered if r["id"] in modeled]
                 archive.writestr("Sources/Landmarks.json",json.dumps(credits,ensure_ascii=False))
                 if any("author" in r and r["id"] in modeled for r in records):
                     archive.write(catalog/"FlightGear-model-sources.zip","Sources/FlightGear-model-sources.zip")
@@ -291,6 +295,7 @@ def run(c):
             stage(96,"Packing source records and attribution")
             if streets.get("facadePhotos"):archive.write(output/"FacadePhotos.png","FacadePhotos.png")
             archive.write(source/"facade-photos.json","Sources/facade-photos.json")
+            archive.write(source/"building-photo-report.json","Sources/building-photo-report.json")
             if not c.get("quickBuild"):
                 for item in source.glob("roof-ortho*"):archive.write(item,"Sources/"+item.name)
             if (source/"us-residential-footprints.geojson.gz").exists():
@@ -329,6 +334,10 @@ def run(c):
             from dutch_buildings import CREDIT
             from reviewed_rights import model_credits
             extra=CREDIT+"\n" if (source/"dutch-survey.json.gz").exists() else ""
+            if streets.get("marylandAerial"):
+                reference=streets["marylandAerial"]
+                archive.writestr("Sources/maryland-aerial.json",json.dumps(reference))
+                extra+=reference["provider"]+" "+reference["service"]+"\n"
             extra+=model_credits(streets.get("regionalAssetCatalog",{}).get("assets",{}))
             if report["historicInventoryCoverage"]:
                 extra+="Historic district facts: Maryland iMAP, Maryland Department of Planning, Maryland Historical Trust, and National Park Service National Register nominations. Document URLs and pages accompany individual street elevations in Streets.json. Historical photographs are reference only.\n"
@@ -344,7 +353,7 @@ def run(c):
             if (source/"phl-canopy.json.gz").exists():extra+="City of Philadelphia, Parks & Recreation, 2015 LiDAR canopy and trail inventories. Projected and clipped for the game. City terms and service references in Sources/source-catalog.json.\n"
             if (source/(slug+"-street-trees.json.gz")).exists():extra+="NYC Parks 2015 Street Tree Census, https://data.cityofnewyork.us/d/uvpi-gqnh. Trunk diameters converted from inches.\n"
             extra+="".join(f"{s['provider']} — {s['terms']}. Adapted to the local game mesh. {s['url']}\n" for s in world_sources if s.get('terms'))
-            archive.writestr("Attribution.txt",extra+f"Map data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright\nTerrain: {terrain_name}. Aerial cover where available: USDA NAIP / USGS The National Map. Chesapeake land cover where available: UVM Spatial Analysis Laboratory, Chesapeake Conservancy and USGS. USGS 3DEP point-cloud roof measurements where available. Residential footprint and occupancy enrichment where available: FEMA and Oak Ridge National Laboratory, USA Structures. Street photographs guided the modeled facades. Their authors, URLs and source licenses are listed in Sources/facade-photos.json. Source details in Sources/.\n")
+            archive.writestr("Attribution.txt",extra+landmark_credit+f"Map data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright\nTerrain: {terrain_name}. Aerial cover where available: USDA NAIP / USGS The National Map. Chesapeake land cover where available: UVM Spatial Analysis Laboratory, Chesapeake Conservancy and USGS. USGS 3DEP point-cloud roof measurements where available. Residential footprint and occupancy enrichment where available: FEMA and Oak Ridge National Laboratory, USA Structures. Street photographs guided the modeled facades. Their authors, URLs and source licenses are listed in Sources/facade-photos.json. Source details in Sources/.\n")
         # A failed or cancelled geometry/pack operation has no eligible observations.
         if learners:
             new_heights=learners["height_learner"].commit()
@@ -363,6 +372,7 @@ def run(c):
             archive.write(item,item.name)
         if streets.get("facadePhotos"):archive.write(output/"FacadePhotos.png","FacadePhotos.png")
         archive.write(source/"facade-photos.json","facade-photos.json")
+        archive.write(source/"building-photo-report.json","building-photo-report.json")
         if not c.get("quickBuild"):
             for item in source.glob("roof-ortho*"):archive.write(item,item.name)
         if not c.get("quickBuild") and (source/"us-residential-footprints.geojson.gz").exists():
@@ -371,10 +381,15 @@ def run(c):
             archive.write(source/"county-pavement.geojson.gz","county-pavement.geojson.gz")
         if (source/"building-evidence.json").exists():
             archive.write(source/"building-evidence.json","building-evidence.json")
+        if modeled:archive.writestr("Sources/Landmarks.json",json.dumps(credits,ensure_ascii=False))
         from dutch_buildings import CREDIT
         extra=CREDIT+"\n" if (source/"dutch-survey.json.gz").exists() else ""
+        if streets.get("marylandAerial"):
+            reference=streets["marylandAerial"]
+            archive.writestr("Sources/maryland-aerial.json",json.dumps(reference))
+            extra+=reference["provider"]+" "+reference["service"]+"\n"
         if (source/(slug+"-street-trees.json.gz")).exists():extra+="NYC Parks 2015 Street Tree Census, https://data.cityofnewyork.us/d/uvpi-gqnh. Trunk diameters converted from inches.\n"
-        archive.writestr("Attribution.txt",extra+f"Map data © OpenStreetMap contributors under ODbL 1.0. https://www.openstreetmap.org/copyright\nElevation from {terrain_name}. Residential footprint and occupancy enrichment where available: FEMA and Oak Ridge National Laboratory, USA Structures. See sources.json for the extract URLs.\n")
+        archive.writestr("Attribution.txt",extra+landmark_credit+f"Map data © OpenStreetMap contributors under ODbL 1.0. https://www.openstreetmap.org/copyright\nElevation from {terrain_name}. Residential footprint and occupancy enrichment where available: FEMA and Oak Ridge National Laboratory, USA Structures. See sources.json for the extract URLs.\n")
     stage(98,"Map package written")
     print(f"{desc['name']}: {zonesX} × {zonesZ} zones, up to {c['perZone']} people per zone, {len(roads['routes'])} traffic circuits, {len(streets['buildings'])} building records.",flush=True)
 if __name__=="__main__":

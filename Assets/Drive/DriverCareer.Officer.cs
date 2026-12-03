@@ -178,7 +178,7 @@ public sealed partial class DriverCareer
         bool recorded=c.officerOutfitPlusOne>0&&c.officerOutfitPlusOne<=count;
         if(!o.body){
             o.body=new GameObject("Arresting officer").transform;o.body.SetParent(transform,false);
-            o.outfit=c.patrolSlot>=0&&c.patrolSlot<session.Traffic.Count?session.Traffic.DriverOutfit(c.patrolSlot):0;
+            o.outfit=recorded?c.officerOutfitPlusOne-1:session.Traffic.DriverOutfit(c.patrolSlot);
             o.shown=c.officerAt;o.body.position=o.shown;
             OfficerTarget.Attach(o.body.gameObject,this,key);
         }

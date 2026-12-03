@@ -154,13 +154,28 @@ def enrich(source,slug,bounds,osm):
             layers=list(pool.map(layer,DRAINAGE_LAYERS))
         save("street-drainage.json.gz",dict(bounds=bounds,terms=DRAINAGE_TERMS,layers=layers))
 
+    def storage_parcels():
+        if area!="frederick":return
+        from large_site_buildings import STORAGE_PARCEL_SOURCE, registered_storage_parcels
+        points=[]
+        for node in osm.iter("node"):
+            if any(t.get("k")=="shop" and t.get("v") in ("storage_rental","self_storage") for t in node.findall("tag")):
+                points.append((node.get("id"),float(node.get("lon")),float(node.get("lat"))))
+        points=sorted(points)[:8]
+        if points:
+            geometry=json.dumps({"points":[[x,z] for _,x,z in points],"spatialReference":{"wkid":4326}},separators=(",",":"))
+            row=read(STORAGE_PARCEL_SOURCE,dict(where="1=1",outFields="OBJECTID",geometry=geometry,
+                     geometryType="esriGeometryMultipoint",inSR=4326,spatialRel="esriSpatialRelIntersects",
+                     returnGeometry="true",outSR=4326,f="geojson",resultRecordCount=24),timeout=6)
+            save("storage-parcels.json.gz",dict(source=STORAGE_PARCEL_SOURCE,records=registered_storage_parcels(row,points)))
+
     def fetch(task,suffix):
         try:task()
         except Exception as exc:
             cached=HERE/(area+"-"+suffix)
             if cached.exists():shutil.copyfile(cached,source/(slug+"-"+suffix))
             print(f"Optional {area} {suffix} survey unavailable ({type(exc).__name__}). Using mapped tags and available records.",flush=True)
-    with ThreadPoolExecutor(4) as pool:
-        list(pool.map(fetch,(facades,roofs,addresses,drainage),
-            ("facades.json.gz","roofs.geojson.gz","addresses.json.gz","street-drainage.json.gz")))
+    with ThreadPoolExecutor(5) as pool:
+        list(pool.map(fetch,(facades,roofs,addresses,drainage,storage_parcels),
+            ("facades.json.gz","roofs.geojson.gz","addresses.json.gz","street-drainage.json.gz","storage-parcels.json.gz")))
 
