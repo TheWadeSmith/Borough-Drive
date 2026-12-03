@@ -292,7 +292,7 @@ def run(c):
             if local.exists():known.update(json.loads(local.read_text(encoding="utf8")))
             used={s["mark"] for s in streets["shopSigns"] if s.get("mark") in known}
             if used:archive.writestr("Sources/BrandCredits.json",json.dumps({k:known[k] for k in sorted(used)},ensure_ascii=False))
-            for item in (cfg,stamp,osmfile,tif,*source.glob("naip*"),*source.glob("*-canopy.*"),*source.glob("*-facades.json.gz"),*source.glob("*-addresses.json.gz"),*source.glob("*-roofs.geojson.gz"),*source.glob("*-parcels.json.gz"),*source.glob("*-parks.json.gz"),*source.glob("*-street-trees.json.gz"),*source.glob("*-road-survey.json.gz"),*source.glob("roof-surface.*")):
+            for item in (cfg,stamp,osmfile,tif,*source.glob("naip*"),*source.glob("*-canopy.*"),*source.glob("*-facades.json.gz"),*source.glob("*-addresses.json.gz"),*source.glob("*-roofs.geojson.gz"),*source.glob("*-parcels.json.gz"),*source.glob("*-parks.json.gz"),*source.glob("*-street-trees.json.gz"),*source.glob("*-road-survey.json.gz"),*source.glob("*-street-drainage.json.gz"),*source.glob("roof-surface.*")):
                 archive.write(item,"Sources/"+item.name)
             if (source/"gsi-aerial.json").exists():
                 credit=json.loads((source/"gsi-aerial.json").read_text())
@@ -326,6 +326,9 @@ def run(c):
             if (source/"southland-imagery.json").exists():
                 from southland_imagery import CREDIT as nz_credit
                 extra+=nz_credit+"\n";archive.write(source/"southland-imagery.json","Sources/southland-imagery.json")
+            if (source/(slug+"-street-drainage.json.gz")).is_file():
+                from area_surveys import DRAINAGE_TERMS
+                extra+=f"City of Frederick SpiresGIS stormwater and sewer surface structures, clipped to this area. {DRAINAGE_TERMS}\n"
             if (source/"phl-canopy.json.gz").exists():extra+="City of Philadelphia, Parks & Recreation, 2015 LiDAR canopy and trail inventories. Projected and clipped for the game. City terms and service references in Sources/source-catalog.json.\n"
             if (source/(slug+"-street-trees.json.gz")).exists():extra+="NYC Parks 2015 Street Tree Census, https://data.cityofnewyork.us/d/uvpi-gqnh. Trunk diameters converted from inches.\n"
             extra+="".join(f"{s['provider']} — {s['terms']}. Adapted to the local game mesh. {s['url']}\n" for s in world_sources if s.get('terms'))
@@ -335,7 +338,7 @@ def run(c):
     with ZipFile(source/"map-data.zip","w",ZIP_DEFLATED,compresslevel=5) as archive:
         for pattern in ("world-surveys.json.gz","mass-*.geojson.gz","cape-plan-*.geojson.gz","vegetation-returns.npz","naip*"):
             for item in source.glob(pattern):archive.write(item,item.name)
-        for item in (cfg,stamp,osmfile,tif,output/"District.borough",output/"DistrictMap.png",output/"Streets.json",output/"TrafficRoutes.json",*source.glob("*-canopy.*"),*source.glob("*-facades.json.gz"),*source.glob("*-parcels.json.gz"),*source.glob("*-parks.json.gz"),*source.glob("*-street-trees.json.gz"),*source.glob("*-road-survey.json.gz"),*source.glob("roof-surface.*")):
+        for item in (cfg,stamp,osmfile,tif,output/"District.borough",output/"DistrictMap.png",output/"Streets.json",output/"TrafficRoutes.json",*source.glob("*-canopy.*"),*source.glob("*-facades.json.gz"),*source.glob("*-parcels.json.gz"),*source.glob("*-parks.json.gz"),*source.glob("*-street-trees.json.gz"),*source.glob("*-road-survey.json.gz"),*source.glob("*-street-drainage.json.gz"),*source.glob("roof-surface.*")):
             archive.write(item,item.name)
         if streets.get("facadePhotos"):archive.write(output/"FacadePhotos.png","FacadePhotos.png")
         archive.write(source/"facade-photos.json","facade-photos.json")

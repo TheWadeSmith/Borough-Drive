@@ -9,7 +9,7 @@ from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
 
 
-def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_tags,group,face,sidewalk=None):
+def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_tags,group,face,sidewalk=None,*,litter_space=None,draw_gutter=True):
     rng=random.Random(671042)
     counts=collections.Counter()
     hotspots=STRtree([Point(o["x"],o["z"]) for o in street_objects if o["kind"] in
@@ -17,11 +17,13 @@ def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_
     trees=STRtree([Point(nodes[n]) for n,t in node_tags.items() if t.get("natural")=="tree" and t.get("leaf_type")!="needleleaved"])
     safe=play.difference(obstacles.union(water).buffer(.65))
     walk=safe.difference(roads).buffer(-.40)
+    if litter_space is not None:
+        walk = walk.intersection(litter_space)
     for geom in (walk,roads,green,paths,paved):shapely.prepare(geom)
 
     def item(x,z,kind):
         if not shapely.contains_xy(walk,x,z):return
-        y=(.152 if shapely.contains_xy(paved,x,z) else .14 if shapely.contains_xy(paths,x,z) else .12)+.007
+        y=(.12 if litter_space is not None else .152 if shapely.contains_xy(paved,x,z) else .14 if shapely.contains_xy(paths,x,z) else .12)+.007
         angle=rng.uniform(0,math.tau);co,si=math.cos(angle),math.sin(angle)
         phase=rng.uniform(0,6.28)
         g=group("Street litter and leaves",(x,z),False)
@@ -66,17 +68,19 @@ def bake(play,roads,obstacles,water,green,paths,paved,street_objects,nodes,node_
                 w=rng.uniform(.21,.59);l=rng.uniform(.65,2.6)
                 start=(q.x+nx*.04,q.y+nz*.04)
                 points=[(start[0]+dx*u+nx*v,start[1]+dz*u+nz*v) for u,v in ((-l,0),(-l*.7,w*.68),(l*.1,w),(l,w*.32),(l*.83,0))]
-                if (sidewalk is None or sidewalk.distance(q)<.1) and all(shapely.contains_xy(roads,x,z) for x,z in points) and safe.covers(q):
+                if draw_gutter and (sidewalk is None or sidewalk.distance(q)<.1) and all(shapely.contains_xy(roads,x,z) for x,z in points) and safe.covers(q):
                     g=group("Kerb weathering",(q.x,q.y),False)
                     face(g,[(x,-.019,z) for x,z in points],[(0,0),(.68,0),(1,0),(.32,0),(0,0)],
                          (86,93,97),30,[0,1,2,0,2,3,0,3,4])
                     counts["gutterPatches"]+=1
                 sx,sz=q.x-nx*rng.uniform(.55,1.45),q.y-nz*rng.uniform(.55,1.45)
                 near_tree=len(trees.query(q,predicate="dwithin",distance=11)) or green.distance(q)<4
-                if near_tree and rng.random()<.72:
-                    for _ in range(rng.randint(3,9)):item(sx+rng.uniform(-.8,.8),sz+rng.uniform(-.8,.8),"leaves")
+                if near_tree and rng.random()<(.48 if litter_space is not None else .72):
+                    for _ in range(rng.randint(2,5) if litter_space is not None else rng.randint(3,9)):
+                        item(sx+rng.uniform(-.8,.8),sz+rng.uniform(-.8,.8),"leaves")
                 busy=len(hotspots.query(q,predicate="dwithin",distance=10))
-                if rng.random()<(.29 if busy else .035):item(sx,sz,"paper" if rng.random()<.81 else "cans")
+                chance=(.18 if busy else .012) if litter_space is not None else (.29 if busy else .035)
+                if rng.random()<chance:item(sx,sz,"paper" if rng.random()<.81 else "cans")
     # A few scraps near mapped stops and bins, including plazas away from a kerb.
     for center in hotspots.geometries:
         if rng.random()<.56:

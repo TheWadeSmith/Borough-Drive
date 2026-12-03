@@ -2,6 +2,8 @@
 import hashlib,math,json
 from pathlib import Path
 from functools import lru_cache
+
+import numpy as np
 from shapely.geometry import Point,LineString,Polygon,MultiPolygon,MultiPoint
 from shapely.ops import unary_union,nearest_points,substring
 from shapely import affinity, get_coordinates
@@ -441,6 +443,154 @@ def aerial_entrances(yard, roof, roads, services, cover, route_clear):
         entries.append(dict(road=a,inside=b,siteConnection=edge,source=src,roadId=key))
     return entries
 
+PUMP_MIN_TURN_RADIUS=5.
+PUMP_ENTRY_TURN_RADIUS=6.
+PUMP_SAMPLE_SPACING=.40
+
+
+def pump_entry_path(mapped):
+    """Round the mapped drive in place while retaining its entry and exit tangents."""
+    if mapped.is_closed or not mapped.is_simple:
+        return None
+    points=np.array(mapped.coords)
+    steps=np.diff(points,axis=0)
+    lengths=np.linalg.norm(steps,axis=1)
+    if min(lengths)<.01:
+        return None
+    tangents=steps/lengths[:,None]
+    cross=tangents[:-1,0]*tangents[1:,1]-tangents[:-1,1]*tangents[1:,0]
+    turns=np.arctan2(cross,np.sum(tangents[:-1]*tangents[1:],axis=1))
+    weights=np.tan(abs(turns)/2)
+    occupied=np.r_[0.,weights]+np.r_[weights,0.]
+    turns_here=occupied>1e-8
+    radius=PUMP_ENTRY_TURN_RADIUS
+    if np.any(turns_here):
+        available=(lengths[turns_here]-.02)/occupied[turns_here]
+        radius=min(radius,float(min(available)))
+        if radius<PUMP_MIN_TURN_RADIUS+.02:
+            return None
+    runs=radius*weights
+    result=[points[0]]
+    for i,(turn,run) in enumerate(zip(turns,runs)):
+        if run<1e-6:
+            result.append(points[i+1])
+            continue
+        lead=tangents[i]
+        entry=points[i+1]-run*lead
+        sign=math.copysign(1.,turn)
+        normal=sign*np.array([-lead[1],lead[0]])
+        center=entry+radius*normal
+        angle0=math.atan2(-normal[1],-normal[0])
+        count=math.ceil(radius*abs(turn)/PUMP_SAMPLE_SPACING)
+        angles=angle0+np.linspace(0,turn,count+1)
+        arc=center+radius*np.column_stack((np.cos(angles),np.sin(angles)))
+        result.extend(arc)
+    result.append(points[-1])
+    # Keep the inferred centerline close to the mapped driveway even on open lots.
+    if not mapped.buffer(1.85).covers(LineString(result)):
+        return None
+    return result,tangents[-1],radius if np.any(runs>=1e-6) else math.inf
+
+
+def cubic_peak_curvature(a,b,c,d):
+    """Check the cubic between exported samples, including its endpoints."""
+    from numpy.polynomial import Polynomial
+    terms=np.array([3*(b-a),6*(c-2*b+a),3*(d-3*c+3*b-a)])
+    vx,vz=map(Polynomial,terms.T)
+    ax,az=vx.deriv(),vz.deriv()
+    speed_sq=vx*vx+vz*vz
+    cross=vx*az-vz*ax
+    # Derivative of cross / speed^3 vanishes at numerator roots.
+    slope=2*cross.deriv()*speed_sq-3*cross*speed_sq.deriv()
+    def interior(poly):
+        return [z.real for z in poly.roots() if abs(z.imag)<1e-8 and 0<z.real<1]
+    if min(speed_sq(np.array([0.,1.,*interior(speed_sq.deriv())])))<.01:
+        return math.inf
+    t=np.array([0.,1.,*interior(slope)])
+    return float(max(abs(cross(t))/speed_sq(t)**1.5))
+
+
+def exported_pump_path(coords):
+    """Measure the serialized path, including both joins and the final alignment."""
+    line=LineString(coords).segmentize(PUMP_SAMPLE_SPACING)
+    # Remove repeated positions only when consecutive rounding duplicates a sample.
+    samples=np.round(np.asarray(line.coords),6)
+    keep=np.r_[True,np.any(samples[1:]!=samples[:-1],axis=1)]
+    samples=samples[keep]
+    line=LineString(samples)
+    if line.is_closed or not line.is_simple:
+        return None
+    delta=np.diff(samples,axis=0)
+    lengths=np.linalg.norm(delta,axis=1)
+    tangents=delta/lengths[:,None]
+    before,after=tangents[:-1],tangents[1:]
+    if np.any((before*after).sum(axis=1)<=0):
+        return None
+    chord=np.linalg.norm(samples[2:]-samples[:-2],axis=1)
+    cross=before[:,0]*after[:,1]-before[:,1]*after[:,0]
+    curvature=float(max(abs(2*cross/chord),default=0.))
+    heading=before+after
+    heading/=np.linalg.norm(heading,axis=1)[:,None]
+    return line,samples,np.vstack((tangents[0],heading,tangents[-1])),curvature
+
+
+def pump_route_sweep(samples,headings):
+    from traffic_trips import CURB_HALF_LENGTH, CURB_HALF_WIDTH
+    bounds=[rect(point,heading,2*CURB_HALF_WIDTH,2*CURB_HALF_LENGTH)
+            for point,heading in zip(samples,headings)]
+    return join(a.union(b).convex_hull for a,b in zip(bounds,bounds[1:])).buffer(.20)
+
+
+def pump_approach(entries, stop, axis, paved, blocked):
+    """Find a curvature- and clearance-checked forward passenger-car approach."""
+    best=None
+    t=np.linspace(0,1,49)[:,None]
+    q=1-t
+    for index,entry in enumerate(entries):
+        mapped=entry_line(entry)
+        if mapped.length<3 or mapped.distance(Point(stop))>38:
+            continue
+        prefix=pump_entry_path(mapped)
+        if prefix is None:
+            continue
+        prefix_points,start_heading,prefix_radius=prefix
+        start=prefix_points[-1]
+        for direction in (np.asarray(axis),-np.asarray(axis)):
+            for straight in (5.,6.5,8.):
+                end=np.array(stop)-straight*direction
+                span=np.linalg.norm(end-start)
+                if not 2.5<=span<=35:
+                    continue
+                for first in (.25,.35,.45,.55,.65,.80,1.):
+                    for last in (.25,.35,.45,.55,.65,.80,1.):
+                        a,b,c,d=start,start+span*first*start_heading,end-span*last*direction,end
+                        curve=q**3*a+3*q*q*t*b+3*q*t*t*c+t**3*d
+                        path=exported_pump_path([*prefix_points,*curve[1:],stop])
+                        if path is None:
+                            continue
+                        line,samples,headings,sampled_curvature=path
+                        limit=1/PUMP_MIN_TURN_RADIUS
+                        if (sampled_curvature>limit or not paved.covers(line)
+                                or blocked.intersects(line)):
+                            continue
+                        peak=max(sampled_curvature,1/prefix_radius,cubic_peak_curvature(a,b,c,d))
+                        if peak>limit:
+                            continue
+                        sweep=pump_route_sweep(samples,headings)
+                        if not paved.covers(sweep) or sweep.intersects(blocked):
+                            continue
+                        gap=sweep.distance(paved.boundary)
+                        if not blocked.is_empty:gap=min(gap,sweep.distance(blocked))
+                        score=(-min(gap,1.),line.length)
+                        if best is None or score<best[0]:
+                            # Floor the bound. A straight approach has no finite turn radius.
+                            radius=math.floor(100/peak)/100 if peak>1e-8 else None
+                            best=(score,dict(entry=index,route=samples.tolist(),heading=angle(direction),
+                                             straightM=straight,minimumTurnRadiusM=radius,
+                                             marginM=round(gap,3)),sweep)
+    return best
+
+
 def store_walk(door, outward, yard, paths, keepout, max_distance=11):
     """Connect the door to a nearby mapped walk with room for the full apron."""
     window=Point(door).buffer(max_distance+2)
@@ -804,6 +954,10 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                        LineString([pos,nearest_points(pos,region)[1]]))
                           for pos in entry_positions)]
         reserved_stops=[]
+        pending_pump_cars=[]
+        pump_approaches=[]
+        route_paving=join([yard,*cuts,pavement.intersection(yard.buffer(20))]) if entrances and installable else None
+        route_blocked=join([islands,yard_barriers,approach_solids]) if route_paving is not None else None
         for i,pp,_ in installable:
             part("dispenser",pp,pumpdir,.20,(1,1,1),ground,group,face,nav=nav)
             installations.append(pp)
@@ -819,6 +973,8 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                 if roof.covers(rect(lamp,v,.47,.70)):
                     lamp_height=datum-ground.height(*lamp)-.19
                     part("light",lamp,v,lamp_height,(1,1,1),ground,group,face,False)
+            fallback=None
+            selected=None
             for side_of_pump in (1,-1):
                 stop=add(pp,v,side_of_pump*(3.25 if truck else 2.6))
                 pad=rect(stop,pumpdir,2.45,5.6)
@@ -826,11 +982,30 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
                         or not any(region.covers(Point(stop)) for region in reachable)
                         or (surveyed_islands and any(other.intersects(pad) for other in reserved_stops))):
                     continue
+                if fallback is None:
+                    fallback=stop,pad
+                if truck or route_paving is None:
+                    break
+                approach=pump_approach(entrances,stop,pumpdir,route_paving,route_blocked)
+                if approach is not None and (selected is None or approach[0]<selected[0]):
+                    selected=(approach[0],stop,pad,approach[1],approach[2])
+            if fallback is None:
+                continue
+            if selected is not None:
+                _,stop,pad,approach,sweep=selected
+                positions.append(dict(pump=pp,stop=stop,heading=approach["heading"],approach=approach))
+                pump_approaches.append(sweep)
+                pump_lane.append(sweep)
+            else:
+                stop,pad=fallback
                 positions.append(dict(pump=pp,stop=stop,heading=angle(pumpdir)))
-                pump_lane.append(pad)
-                reserved_stops.append(pad)
-                if i and i%3==1:car(stop,pumpdir,(key,"pump",i),"fuel",key,45)
-                break
+                if i and i%3==1:pending_pump_cars.append((i,stop,pad))
+            pump_lane.append(pad)
+            reserved_stops.append(pad)
+        approach_envelope=join(pump_approaches)
+        for i,stop,pad in pending_pump_cars:
+            if not approach_envelope.intersects(pad):
+                car(stop,pumpdir,(key,"pump",i),"fuel",key,45)
         name=profile.name if profile else "7-Eleven" if reviewed_site else ""
         evidence_name="published operator and site address" if name else "unverified mapped name"
         from datetime import date
@@ -856,7 +1031,8 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
             for opt in options:
                 dot=Point(opt);basepad=dot.buffer(1.25)
                 if not lot.covers(basepad) or pavement.distance(basepad)<1.2 or shells.distance(basepad)<2 or roof.distance(basepad)<2.2:continue
-                if approach_mask.intersects(basepad) or any(link.distance(basepad)<2.6 for link in services):continue
+                if (approach_mask.intersects(basepad) or approach_envelope.intersects(basepad)
+                        or any(link.distance(basepad)<2.6 for link in services)):continue
                 if frontage.distance(dot)>32:continue
                 score=frontage.distance(dot)+.18*math.dist(opt,a)+(0 if grass.covers(dot) else 7)
                 candidates.append((score,opt))
@@ -914,6 +1090,8 @@ def build(all_polys,ways,nodes,node_tags,roads,view,walks,water,buildings,origin
         if reviewed_site:
             station.update(identityReference=GERMANTOWN_OPERATOR,address="21040 Henderson Corner Road")
         if surveyed_islands:
+            station.update(coverSoffitM=round(soffit_y,4),
+                           coverFootprint=pts(canopy_envelope.exterior)[:-1])
             station.update(catalogGeometry=dict(id=GERMANTOWN_MODEL,shapeEvidence="mapped canopy outline and permitted clearance; adapted model supports",
                                                 permit=GERMANTOWN_PLAN,specifiedClearanceM=round(GERMANTOWN_CLEARANCE,4),
                                                 predictedMinimumClearanceM=round(float(soffit_y-high_surface),4),

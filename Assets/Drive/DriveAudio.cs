@@ -40,7 +40,7 @@ public class DriveAudio : MonoBehaviour
     }
     public void Mix(float metresPerSecond,float load,float slip,bool handbrake,bool wreck)
     {
-        motor.Road(car.ModelType,metresPerSecond,load,!wreck&&!car.Stored&&!car.Away,car.View==1,true,1);
+        motor.Road(car.ModelType,metresPerSecond,load,!wreck&&car.RoadEngineRunning,car.View==1,true,1);
         tires.volume=Mathf.MoveTowards(tires.volume,Mathf.Clamp01(Mathf.Max(slip-.22f,handbrake?.55f:0)*Mathf.InverseLerp(2,10,metresPerSecond))*.32f,Time.deltaTime*2);
     }
     public static int Gear(float speed)=>speed<9?1:speed<16?2:speed<24?3:speed<32?4:5;

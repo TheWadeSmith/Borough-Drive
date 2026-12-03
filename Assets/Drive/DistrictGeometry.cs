@@ -31,6 +31,9 @@ public static class DistrictGeometry
         Material glass=null,fineLeaves=null;
         var districtFinishes=new Dictionary<string,Material>();
         var landmarkMaterials=new Dictionary<string,Material>();
+        var shopLights=new List<ShopWindowLights.Source>();
+        var roofCover=new List<Vector3>();
+        Material shopInterior=null;
         for (int i=0; i<count; i++)
         {
             int nameLength=file.ReadUInt16();
@@ -65,6 +68,9 @@ public static class DistrictGeometry
                 for(int j=0;j<vc;j++)uv[j]=new Vector2(pos[j].x,pos[j].z);
             }
             if(fixtures.Collect(title,pos,uv,colors,triangles)) continue;
+            bool displayInterior=ShopWindowLights.IsDisplay(title);
+            if(displayInterior)ShopWindowLights.Collect(pos,colors,triangles,map,shopLights);
+            StreetRoofCover.Collect(title,pos,triangles,roofCover);
             var mesh = new Mesh {name=title, indexFormat=vc>65535 ? IndexFormat.UInt32 : IndexFormat.UInt16};
             mesh.vertices=pos; mesh.uv=uv; mesh.colors32=colors; mesh.triangles=triangles;
             mesh.RecalculateNormals(); mesh.RecalculateBounds();
@@ -143,6 +149,14 @@ public static class DistrictGeometry
                 }
                 renderer.sharedMaterial=glass;
             }else renderer.sharedMaterial=tree||measuredFoliage?foliage:material;
+            if(displayInterior){
+                if(!shopInterior){
+                    shopInterior=new Material(material){name="Lit display interiors"};
+                    shopInterior.SetFloat("_BDShopInterior",1);
+                    save("Display interior material",shopInterior);
+                }
+                renderer.sharedMaterial=shopInterior;
+            }
             if(tree && title.Contains(" fine [")){
                 if(!fineLeaves){fineLeaves=new Material(foliage){name="Fine branches",mainTexture=atlas("Finishes/leaf-sprays")};save("fine leaf sprays",fineLeaves);}
                 renderer.sharedMaterial=fineLeaves;
@@ -179,6 +193,8 @@ public static class DistrictGeometry
                 tile.AddComponent<MeshCollider>().sharedMesh=mesh;
             }
         }
+        ShopWindowLights.Attach(root,shopLights);
+        StreetRoofCover.Attach(root,roofCover,map.parkingLayout);
         finishes.Apply();
         fixtures.Finish(save,root.transform,material);
         void Signs(ShopSign[] signs,string name){

@@ -24,6 +24,7 @@ public sealed class CoupeBody
         root=new GameObject("Vehicle bodywork").transform;root.SetParent(parent,false);
         TireContact.Attach(root,DriveCar.LengthScale(type));
         finishes=System.Array.ConvertAll(vehicle.materials,m=>new Material(m));
+        foreach(var material in finishes)VehicleLampGeometry.Bind(type,material);
         SetPaint(0);
         panels[0]=Part(type<DriveCar.Models.Length?DriveCar.Models[type]:"PoliceCar",vehicle.shell,Vector3.zero);
         panels[1]=Part("Driver door",vehicle.leftDoor,vehicle.leftHinge);
@@ -38,7 +39,9 @@ public sealed class CoupeBody
         renderer.sharedMaterials=finishes;return renderer;
     }
     public void SetPaint(int index){foreach(var m in finishes)if(m.HasProperty("_BodyTint"))m.SetColor("_BodyTint",PaintColor(index));}
-    public void SetLamps(bool on,bool brakes){foreach(var m in finishes)m.SetVector("_BDBrakeTurn",new Vector4(brakes?1:0,0,0,on?1:0));}
+    internal void SetLamps(VehicleLampState lamps){
+        foreach(var m in finishes)VehicleLampGeometry.SetState(m,lamps);
+    }
     public void SetWear(Vector4 dents,Vector4 flats,bool burning){foreach(var m in finishes){m.SetFloat("_BDWrecked",burning?1:0);m.SetVector("_Dents",dents);m.SetVector("_Flats",flats);}}
     public void Dispose(){root.gameObject.SetActive(false);Object.Destroy(root.gameObject);foreach(var m in finishes)Object.Destroy(m);}
 }

@@ -14,6 +14,54 @@ MD_FIELDS = dict(lon="mdp_longitude_mdp_field_digxcord_converted_to_wgs84", lat=
     wall="additional_c_a_m_a_data_dwelling_construction_code_mdp_field_strucnst_sdat_field_263",
     style="additional_c_a_m_a_data_building_style_code_and_description_mdp_field_strustyl_descstyl_sdat_field_264",
     use="land_use_code_mdp_field_lu_desclu_sdat_field_50")
+DRAINAGE_BASE = "https://spires.cityoffrederick.com/ArcGIS/rest/services/UtilitiesID/MapServer"
+DRAINAGE_TERMS = "https://www.cityoffrederickmd.gov/1306/Geographic-Information-Systems-GIS-Data"
+DRAINAGE_LAYERS = (
+    (1, "inlet", "Enabled"),
+    (2, "storm cover", "Enabled,BURIED"),
+    (8, "sewer cover", "COVERTYPE,SurfCover"),
+)
+
+
+def street_drainage_rows(kind, rows):
+    for feature in rows:
+        a = feature["attributes"]
+        geo = feature.get("geometry")
+        if not geo or a.get("Enabled") in (0,False,"0") or str(a.get("BURIED","")).lower() in ("1","true","yes","y"):
+            continue
+        if "buried" in str(a.get("SurfCover","")).lower() or "buried" in str(a.get("COVERTYPE","")).lower():
+            continue
+        # No layer unit is declared. Use the physical fallback instead of
+        # treating an ambiguous field as an inch or metre measurement.
+        yield [str(a["OBJECTID"]), kind, round(float(geo["x"]),8), round(float(geo["y"]),8)]
+
+
+def drainage_points(directory, slug, origin, scale):
+    file = directory/(slug+"-street-drainage.json.gz")
+    if not file.is_file():
+        return [], []
+    try:
+        with gzip.open(file,"rb") as stream:
+            payload=stream.read(2_000_001)
+        if len(payload)>2_000_000:
+            return [], []
+        data=json.loads(payload)
+        contacts = []
+        reports = []
+        for layer in data["layers"]:
+            rows = layer["records"]
+            url = layer["url"]
+            layer_id = layer["id"]
+            reports.append(dict(provider="City of Frederick SpiresGIS", layer=layer_id, url=url,
+                                terms=DRAINAGE_TERMS, records=len(rows), complete=layer["complete"]))
+            for identity,kind,x,z in rows:
+                xy = (x-origin[0])*scale[0],(z-origin[1])*scale[1]
+                contacts.append((f"frederick/{layer_id}/{identity}",kind,xy,None,url))
+        return contacts,reports
+    except (OSError,EOFError,ValueError,KeyError,TypeError):
+        return [], []
+
+
 def region(lon,lat):
     if -74.26 < lon < -73.70 and 40.49 < lat < 40.92:return "manhattan"
     if -77.72 < lon < -77.08 and 39.22 < lat < 39.73:return "frederick"
@@ -24,12 +72,12 @@ def enrich(source,slug,bounds,osm):
     west,south,east,north=map(float,bounds.split(","))
     area=region((west+east)/2,(south+north)/2)
     if not area:return
-    def read(url,params):
+    def read(url,params,*,timeout=18):
         full=url+"?"+urlencode(params)
         from area_downloads import cache_entry,cached,save_cache
         entry=cache_entry(full);saved=cached(entry,7)
         if saved:return json.loads(saved[0])
-        with urlopen(Request(full,headers={"User-Agent":"Borough Drive map authoring/1.8"}),timeout=18) as reply:data=reply.read(16_000_001)
+        with urlopen(Request(full,headers={"User-Agent":"Borough Drive map authoring/1.8"}),timeout=timeout) as reply:data=reply.read(16_000_001)
         if len(data)>16_000_000:raise ValueError("Municipal survey response exceeds district budget")
         result=json.loads(data)
         if not isinstance(result,dict) or "error" not in result:save_cache(entry,data,{"name":area,"url":full})
@@ -83,12 +131,36 @@ def enrich(source,slug,bounds,osm):
             street=a.get("FULL_STREET_NAME") if ny else a.get("ST_FULL")
             if street and num:rows.append([a["OBJECTID"],str(num),street.title(),g["x"],g["y"]])
         save("addresses.json.gz",dict(source=url,records=rows))
+    def drainage():
+        if area!="frederick" or east< -77.50 or west> -77.34 or north<39.34 or south>39.49:
+            return
+        def layer(entry):
+            layer_id,kind,fields = entry
+            endpoint = f"{DRAINAGE_BASE}/{layer_id}"
+            records = []
+            for page in range(5):
+                try:
+                    d=read(endpoint+"/query",dict(f="json",where="1=1",geometry=bounds,
+                        geometryType="esriGeometryEnvelope",spatialRel="esriSpatialRelIntersects",
+                        inSR=4326,outSR=4326,returnGeometry="true",outFields="OBJECTID,"+fields,
+                        orderByFields="OBJECTID",resultOffset=page*1000,resultRecordCount=1000),timeout=12)
+                    records.extend(street_drainage_rows(kind,d["features"]))
+                    if not d.get("exceededTransferLimit",False):
+                        return dict(id=layer_id,url=endpoint,records=records,complete=True)
+                except (OSError,ValueError,KeyError,TypeError):
+                    break
+            return dict(id=layer_id,url=endpoint,records=records,complete=False)
+        with ThreadPoolExecutor(3) as pool:
+            layers=list(pool.map(layer,DRAINAGE_LAYERS))
+        save("street-drainage.json.gz",dict(bounds=bounds,terms=DRAINAGE_TERMS,layers=layers))
+
     def fetch(task,suffix):
         try:task()
         except Exception as exc:
             cached=HERE/(area+"-"+suffix)
             if cached.exists():shutil.copyfile(cached,source/(slug+"-"+suffix))
             print(f"Optional {area} {suffix} survey unavailable ({type(exc).__name__}). Using mapped tags and available records.",flush=True)
-    with ThreadPoolExecutor(3) as pool:
-        list(pool.map(fetch,(facades,roofs,addresses),("facades.json.gz","roofs.geojson.gz","addresses.json.gz")))
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(fetch,(facades,roofs,addresses,drainage),
+            ("facades.json.gz","roofs.geojson.gz","addresses.json.gz","street-drainage.json.gz")))
 

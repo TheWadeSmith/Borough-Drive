@@ -316,8 +316,29 @@ def byerly_upper(edge,top,group,face):
         kit.block(a,b,top-.10,top+.045,-.10,.45,trim)
     return len(axes)*2
 
+def mount_shop_sign(kit, sign, ground, top, height, trim_depth):
+    """Seat an inferred print on its shop header above the glazed openings."""
+    if any(sign.get(key) for key in ("mark","signReference","signStudy","observedArt","mount","printPath")):
+        return
+    x,z=kit.a
+    u=(sign["x"]-x)*kit.dx+(sign["z"]-z)*kit.dz
+    half=sign["w"]/2
+    rise=(sign.get("h") or .75)/2
+    lower,upper=top-.48+.025+rise,height-.025-rise
+    if upper<lower or u-half<.045 or u+half>kit.span-.045:
+        return
+    center=max(lower,min(upper,sign["y"]-ground))
+    back=trim_depth+.008
+    front=back+.045
+    for mount in (u-half*.70,u+half*.70):
+        kit.block(mount-.045,mount+.045,center-.09,center+.09,.16,back,"shopframe")
+    kit.block(u-half-.025,u+half+.025,center-rise-.012,center+rise+.012,back,front,"shopframe")
+    sign.update(x=x+kit.dx*u+kit.dz*(front+.006),
+                z=z+kit.dz*u-kit.dx*(front+.006),y=ground+center,headerMounted=True)
+
+
 def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,reviewed_trim=None,
-         display_insert=None):
+         display_insert=None,*,inferred_sign=None,ground=None):
     kit=Elevation(edge,group,face);box=kit.block;span=kit.span
     top=min(3.58,height-.32); frame="ivoryenamel" if joinery=="pale divided" else "shopframe";glazing=((50,73,77),23)
     if span<4.3 or top<2.95:return False
@@ -371,6 +392,11 @@ def shop(edge,height,door,group,face,library=None,roof_trim=True,joinery=None,re
             box(start,end,top-1.00,top-.92,-.72,-.60,frame)
     box(0,span,top-.48,top-.14,-.91,.19,frame)
     box(0,span,top-.14,top+.04,-.15,.48,"weathertrim")
+    if inferred_sign is not None and library is None and reviewed_trim is None:
+        trim_depth=max(.48,.28+max(d for poly in SECTIONS["drip_cap"][1] for _,_,d in poly))
+        # Match the regular shop profile. Authored kits and reviewed trim own
+        # their own projection and are handled by their existing fitters.
+        mount_shop_sign(kit,inferred_sign,ground,top,height,trim_depth)
     if reviewed_trim and door is not None and top >= 3.25:
         from reviewed_art import SHOP_FASCIA_BACKING_DEPTH, emit_fascia
         triangles,datum=reviewed_trim

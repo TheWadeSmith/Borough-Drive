@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "1.23.20",
+      "title": "Street lighting, road details and patrol uniforms",
+      "notes": [
+        "Police officers wear patrol uniforms fitted to the existing citizen models, including when they leave their cruisers.",
+        "Vehicle lights follow the lenses on each model. Parked cars keep their driving lights off until the engine starts.",
+        "Generated shopping streets gain warmer evening window light and reflections on exposed damp pavement.",
+        "Newly generated streets can include storm inlets, manhole covers, pavement repairs, joints and scattered litter where the street layout supports them.",
+        "Improved the surveyed roof edge and sign clearance at Gladchuk Bros. and generated driving approaches to supported fuel pumps."
+      ]
+    },
+    {
       "version": "1.23.19",
       "title": "Career phone, civilian trips and East Coast streets",
       "notes": [

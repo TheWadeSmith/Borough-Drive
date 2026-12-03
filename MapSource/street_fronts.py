@@ -311,7 +311,7 @@ class Frontages:
                 for sign in signs:
                     u=along(sign);half=sign["w"]*.5
                     # Box backing ends just behind the sign face, which sits 23 cm from the wall.
-                    if not hanover and not hotel:
+                    if not (hanover or hotel or sign.get("headerMounted")):
                         backing=(208,208,200) if sign.get("mark") in ("Q487907","Q5310380") else trimcol
                         box(u-half-.035,u+half+.035,2.735,3.565,.215,backing,back=-.02)
                     if sign["kind"]=="bank" and sign["tenant"]=="Bank of America":

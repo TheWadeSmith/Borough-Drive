@@ -3,7 +3,9 @@ using UnityEngine;
 public static class TrafficBody
 {
     static readonly int[] mix={7,3,1,4,5,2,6,0};
-    public static int Model(int slot,ulong district)=>(slot%13==0?8:mix[(slot+(int)(district%8))%mix.Length]);
+    // The ambient roster reserves these NPC drivers for routine and dispatched patrols.
+    internal static bool PatrolDriver(int slot)=>slot%13==0;
+    public static int Model(int slot,ulong district)=>(PatrolDriver(slot)?8:mix[(slot+(int)(district%8))%mix.Length]);
     public static int Paint(int slot,ulong district){
         int model=Model(slot,district);
         if(model==8)return 2;

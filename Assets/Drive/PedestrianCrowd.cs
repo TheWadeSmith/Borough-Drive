@@ -236,7 +236,7 @@ public partial class PedestrianCrowd : MonoBehaviour
     int ZoneAt(Vector3 pos)=>Mathf.Clamp((int)((pos.z+Session.Map.halfZ)/ZoneDepth),0,Rows-1)*Columns+
         Mathf.Clamp((int)((pos.x+Session.Map.halfX)/ZoneWidth),0,Columns-1);
     public int EjectedOutfit(int slot,Vector3 position)=>((neighborhoods==null?0:ZoneAt(position)*PerZone)+slot)%Outfits.Length;
-    public CityWalker ReleaseDriver(Vector3 position,float yaw,int outfit,Vector3 carPosition,bool fleeing=false){
+    public CityWalker ReleaseDriver(Vector3 position,float yaw,int outfit,Vector3 carPosition,bool fleeing=false,bool officer=false){
         if(Guest)return null;
         int start=neighborhoods==null?0:ZoneAt(position)*PerZone;
         int end=neighborhoods==null?CoreCount:start+PerZone;
@@ -248,6 +248,7 @@ public partial class PedestrianCrowd : MonoBehaviour
             if(d>furthest){best=p;furthest=d;}
         }
         if(best&&!best.ReturnFromCar(position,yaw,carPosition,fleeing))best=null;
+        if(best)best.SetOfficerRole(officer);
         return best;
     }
     public void RequestHit(int id){if(Guest)pendingHit=id;}
@@ -286,10 +287,17 @@ public partial class PedestrianCrowd : MonoBehaviour
                 poseBudget--;
                 if(dead){sentDeath[p.Id]=true;if(rest)sentRestingPose[p.Id]=true;}
             }
-            writer.Write((ushort)p.Id);p.Write(writer,pose);updated++;
+            writer.Write(ActorRecord(p.Id,p.IsOfficer,Session.Link.PeerOfficerRoles));p.Write(writer,pose);updated++;
             if(neighborhoods!=null&&distance>150*150)farBudget--;
         }
         long end=writer.BaseStream.Position;writer.BaseStream.Position=slot;writer.Write((byte)updated);writer.BaseStream.Position=end;
+    }
+    // District walker IDs occupy fewer than 15 bits. An older guest receives its original IDs.
+    const int OfficerRecordFlag=0x8000;
+    internal static ushort ActorRecord(int id,bool officer,bool supported)=>(ushort)(id|(officer&&supported?OfficerRecordFlag:0));
+    internal static int ActorId(ushort record,out bool officer){
+        officer=(record&OfficerRecordFlag)!=0;
+        return record&~OfficerRecordFlag;
     }
     public bool Read(BinaryReader reader,int end){
         if(end-reader.BaseStream.Position<2)return false;
@@ -305,7 +313,7 @@ public partial class PedestrianCrowd : MonoBehaviour
         }
         int count=reader.ReadByte();if(count>MaxRecords)return false;
         for(int i=0;i<count;i++){
-            if(end-reader.BaseStream.Position<2)return false;int id=reader.ReadUInt16();
+            if(end-reader.BaseStream.Position<2)return false;int id=ActorId(reader.ReadUInt16(),out bool officer);
             if(id>=Count||!Wanted(id))return false;
             var walker=people[id];
             if(walker&&walker.State==CityWalker.Motion.Dead){
@@ -315,6 +323,7 @@ public partial class PedestrianCrowd : MonoBehaviour
             }
             if(!walker)walker=id>=CoreCount?Spawn(id,Vector3.zero,0):SpawnInZone(id);else if(!walker.gameObject.activeSelf)walker.gameObject.SetActive(true);
             if(!walker.Read(reader,end))return false;
+            walker.SetOfficerRole(officer);
         }
         return reader.BaseStream.Position==end;
     }

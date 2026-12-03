@@ -1,5 +1,6 @@
 Shader "Borough/Collection body" {
- Properties { _Paintable("Paint mask",Float)=0 _BaseColor("Source color",Color)=(1,1,1,1)  _MainTex("Body atlas",2D)="white"{} _Glazing("Glass mask",2D)="black"{} _Tires("Tires",2D)="white"{} _Lamps("Lamp atlas",2D)="black"{} _BodyTint("Paint",Color)=(1,1,1,1) _Dents("Panel damage",Vector)=(0,0,0,0) _Flats("Flat tires",Vector)=(0,0,0,0) }
+ Properties { _Paintable("Paint mask",Float)=0 _BaseColor("Source color",Color)=(1,1,1,1)  _MainTex("Body atlas",2D)="white"{} _Glazing("Glass mask",2D)="black"{} _Tires("Tires",2D)="white"{} _Lamps("Lamp atlas",2D)="black"{} _BDLampZones("Lens depth gates",Vector)=(0,0,0,0)
+ _BDBrakeTurn("Driving light state",Vector)=(0,0,0,0) _BDReverse("Reverse lens state",Float)=0 _BodyTint("Paint",Color)=(1,1,1,1) _Dents("Panel damage",Vector)=(0,0,0,0) _Flats("Flat tires",Vector)=(0,0,0,0) }
  SubShader { Tags {"RenderType"="Opaque" "DisableBatching"="True"}
  CGINCLUDE
  #include "UnityCG.cginc"
@@ -45,7 +46,7 @@ Shader "Borough/Collection body" {
  #include "AutoLight.cginc"
  #include "../Drive/NightLighting.cginc"
  sampler2D _MainTex,_Tires,_Lamps,_Glazing; samplerCUBE _BDStreetProbe, _BDVehicleStreet; float4 _BDVehicleStreetOrigin;
- float _BDWrecked;float _Paintable;float4 _BaseColor,_BodyTint,_BDBrakeTurn;float _BDProbeWeight;
+ float _BDWrecked,_BDReverse;float _Paintable;float4 _BaseColor,_BodyTint,_BDBrakeTurn,_BDLampZones;float _BDProbeWeight;
  int _BDMarkCount;float4 _BDMarks[8];
  struct vout{float4 pos:SV_POSITION;float2 uv:TEXCOORD0;float3 n:TEXCOORD1;float3 p:TEXCOORD2;float3 panel:TEXCOORD3;fixed4 flags:COLOR;SHADOW_COORDS(4)};
  vout vert(app v){vout o;
@@ -100,9 +101,7 @@ Shader "Borough/Collection body" {
     base=lerp(float3(.13,.145,.15),float3(.23,.24,.235),rib);
  }
  float windows=0;
- float3 lamp=float3(0,0,0);
- float lampsAtEnds=smoothstep(.52,.73,abs(i.panel.x))*(1-smoothstep(.10,.24,abs(i.panel.y-.76)));
- lamp=lampsAtEnds*(smoothstep(1.68,2.1,i.panel.z)*float3(1,.94,.78)+smoothstep(1.68,2.1,-i.panel.z)*float3(1,.08,.035));
+
  float wear=i.flags.a;
  if(wear>.32){
     float2 abrasionUV=float2(i.panel.z+i.panel.x*.73,i.panel.y);
@@ -140,9 +139,21 @@ Shader "Borough/Collection body" {
  float3 halfVector=normalize(view+normalize(_WorldSpaceLightPos0.xyz));
  float sunGloss=pow(saturate(dot(n,halfVector)),104)*saturate(dot(n,normalize(_WorldSpaceLightPos0.xyz))*5);
  lit+=_LightColor0.rgb*sunGloss*polish*shadow*(1-_BDNight)*.64;
- float red=step(lamp.g*1.3+.025,lamp.r);
- float turn=i.panel.x<0?_BDBrakeTurn.y:_BDBrakeTurn.z;
- lit+=lamp*(max(_BDNight,_BDBrakeTurn.w)*.7+red*_BDBrakeTurn.x+turn*.8);
+ if(_BDLampZones.w>.5&&_BDWrecked<.5&&dot(abs(_BDBrakeTurn),float4(1,1,1,1))+_BDReverse>0){
+    float4 lens=tex2D(_Lamps,i.uv);
+    float front=step(_BDLampZones.x,i.panel.z);
+    float rear=step(i.panel.z,_BDLampZones.y);
+    float signal=i.panel.x<0?_BDBrakeTurn.y:_BDBrakeTurn.z;
+    float flash=max(0,signal);
+    float runningTail=_BDBrakeTurn.w*.51;
+    float tail=max(runningTail,_BDBrakeTurn.x*1.22);
+    if(signal!=0&&_BDLampZones.z<.5&&abs(i.panel.x)>.35)
+       tail=max(runningTail,flash*1.22);
+    lit+=lens.r*front*_BDBrakeTurn.w*float3(1,.93,.78);
+    lit+=lens.g*rear*tail*float3(1,.075,.035);
+    lit+=lens.b*max(front,rear)*flash*float3(1,.51,.07);
+    lit+=lens.a*rear*_BDReverse*float3(.95,.96,1);
+ }
  lit+=base*BoroughLocalLight(i.p,n);
  if(_BDMarkCount>0)lit=lerp(lit,float3(.34,.035,.04)*lerp(.55,1,shadow),coating(i.panel)*.92);
  return fixed4(lit,1);}

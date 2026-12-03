@@ -5,14 +5,15 @@ using UnityEngine;
 
 public partial class DriveLink
 {
-    [Serializable] sealed class Request { public string key,action; public int id; }
+    [Serializable] sealed class Request { public string key,action; public int id; public bool officerRoles; }
     readonly Queue<Request> careerCommands=new();
     float nextCareer,helloAt;string guestKey;
     DriverCareer career;
-    void ResetCareerLink(){careerCommands.Clear();guestKey=null;helloAt=nextCareer=0;}
+    internal bool PeerOfficerRoles { get; private set; }
+    void ResetCareerLink(){PeerOfficerRoles=false;careerCommands.Clear();guestKey=null;helloAt=nextCareer=0;}
     internal void CareerHello(string key){if(Time.unscaledTime>=helloAt){helloAt=Time.unscaledTime+4;CareerRequest(key,"join",0);}}
     internal void CareerRequest(string key,string action,int id){
-        if(Together&&IsGuest&&careerCommands.Count<12)careerCommands.Enqueue(new Request{key=key,action=action,id=id});
+        if(Together&&IsGuest&&careerCommands.Count<12)careerCommands.Enqueue(new Request{key=key,action=action,id=id,officerRoles=action=="join"});
     }
     bool EncodeCareer(){
         if(!Together||!Session.Ready)return false;
@@ -40,6 +41,7 @@ public partial class DriveLink
         if(req==null||string.IsNullOrEmpty(req.key)||req.key.Length>64)return false;
         if(req.action=="join"&&guestKey==null)guestKey=req.key;
         if(req.key!=guestKey)return true;
+        if(req.action=="join")PeerOfficerRoles=req.officerRoles;
         career.Command(guestKey==career.owner?guestKey+"-guest":guestKey,req.action,req.id);return true;
     }
 }

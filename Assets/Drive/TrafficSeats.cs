@@ -133,8 +133,10 @@ public sealed partial class StreetTraffic
         var c=cars[id];var tr=c.body.transform;bool npc=!c.parked.valid;
         acquired=npc?new ParkedCar{valid=true,position=tr.position,yaw=tr.eulerAngles.y,condition=c.wear.Condition,wear=c.wear.State,
             model=(byte)TrafficBody.Model(id,session.Location.key),paint=(byte)(TrafficBody.Paint(id,session.Location.key))}:CurrentParked(c);
-        if(npc)BeginEjection(id,tr.position,tr.rotation,true);
+        if(npc&&!c.officerOutside)BeginEjection(id,tr.position,tr.rotation,true);
         byte next=(byte)(c.revision==255?1:c.revision+1);
+        // Revision 1 signals a visible NPC exit. A peer may still be awaiting the career snapshot.
+        if(npc&&c.officerOutside)next=2;
         if(id>=Capacity)LotTaken(id,old.valid);
         if(old.valid)Park(id,old,next);else Retire(id);
         return code;
@@ -163,7 +165,8 @@ public sealed partial class StreetTraffic
         if(sawDriverExit)
             BeginEjection(id,c.body.position,c.body.rotation,false,car.abandoned);
         if(c.occupant)c.occupant.gameObject.SetActive(false);
-        c.responding=false;c.speed=c.target=0;c.revision=revision;c.parked=car;c.render.enabled=false;
+        c.officerOutside=false;c.responding=false;c.speed=c.target=0;c.revision=revision;c.parked=car;c.render.enabled=false;
+        ResetRoadLamps(c);
         TrafficBody.FitCollider(c.hull,car.model);c.body.mass=DriveCar.TrafficMass(car.model);
         c.parkedVisual?.Dispose();c.parkedVisual=new CoupeBody(c.body.transform,car.model);
         c.parkedVisual.SetPaint(car.paint);c.parkedVisual.Spatter.Apply(car.spatter);
@@ -174,8 +177,8 @@ public sealed partial class StreetTraffic
     }
     void Abandon(int id,Vehicle c){
         var tr=c.body.transform;
-        BeginEjection(id,tr.position,tr.rotation,true,true);
-        Park(id,AbandonedHere(id,c),1);
+        if(!c.officerOutside)BeginEjection(id,tr.position,tr.rotation,true,true);
+        Park(id,AbandonedHere(id,c),(byte)(c.officerOutside?2:1));
     }
     // A cruiser whose officer went down on foot stays where it stopped, empty. Revision 2 means
     // nobody climbs out, so the guest skips the driver-exit animation.
@@ -203,7 +206,9 @@ public sealed partial class StreetTraffic
         var actor=new GameObject("Exiting traffic driver").transform;actor.SetParent(transform,false);
         actor.SetPositionAndRotation(seat,rot);
         int outfit=DriverOutfit(id);
+        bool officer=TrafficBody.PatrolDriver(id);
         var rig=new WalkerRig(actor,session.Crowd.Outfits[outfit]);
+        if(officer)rig.SetOfficerUniform(true);
         for(float t=0;t<1;t+=Time.deltaTime/.76f){
             float blend=Mathf.SmoothStep(0,1,t);actor.position=Vector3.Lerp(seat,target,blend);
             actor.rotation=rot*Quaternion.Euler(0,-95*blend,0);rig.Boarding(1-blend,Mathf.Sin(t*Mathf.PI));yield return null;
@@ -226,7 +231,7 @@ public sealed partial class StreetTraffic
                 target=actor.position;
             }
         }
-        if(authority)session.Crowd.ReleaseDriver(target,actor.eulerAngles.y,outfit,pos,fleeing);
+        if(authority)session.Crowd.ReleaseDriver(target,actor.eulerAngles.y,outfit,pos,fleeing,officer);
         Destroy(actor.gameObject);
     }
 }

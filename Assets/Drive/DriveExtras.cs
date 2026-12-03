@@ -8,7 +8,8 @@ public class DriveExtras : MonoBehaviour
 {
     public bool Night {get;private set;}
     public bool Ramps {get;private set;}
-    public bool Headlights {get;private set;}
+    internal bool? HeadlightOverride {get;private set;}
+    public bool Headlights=>HeadlightOverride??Night;
     public float LastJump {get;private set;}
     public float JumpNotice {get;private set;}=-100;
     DistrictSession session;GameObject rampRoot;
@@ -23,6 +24,7 @@ public class DriveExtras : MonoBehaviour
         Shader.SetGlobalVector("_BDSunDirection",-sun.transform.forward);
     }
     readonly Vector4[] lamps=new Vector4[8],headPositions=new Vector4[4],headDirections=new Vector4[4];
+    readonly Vector4[] trafficHeadPositions=new Vector4[4],trafficHeadDirections=new Vector4[4];
     readonly Vector4[] vehicleCenters=new Vector4[2],vehicleAxes=new Vector4[2],vehicleDents=new Vector4[2];
     readonly float[] nearest=new float[8];
     Light[] fixtures;
@@ -56,7 +58,6 @@ public class DriveExtras : MonoBehaviour
         }
         for(int i=0;i<2;i++){
             var l=new GameObject("Low beam").AddComponent<Light>();l.transform.SetParent(session.Car.transform,false);
-            l.transform.localPosition=new Vector3(i==0?-.57f:.57f,.66f,2.24f);l.transform.localRotation=Quaternion.Euler(3.5f,i==0?-1:1,0);
             l.type=LightType.Spot;l.spotAngle=48;l.innerSpotAngle=21;l.range=60;l.color=new Color(1,.93f,.76f);l.intensity=2.2f;l.enabled=false;beams[i]=l;
         }
         UpdateLampUniforms();UpdateHeadUniforms();
@@ -106,7 +107,7 @@ public class DriveExtras : MonoBehaviour
         if(Night==enabled)return; Night=enabled;
         sun.transform.rotation=Night?Quaternion.LookRotation(-moon):dayRotation;sun.color=Night?new Color(.60f,.71f,1):dayLight;sun.intensity=Night?.65f:1.05f;
         RenderSettings.ambientLight=Night?new Color(.11f,.15f,.25f):dayAmbient;
-        Shader.SetGlobalFloat("_BDNight",Night?1:0);ApplyProbe();SetHeadlights(Night);UpdateLampUniforms();
+        Shader.SetGlobalFloat("_BDNight",Night?1:0);ApplyProbe();UpdateHeadUniforms();UpdateLampUniforms();
     }
     public void SetCareerLight(float minute){
         float sunrise=Mathf.SmoothStep(0,1,Mathf.InverseLerp(265,420,minute));
@@ -123,12 +124,12 @@ public class DriveExtras : MonoBehaviour
         Shader.SetGlobalFloat("_BDNight",1-day);Shader.SetGlobalVector("_BDSunDirection",-sun.transform.forward);
     }
     public void SetRamps(bool enabled){if(Ramps==enabled)return;Ramps=enabled;rampRoot.SetActive(enabled);airTime=0;}
-    public void SetHeadlights(bool enabled){Headlights=enabled;foreach(var l in beams)if(l)l.enabled=enabled;UpdateHeadUniforms();}
+    public void SetHeadlights(bool enabled){HeadlightOverride=enabled;UpdateHeadUniforms();}
     public void ApplyWorld(bool night,bool ramps){SetNight(night);SetRamps(ramps);}
     void Update(){
         if(session==null)return;
         var car=session.Car;
-        if(!car.Away && !car.Paused && !car.MapOpen && !DriverCareer.MenuVisible && !BoroughPad.Blocked && (Keyboard.current?.hKey.wasPressedThisFrame==true||Gamepad.current?.dpad.right.wasPressedThisFrame==true))SetHeadlights(!Headlights);
+        if(car.RoadEngineRunning && !car.Paused && !car.MapOpen && !DriverCareer.MenuVisible && !BoroughPad.Blocked && (Keyboard.current?.hKey.wasPressedThisFrame==true||Gamepad.current?.dpad.right.wasPressedThisFrame==true))SetHeadlights(!Headlights);
         if(Night&&Time.unscaledTime>=nextLampUpdate){nextLampUpdate=Time.unscaledTime+.18f;UpdateLampUniforms();}
         if(!Ramps||car.Paused)return;
         if(car.Grounded==0&&car.Speed>4){if(airTime==0)liftOff=car.transform.position;airTime+=Time.deltaTime;}
@@ -176,18 +177,30 @@ public class DriveExtras : MonoBehaviour
         }
         Shader.SetGlobalVectorArray("_BDVehicleCenters",vehicleCenters);Shader.SetGlobalVectorArray("_BDVehicleAxes",vehicleAxes);
         Shader.SetGlobalVectorArray("_BDVehicleDents",vehicleDents);
+        session.Car.UpdateLamps(Headlights);
+        var peer=session.Link?session.Link.Peer:null;
         for(int i=0;i<4;i++){
-            Transform car=i<2?session.Car.transform:session.Link!=null&&session.Link.Peer!=null?session.Link.Peer.transform:null;
-            bool on=i<2?Headlights:session.Link!=null&&session.Link.PeerLamps;
-            if(car==null||!on){headPositions[i]=Vector4.zero;continue;}
-            int side=i%2==0?-1:1;Vector3 pos=car.TransformPoint(new Vector3(side*.57f,.66f,2.24f));
+            bool local=i<2;
+            Transform car=local?session.Car.transform:peer?peer.transform:null;
+            bool on=local?session.Car.HeadlightsEmitting:peer&&session.Link.PeerLamps;
+            if(local&&beams[i])beams[i].enabled=on;
+            if(!car||!on){headPositions[i]=headDirections[i]=Vector4.zero;continue;}
+            int type=local?session.Car.ModelType:peer.ModelType;
+            VehicleLampGeometry.HeadBeam(type,car,i%2,out var pos,out var aim);
             headPositions[i]=new Vector4(pos.x,pos.y,pos.z,1);
-            headDirections[i]=car.rotation*Quaternion.Euler(3.5f,side*1.4f,0)*Vector3.forward;
+            headDirections[i]=aim;
+            if(local&&beams[i])beams[i].transform.SetPositionAndRotation(pos,Quaternion.LookRotation(aim,car.up));
         }
         Shader.SetGlobalVectorArray("_BDHeadPos",headPositions);Shader.SetGlobalVectorArray("_BDHeadDir",headDirections);
-        session.Car.UpdateLamps(Headlights);
+        int traffic=session.Traffic?session.Traffic.FillTrafficHeadBeams(session.lens.transform.position,
+            trafficHeadPositions,trafficHeadDirections):0;
+        if(traffic>0){
+            Shader.SetGlobalVectorArray("_BDTrafficHeadPos",trafficHeadPositions);
+            Shader.SetGlobalVectorArray("_BDTrafficHeadDir",trafficHeadDirections);
+        }
+        Shader.SetGlobalInteger("_BDTrafficHeadCount",traffic);
     }
-    void OnDestroy(){lampField?.Dispose();foreach(var mesh in rampMeshes)Destroy(mesh);if(steel)Destroy(steel);if(paint)Destroy(paint);foreach(var beam in beams)if(beam)Destroy(beam.gameObject);Shader.SetGlobalFloat("_BDNight",0);Shader.SetGlobalVectorArray("_BDLamps",new Vector4[8]);Shader.SetGlobalVectorArray("_BDHeadPos",new Vector4[4]);}
+    void OnDestroy(){lampField?.Dispose();foreach(var mesh in rampMeshes)Destroy(mesh);if(steel)Destroy(steel);if(paint)Destroy(paint);foreach(var beam in beams)if(beam)Destroy(beam.gameObject);Shader.SetGlobalFloat("_BDNight",0);Shader.SetGlobalVectorArray("_BDLamps",new Vector4[8]);Shader.SetGlobalVectorArray("_BDHeadPos",new Vector4[4]);Shader.SetGlobalInteger("_BDTrafficHeadCount",0);}
 }
 
 

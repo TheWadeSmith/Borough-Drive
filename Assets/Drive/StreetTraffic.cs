@@ -114,7 +114,8 @@ public sealed partial class StreetTraffic : MonoBehaviour
         public int route;
         public float tripParkedUntil;
         public float distance,speed,target,freeSpeed,nextSense,received,stoppedAt=-1;
-        public int cleared=-1,served=-1,lampState=-1;public bool fresh;
+        public int cleared=-1,served=-1;public bool fresh;
+        public VehicleLampState lampState;
         public float nextLamps,lastLampSpeed,brakeUntil;
         public float blockedSince=-1,nextBypass,recoverUntil,netYaw,bypassStart,bypassSide,bypassTravel;
         public float stuckSince=-1,heldSince=-1,reverseUntil;public int attempts,ahead=-1;public bool signalHold,gliding;
@@ -148,7 +149,6 @@ public sealed partial class StreetTraffic : MonoBehaviour
     DistrictSession session;
     Material paint;
     MaterialPropertyBlock lampBlock;
-    static readonly int LampProperty=Shader.PropertyToID("_BDBrakeTurn");
     System.Random random;
     bool Watching=>session.Link&&session.Link.IsGuest;
     public void Initialize(DistrictSession owner){
@@ -268,11 +268,15 @@ public sealed partial class StreetTraffic : MonoBehaviour
     void ApplyFinish(int id){
         var c=cars[id];c.render.GetPropertyBlock(lampBlock);
         lampBlock.SetColor("_BodyTint",CoupeBody.PaintColor(PaintAt(id)));
-        lampBlock.SetFloat("_RestLength",DriveCar.LengthScale(TrafficBody.Model(id,session.Location.key)));
+        int type=TrafficBody.Model(id,session.Location.key);
+        lampBlock.SetFloat("_RestLength",DriveCar.LengthScale(type));
+        VehicleLampGeometry.Bind(type,lampBlock);
+        c.lampState=VehicleLampState.Off;
         c.render.SetPropertyBlock(lampBlock);
     }
     void Enable(Vehicle c,bool active){
-        if(!active){c.body.gameObject.SetActive(false);return;}
+        ResetRoadLamps(c);
+        if(!active){c.officerOutside=false;c.body.gameObject.SetActive(false);return;}
         Vector3 p=c.parked.valid?c.parked.position:Position(c,0);
         Quaternion q=c.parked.valid?Quaternion.Euler(0,c.parked.yaw,0):Rotation(c);
         Place(c,p,q);
@@ -426,12 +430,51 @@ public sealed partial class StreetTraffic : MonoBehaviour
             car.occupant=new GameObject("Traffic driver").transform;car.occupant.SetParent(car.body.transform,false);
             int model=ModelAt(slot);car.occupant.localPosition=CoupeBody.SeatAnchor(model,-1);
             if(car.outfit<0)car.outfit=session.Crowd.EjectedOutfit(slot,car.body.position);
-            var rig=new WalkerRig(car.occupant,session.Crowd.Outfits[car.outfit]);rig.Boarding(1,0,model);
+            var rig=new WalkerRig(car.occupant,session.Crowd.Outfits[car.outfit]);
+            if(TrafficBody.PatrolDriver(slot))rig.SetOfficerUniform(true);
+            rig.Boarding(1,0,model);
         }
         if(!car.occupant.gameObject.activeSelf)car.occupant.gameObject.SetActive(true);
     }
+    internal bool RoadEngineRunning(int id)=>id>=0&&id<Count&&RoadEngineRunning(cars[id]);
+    static bool RoadEngineRunning(Vehicle c)=>c.body.gameObject.activeSelf&&!c.parked.valid&&
+        c.wear.Condition>0&&!c.wear.Burning;
+
+    void ResetRoadLamps(Vehicle c){
+        c.nextLamps=c.brakeUntil=c.lastLampSpeed=0;
+        SetRoadLamps(c,VehicleLampState.Off);
+    }
+
+    // The two closest running cars contribute measured beams to the surface lighting.
+    internal int FillTrafficHeadBeams(Vector3 eye,Vector4[] positions,Vector4[] directions){
+        int first=-1,second=-1;
+        float near=65*65,next=65*65;
+        for(int i=0;i<Count;i++){
+            if(!RoadEngineRunning(i)||(cars[i].lampState&VehicleLampState.Head)==0)continue;
+            float distance=(cars[i].body.position-eye).sqrMagnitude;
+            if(distance<near){second=first;next=near;first=i;near=distance;}
+            else if(distance<next){second=i;next=distance;}
+        }
+        int count=0;
+        for(int pair=0;pair<2;pair++){
+            int id=pair==0?first:second;
+            if(id<0)break;
+            for(int side=0;side<2;side++){
+                VehicleLampGeometry.HeadBeam(ModelAt(id),cars[id].body.transform,side,out var p,out var d);
+                positions[count]=new Vector4(p.x,p.y,p.z,.62f);
+                directions[count++]=d;
+            }
+        }
+        return count;
+    }
+
     void UpdateLamps(Vehicle c){
-        // Speed and route are already available to both players.
+        if(Watching)return;
+        if(!RoadEngineRunning(c)){
+            if(c.lampState!=VehicleLampState.Off)ResetRoadLamps(c);
+            return;
+        }
+        // Publish host brake, turn and reversing intent with the existing pose record.
         float now=Time.fixedTime;
         if(now<c.nextLamps)return;
         c.nextLamps=now+.1f;
@@ -443,13 +486,25 @@ public sealed partial class StreetTraffic : MonoBehaviour
         Vector2 after=route.At(c.distance+Mathf.Clamp(5+c.speed*1.25f,7,16))-at;
         float turn=Vector2.SignedAngle(before,after);
         bool pulse=Mathf.Repeat(signalTime,.84f)<.42f;
-        bool left=pulse&&turn>18,right=pulse&&turn< -18;
-        int state=(braking?1:0)|(left?2:0)|(right?4:0);
+        bool left=turn>18,right=turn< -18;
+        bool headlights=session.Extras&&session.Extras.Night;
+        bool reverse=(!c.body.isKinematic&&Vector3.Dot(c.body.linearVelocity,c.body.rotation*Vector3.forward)<-.28f)||
+            now<c.reverseUntil||c.impactRecovery&&c.impactPath!=null&&c.impactPath.reversing;
+        var lamps=headlights?VehicleLampState.Head:VehicleLampState.Off;
+        if(braking)lamps|=VehicleLampState.Brake;
+        if(reverse)lamps|=VehicleLampState.Reverse;
+        if(left)lamps|=VehicleLampState.Left;
+        if(right)lamps|=VehicleLampState.Right;
+        if(pulse&&(left||right))lamps|=VehicleLampState.Flash;
+        SetRoadLamps(c,lamps);
+    }
+    void SetRoadLamps(Vehicle c,VehicleLampState state){
         if(state==c.lampState)return;
         c.lampState=state;
         c.render.GetPropertyBlock(lampBlock);
-        lampBlock.SetVector(LampProperty,new Vector4(braking?1:0,left?1:0,right?1:0,0));
+        VehicleLampGeometry.SetState(lampBlock,state);
         c.render.SetPropertyBlock(lampBlock);
+        c.wear.SyncRoadLamps(state);
     }
     void FixedUpdate(){
         if(!session||!session.Ready)return;
@@ -550,11 +605,18 @@ public sealed partial class StreetTraffic : MonoBehaviour
                 bool pose=c.rejoining||c.gliding||c.responding||!c.body.isKinematic||c.panicOffset!=0||c.bypassSide!=0||c.wear.Condition<=0;
                 // Keep the body pose authoritative through the route change and the next few snapshots.
                 bool impact=c.impactRecovery||Time.fixedTime<c.impactPoseUntil;
-                w.Write(impact?ImpactPose:pose?(byte)1:(byte)0);
+                int poseKind=impact?ImpactPose:pose?1:0;
+                var lamps=RoadEngineRunning(c)?c.lampState:VehicleLampState.Off;
+                w.Write(PackTrafficLamps(poseKind,lamps));
                 if(pose||impact){var p=c.body.position;w.Write(p.x);w.Write(p.y);w.Write(p.z);w.Write(c.body.rotation.eulerAngles.y);}
             }
         }
         w.Write(ack);w.Write(granted);if(granted!=0&&granted<128)grantedCar.Write(w);
+    }
+    static byte PackTrafficLamps(int pose,VehicleLampState lamps)=>(byte)(pose|((int)lamps<<2));
+    static bool ReadTrafficLamps(byte value,out int pose,out VehicleLampState lamps){
+        pose=value&3;lamps=(VehicleLampState)(value>>2);
+        return pose<=ImpactPose;
     }
     public bool Read(BinaryReader r,int end){
         if(end-r.BaseStream.Position<6)return false;
@@ -582,7 +644,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
             if(c.parked.valid){Unpark(i);c.revision=0;}
             if(end-r.BaseStream.Position<5)return false;
             uint wear=r.ReadUInt32();if(!VehicleWear.Valid(wear))return false;c.wear.SetState(wear,Received>0&&c.body.gameObject.activeSelf&&i<Count);
-            byte pose=r.ReadByte();if(pose>ImpactPose||pose==ImpactPose&&i>=Capacity)return false;
+            if(!ReadTrafficLamps(r.ReadByte(),out int pose,out var lamps)||pose==ImpactPose&&i>=Capacity)return false;
             bool impact=pose==ImpactPose;
             var lastPose=c.netPosition;
             c.netPose=pose!=0;
@@ -606,6 +668,7 @@ public sealed partial class StreetTraffic : MonoBehaviour
             }
             if(following!=c.followingImpact)c.impactSupport=null;
             c.netImpact=impact;c.followingImpact=following;
+            SetRoadLamps(c,RoadEngineRunning(c)?lamps:VehicleLampState.Off);
         }
         for(int i=count;i<Count;i++)Enable(cars[i],false);
         Count=count;Density=level;

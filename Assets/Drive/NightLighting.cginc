@@ -5,6 +5,15 @@ sampler2D _BDLampGrid, _BDBulbs;
 float4 _BDLampGridRect;
 float4 _BDHeadPos[4];
 float4 _BDHeadDir[4];
+float4 _BDTrafficHeadPos[4],_BDTrafficHeadDir[4];
+int _BDTrafficHeadCount;
+float3 BoroughHeadBeam(float3 p,float3 n,float4 origin,float3 direction)
+{
+    float3 delta=p-origin.xyz;float d=length(delta);
+    float3 ray=delta/max(d,.01);float beam=smoothstep(.895,.979,dot(ray,direction));
+    float decay=saturate(1-d/60);
+    return origin.w*float3(1,.93,.76)*beam*decay*decay*(.42+.58*saturate(dot(n,-ray)))*lerp(.22,1.25,_BDNight);
+}
 float3 BoroughLocalLight(float3 p,float3 n)
 {
     float3 light=0;
@@ -19,12 +28,9 @@ float3 BoroughLocalLight(float3 p,float3 n)
             light+=float3(1.0,.71,.38)*lamp.w*fall*fall*down*(.2+.8*saturate(dot(n,d/max(r,.01))))*2.4;
         }
     }
-    [unroll] for(int j=0;j<4;j++){
-        float3 delta=p-_BDHeadPos[j].xyz;float d=length(delta);
-        float3 ray=delta/max(d,.01);float beam=smoothstep(.895,.979,dot(ray,_BDHeadDir[j].xyz));
-        float decay=saturate(1-d/60);
-        light+=_BDHeadPos[j].w*float3(1,.93,.76)*beam*decay*decay*(.42+.58*saturate(dot(n,-ray)))*lerp(.22,1.25,_BDNight);
-    }
+    [unroll] for(int j=0;j<4;j++)light+=BoroughHeadBeam(p,n,_BDHeadPos[j],_BDHeadDir[j].xyz);
+    int trafficCount=clamp(_BDTrafficHeadCount,0,4);
+    [loop] for(int k=0;k<trafficCount;k++)light+=BoroughHeadBeam(p,n,_BDTrafficHeadPos[k],_BDTrafficHeadDir[k].xyz);
     return light;
 }
 #endif

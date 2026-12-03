@@ -5,6 +5,7 @@ Shader "Borough/Streetscape"
         [NoScaleOffset] _BDNormals ("Street normals and roughness", 2D) = "bump" {}
         [HideInInspector] _BDMarking ("Road paint", Float) = 0
         [HideInInspector] _BDLegacyRoof ("Untagged building tops", Float) = 0
+        [HideInInspector] _BDShopInterior ("Display interior mesh", Float) = 0
         [NoScaleOffset] _BDTurf ("Lawn", 2D) = "white" {}
     }
     SubShader
@@ -22,8 +23,9 @@ Shader "Borough/Streetscape"
             #include "AutoLight.cginc"
             #include "Lighting.cginc"
             #include "NightLighting.cginc"
+            #include "DampStreetLighting.cginc"
             samplerCUBE _BDStreetProbe;float _BDProbeWeight, _BDBrokenLamp;
-            sampler2D _BDScans,_BDNormals,_BDTurf;float _BDClassic, _BDLegacyRoof, _BDMarking;
+            sampler2D _BDScans,_BDNormals,_BDTurf;float _BDClassic, _BDLegacyRoof, _BDMarking, _BDShopInterior;
             #define _BDNatural (1-_BDClassic)
             float4 _BDVehicleCenters[2],_BDVehicleAxes[2],_BDVehicleDents[2];
             struct Input { float4 vertex:POSITION; float3 normal:NORMAL; float4 color:COLOR; float2 uv:TEXCOORD0; };
@@ -207,6 +209,7 @@ Shader "Borough/Streetscape"
                     c=i.color.rgb*(.98+relief+.012*hash(float2(floor(i.uv.y/.155),floor(i.uv.x/6))));
                 }
                 float roughness=.9;
+                float damp=0;
                 if(roof!=0)roofSurface(roof,i.p,n,c,roughness);
                 if(kind==6&&_BDNatural>.5){
                     float3 turf=tex2D(_BDTurf,i.p.xz*.47).rgb;
@@ -258,6 +261,15 @@ Shader "Borough/Streetscape"
                     float3 patch=tex2Dgrad(_BDScans,float2(8./2048.,.5+8./1024.)+frac(rep)*size,ddx(rep)*size,ddy(rep)*size).rgb;
                     float mottling=dot(patch,float3(.30,.59,.11));
                     c=c*float3(1.09,1.055,1.01)+(.032+.30*(mottling-.25))*float3(1,.97,.91);
+                    // World-space patches keep the damp mask continuous between asphalt meshes.
+                    UNITY_BRANCH if (_BDNight > .11 && _BDMarking < .5 && n.y > .65 && dist < 61) {
+                        float broad=sin(dot(p,float2(.38,.19)))*sin(dot(p,float2(-.21,.64)));
+                        float variation=sin(dot(p,float2(.79,-.43)));
+                        float patchMask=.49+.25*broad+.12*variation+.28*(mottling-.25);
+                        damp=smoothstep(.56,.73,patchMask)*(1-smoothstep(45,61,dist));
+                        UNITY_BRANCH if (damp>.004) damp*=BoroughStreetExposure(i.p);
+                        c*=1-damp*.19*smoothstep(.11,.78,_BDNight);
+                    }
                 }
                 if(_BDMarking>.5){
                     float2 repeat=i.p.xz*.94;
@@ -323,6 +335,17 @@ Shader "Borough/Streetscape"
                 }
                 float3 moon=c*lerp(float3(.14,.19,.29),float3(.35,.41,.56),saturate(sun)*shadow);
                 c=lerp(day,moon,_BDNight)+baseColor*BoroughLocalLight(i.p,n);
+                UNITY_BRANCH if (dist < 76) c+=baseColor*BoroughShopSpill(i.p,n);
+                UNITY_BRANCH if (damp>.004) {
+                    float roadRoughness=lerp(.67,.22,damp);
+                    // Water fills microtexture without flattening the grade or camber.
+                    float3 streetNormal=normalize(lerp(n,normalize(i.n),.80*damp));
+                    float graze=1-saturate(dot(streetNormal,viewDir));
+                    float3 sky=texCUBElod(_BDStreetProbe,float4(reflect(-viewDir,streetNormal),3.1)).rgb;
+                    c+=sky*_BDProbeWeight*damp*graze*graze*.18*smoothstep(.11,.78,_BDNight);
+                    UNITY_BRANCH if (_BDNight>.16)
+                        c+=BoroughDampHighlights(i.p,streetNormal,viewDir,damp,roadRoughness);
+                }
                 if(n.y>.7){
                     [unroll] for(int j=0;j<2;j++){
                         float3 gap=i.p-_BDVehicleCenters[j].xyz;
@@ -340,6 +363,10 @@ Shader "Borough/Streetscape"
                     }
                 }
                 c+=_BDNight*litWindow*float3(.68,.45,.22);
+                if (_BDShopInterior>.5) {
+                    float interior=smoothstep(.10,.76,_BDNight)*(1-smoothstep(49,68,dist));
+                    c+=interior*baseColor*float3(1.60,1.05,.59);
+                }
                 if(kind==25) c=i.color.rgb*lerp(1.08,1.35,_BDNight);
                 if(kind==8) c=lerp(c,float3(1,.86,.54),_BDNight*(1-_BDBrokenLamp));
                 // Atmospheric perspective is applied with scene depth in CityFilm.

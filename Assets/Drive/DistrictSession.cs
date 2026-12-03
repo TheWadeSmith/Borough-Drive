@@ -194,7 +194,8 @@ public class DistrictSession : MonoBehaviour
             if(Car&&hud){if(Link.Connected)Link.Leave(AreaError);MapId=previousMap;Visit=previousVisit;Car.Body.isKinematic=false;Car.enabled=true;Car.Pause(false);hud.enabled=true;Ready=true;}
             yield break;
         }
-        bool night=Extras&&Extras.Night,ramps=Extras&&Extras.Ramps,headlights=Extras&&Extras.Headlights;
+        bool night=Extras&&Extras.Night,ramps=Extras&&Extras.Ramps;
+        bool? headlights=Extras?Extras.HeadlightOverride:null;
         if(districtRoot){districtRoot.SetActive(false);Destroy(districtRoot);}
         Town=null;Extras=null;Crowd=null;Fixtures=null;Foot=null;Traffic=null;
         if(Car){Car.CloseMap();Car.Pause(true);Car.enabled=false;Car.Body.isKinematic=true;}
@@ -308,7 +309,7 @@ public class DistrictSession : MonoBehaviour
         Physics.SyncTransforms();
         districtRoot.AddComponent<OneWaySigns>().Build(this,Furniture);
         Extras=districtRoot.AddComponent<DriveExtras>();Extras.Initialize(this);
-        Extras.SetNight(night);Extras.SetHeadlights(headlights);Extras.SetRamps(ramps);
+        Extras.SetNight(night);if(headlights.HasValue)Extras.SetHeadlights(headlights.Value);Extras.SetRamps(ramps);
         if(!Link){Link=gameObject.AddComponent<DriveLink>();Link.Initialize(this);}
         LoadStage="Loading pedestrian navigation";
         Crowd=districtRoot.AddComponent<PedestrianCrowd>();

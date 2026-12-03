@@ -139,6 +139,11 @@ public sealed class WalkerRig
         restHip=model.InverseTransformPoint(bones[0].position);
         foreach(var skin in skins)skin.updateWhenOffscreen=false;
     }
+    PoliceUniform uniform;
+    internal void SetOfficerUniform(bool officer){
+        if(officer)uniform??=new PoliceUniform(skins);
+        else if(uniform!=null){uniform.Restore();uniform=null;}
+    }
     void ResetPose(){for(int j=0;j<gaitJoints.Length;j++)if(gaitJoints[j])gaitJoints[j].localRotation=gaitRest[j];for(int i=0;i<Count;i++){bones[i].localPosition=restPos[i];bones[i].localRotation=rest[i];}}
     void Aim(int i,Vector3 direction){
         Vector3 from=tips[i].position-bones[i].position;

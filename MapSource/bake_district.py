@@ -732,8 +732,10 @@ if frederick:
 already=Polygon()
 from fuel_station_evidence import reviewed_forecourt_asphalt
 reviewed_asphalt=reviewed_forecourt_asphalt(fuel_sites,buildings,ORIGIN,SCALE,lot_pavement.unspecified_parking)
+concrete_aprons=[]
 survey_surfaces,survey_areas=draw_surfaces(surveys,land,surface_roads,building_union,flat,pieces,rgb,ground_photo,
-                                        reviewed_parking_asphalt=reviewed_asphalt)
+                                        reviewed_parking_asphalt=reviewed_asphalt,
+                                        concrete_aprons=concrete_aprons if custom else None)
 already=survey_surfaces
 for (mode,tint),mapped_surface in lot_pavement.groups.items():
     geom=mapped_surface.intersection(sidewalk).difference(building_union).difference(already)
@@ -2286,7 +2288,12 @@ for building_index,(key,t,p) in enumerate(buildings):
                     if shop_elevation(edge,edge_top,portal,group,face,street_kit,
                                       roof_trim=edge not in documented_upper,joinery=face_finishes.get(edge,{}).get("joinery"),
                                       reviewed_trim=(trim[1],trim[2]) if trim else None,
-                                      display_insert=fit_dining_display if donor else None):
+                                      display_insert=fit_dining_display if donor else None,
+                                      inferred_sign=edge_signs[0] if len(edge_signs)==1 and not (
+                                          observation or edge in face_finishes or reference_models.get(key)
+                                          or contained or landmark or edge in documented_upper or key in arcade_plans
+                                          or any(mount_edge==edge for mount_edge,*_ in mapped_fabric)) else None,
+                                      ground=structure_ground):
                         display_fronts.add(edge)
                         detail={"edge":edge,"displayDepthM":.72,"entry":portal is not None,"source":"street-facing shop and inferred joinery"}
                         if trim:record_reviewed_trim(detail,trim)
@@ -2689,6 +2696,7 @@ if custom:
                 curb_openings.append(LineString(coords_).buffer(1.25))
     vehicle_access = traffic_surface.difference(surface_roads)
     kerbs = curb_edges(at_grade_roads, curb_walks, curb_openings, vehicle_access, PLAY)
+    kerb_finishes=[]
     for edge in kerbs:
         coords = list(edge.segmentize(2).coords)
         for a,b in zip(coords,coords[1:]):
@@ -2708,9 +2716,11 @@ if custom:
         openings=unary_union([*curb_openings,vehicle_access,*stalls]).buffer(.22)
         colors={"kerb":"515352","white":"e6e1d3","yellow":"e4b95e"}
         for style,geometry in road_edges(at_grade_roads,kerbs,openings,junction_cut,road_query,shoulder_surfaces):
+            if style=="kerb":
+                kerb_finishes.append(geometry)
+                continue
             for shape in pieces(geometry,"Polygon"):
-                flat("Road edge finish" if style=="kerb" else "Shoulder markings",
-                     shape,-.015,rgb(colors[style]),0,False)
+                flat("Shoulder markings",shape,-.015,rgb(colors[style]),0,False)
 furniture_entrances=unary_union([entry_walks,*fuel_obstacles]) if custom else Polygon()
 furniture_space=FurnitureSpace(traffic_surface,nav_crossings,furniture_entrances,mapped_sidewalk)
 pedestrian_space=unary_union([entry_walks if custom else Polygon(),*nav_crossings])
@@ -2983,7 +2993,35 @@ if custom:
     data["groundCover"]["surfaceSources"]=surveys.sources
     if (source/"southland-imagery.json").is_file():data["groundCover"]["aerialSource"]="Environment Southland RGB/NIR aerial survey 2023"
     if cape.counts:data["groundCover"]["capeSourceFeatures"]=cape.counts
-data["streetWeathering"]=weather_streets(PLAY,roads,obstacles,water,green,paths,already,data["streetObjects"],nodes,node_tags,group,face,pavement if custom else None)
+if custom:
+    from road_dressing import bake as dress_roads, cut_kerb_finishes
+    from area_surveys import drainage_points
+    at_surface=at_grade_roads.difference(carved_roads)
+    detail_openings=unary_union([*curb_openings,vehicle_access,entry_walks]).buffer(.16)
+    detail_obstacles=union_all([obstacles,water,carved_roads],grid_size=.025)
+    distinct_paths=union_all([geom for (kind,_),geom in surveys.surfaces.items()
+                              if kind in ("Walking Path","Bike Path","Golf Cart Path")])
+    confirmed_walks=surveyed_sidewalks.intersection(survey_surfaces)
+    litter_space=pavement.union(confirmed_walks).intersection(at_surface.buffer(1.70))
+    litter_space=litter_space.difference(union_all([detail_openings,distinct_paths,
+                                                  already.difference(survey_surfaces)],grid_size=.025))
+    data["streetWeathering"]=weather_streets(PLAY,at_surface,obstacles,water,green,paths,already,
+        data["streetObjects"],nodes,node_tags,group,face,litter_space=litter_space,draw_gutter=False)
+    local_drains, drainage_sources = drainage_points(source,city,ORIGIN,SCALE)
+    street_drainage=[]
+    exposed_details=[]
+    data["streetWeathering"].update(dress_roads(PLAY,at_surface,flat_concrete,kerbs,road_query,all_polys,
+        concrete_aprons,detail_obstacles,detail_openings,nodes,node_tags,local_drains,ground,group,face,street_drainage,
+        exposed=exposed_details))
+    for finish in cut_kerb_finishes(kerb_finishes,exposed_details):
+        for part in pieces(finish,"Polygon"):
+            flat("Road edge finish",part,-.015,rgb("515352"),0,False)
+    data["streetDrainage"]=street_drainage
+    if drainage_sources:
+        data["streetWeathering"]["municipalDrainageSources"]=drainage_sources
+else:
+    data["streetWeathering"]=weather_streets(PLAY,roads,obstacles,water,green,paths,already,
+        data["streetObjects"],nodes,node_tags,group,face)
 print("Vegetation:",data["vegetation"],flush=True)
 data["landmarks"]=[] if custom and custom.get("wholeTown") else landmarks.build(ground,group,face)
 # Give the larger Whole City core room for facade geometry while keeping a

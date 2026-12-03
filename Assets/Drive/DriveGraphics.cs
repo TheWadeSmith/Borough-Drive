@@ -74,6 +74,8 @@ public class DriveGraphics : MonoBehaviour
     public DistrictSession session;
     float gameplayClip;
     void OnPreCull(){
+        ShopWindowLights.Refresh(lens,options[0]);
+        StreetRoofCover.Refresh(lens);
         var sites=session?.Map?.landmarks;
         if(sites==null || sites.Length==0 || gameplayClip>0)return;
         gameplayClip=lens.farClipPlane;
@@ -186,5 +188,5 @@ public class DriveGraphics : MonoBehaviour
             Graphics.Blit(src,dst,material,2);
         }finally{if(blur)RenderTexture.ReleaseTemporary(blur);if(low)RenderTexture.ReleaseTemporary(low);}
     }
-    void OnDestroy(){menuGlass.Dispose();careerGlass.Dispose();if(material)Destroy(material);}
+    void OnDestroy(){ShopWindowLights.Clear();StreetRoofCover.Clear(true);menuGlass.Dispose();careerGlass.Dispose();if(material)Destroy(material);}
 }

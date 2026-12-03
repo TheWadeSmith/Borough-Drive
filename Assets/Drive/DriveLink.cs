@@ -13,7 +13,7 @@ public partial class DriveLink : MonoBehaviour
     public const int Port=47778;
     const int FrameSize=131+DriverPresence.Size+FlightPose.Bytes,MaxFrame=FrameSize+325+StreetTraffic.CabinVoicePacketSize+StreetTraffic.Slots*49+ParkedFleetResources.RecordBytes+48+129+255*21+PedestrianCrowd.MaxRecords*(25+11*14);
     const uint Magic=0x33445242;
-    const ushort Version=41;
+    const ushort Version=42;
     // Host publishes its selected pack. Guest publishes a suggestion only on
     // confirmation, and echoes whether it has the exact pack the host selected.
     internal ulong? TravelChoice {get;set;}
@@ -40,7 +40,7 @@ public partial class DriveLink : MonoBehaviour
     public RemoteCoupe Peer {get;private set;}
     public int FramesReceived {get;private set;}
     public int FramesSent {get;private set;}
-    public bool PeerLamps=>Together&&Peer!=null&&latest.headlights;
+    public bool PeerLamps=>Together&&Peer&&Peer.RoadEngineRunning&&(latest.lamps&VehicleLampState.Head)!=0;
     TcpListener listener;TcpClient client;
     Task pending;
     Socket socket;
@@ -59,7 +59,8 @@ public partial class DriveLink : MonoBehaviour
         public DriverPresence driver;public FlightPose flight;
         public Vector3 position,velocity;public Quaternion rotation;
         public float steer,health,speed,time;
-        public bool headlights,night,ramps,brake;
+        public bool night,ramps,brake,ignition;
+        internal VehicleLampState lamps;
         public ulong spatter; public uint wear; public int paint;
     }
     public void Initialize(DistrictSession session){
@@ -181,15 +182,17 @@ public partial class DriveLink : MonoBehaviour
     }
     void Encode(){
         var car=Session.Car;var extras=Session.Extras;
+        var lamps=car.LampState;
         writer.BaseStream.Position=0;writer.Write(Magic);writer.Write(Version);writer.Write((byte)(IsHost?1:2));
-        writer.Write((byte)((car.PaintIndex<<4)|(extras&&extras.Headlights?1:0)|(extras&&extras.Night?2:0)|(extras&&extras.Ramps?4:0)|(car.Braking?8:0)));
+        writer.Write((byte)((car.PaintIndex<<4)|((lamps&VehicleLampState.Head)!=0?1:0)|(extras&&extras.Night?2:0)|(extras&&extras.Ramps?4:0)|(car.Braking?8:0)));
         var p=car.Body.position;var q=car.Body.rotation;var v=car.Body.linearVelocity;
         writer.Write(p.x);writer.Write(p.y);writer.Write(p.z);
         writer.Write(q.x);writer.Write(q.y);writer.Write(q.z);writer.Write(q.w);
         writer.Write(v.x);writer.Write(v.y);writer.Write(v.z);
         writer.Write(car.SteerAngle);writer.Write(car.Condition);writer.Write(car.SignedSpeed);writer.Write(car.Spatter.Packed);
         writer.Write(Session.Location.key);writer.Write(Session.Visit);
-        writer.Write((byte)((Session.Ready?3:Session.Primed?2:Session.Staged?1:0)|(Session.SharedTravel?4:0)));
+        int phase=Session.Ready?3:Session.Primed?2:Session.Staged?1:0;
+        writer.Write(PackDrivePhase(phase,Session.SharedTravel,car.RoadEngineRunning,lamps));
         double now=Clock;
         writer.Write((byte)Mathf.RoundToInt(Session.LoadProgress*255));writer.Write(now);
         writer.Write(lastPeerClock>0?lastPeerClock+now-receivedClock:0d);writer.Write(IsHost?launchAt:0d);
@@ -219,6 +222,21 @@ public partial class DriveLink : MonoBehaviour
         }
         sendLength=(int)writer.BaseStream.Position;writer.BaseStream.Position=FrameSize-4;writer.Write((uint)(sendLength-FrameSize));
     }
+    static byte PackDrivePhase(int phase,bool grouped,bool running,VehicleLampState lamps){
+        return (byte)(phase|(grouped?4:0)|(running?8:0)|
+            ((lamps&VehicleLampState.Reverse)!=0?16:0)|((lamps&VehicleLampState.Left)!=0?32:0)|
+            ((lamps&VehicleLampState.Right)!=0?64:0)|((lamps&VehicleLampState.Flash)!=0?128:0));
+    }
+    static VehicleLampState ReadDriveLamps(byte flags,byte phase){
+        var lamps=VehicleLampState.Off;
+        if((flags&1)!=0)lamps|=VehicleLampState.Head;
+        if((flags&8)!=0)lamps|=VehicleLampState.Brake;
+        if((phase&16)!=0)lamps|=VehicleLampState.Reverse;
+        if((phase&32)!=0)lamps|=VehicleLampState.Left;
+        if((phase&64)!=0)lamps|=VehicleLampState.Right;
+        if((phase&128)!=0)lamps|=VehicleLampState.Flash;
+        return lamps;
+    }
     bool ReadFrame(float now,int length){
         reader.BaseStream.Position=0;
         if(reader.ReadUInt32()!=Magic||reader.ReadUInt16()!=Version||reader.ReadByte()!=(IsHost?2:1))return false;
@@ -227,12 +245,14 @@ public partial class DriveLink : MonoBehaviour
             rotation=new Quaternion(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle()),
             velocity=new Vector3(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle()),
             steer=reader.ReadSingle(),health=reader.ReadSingle(),speed=reader.ReadSingle(),spatter=reader.ReadUInt64(),time=now,
-            paint=flags>>4,headlights=(flags&1)!=0,night=(flags&2)!=0,ramps=(flags&4)!=0,brake=(flags&8)!=0};
+            paint=flags>>4,night=(flags&2)!=0,ramps=(flags&4)!=0,brake=(flags&8)!=0};
         if(s.paint>=CoupeBody.PaintNames.Length)return false;
         ulong mapKey=reader.ReadUInt64();int mapId=LocationCatalog.ByKey(mapKey);uint visit=reader.ReadUInt32();byte state=reader.ReadByte();
         bool grouped=(state&4)!=0;int phase=state&3;
+        s.ignition=(state&8)!=0;s.lamps=ReadDriveLamps(s.ignition?flags:(byte)(flags&~8),state);
+        if(!s.ignition&&s.lamps!=VehicleLampState.Off)return false;
         byte progress=reader.ReadByte();double stamp=reader.ReadDouble(),echo=reader.ReadDouble(),launch=reader.ReadDouble();
-        if((state&~7)!=0||!double.IsFinite(stamp)||!double.IsFinite(echo)||!double.IsFinite(launch))return false;
+        if(!double.IsFinite(stamp)||!double.IsFinite(echo)||!double.IsFinite(launch))return false;
         double local=Clock,rtt=local-echo;
         if(echo>0&&rtt>=0&&rtt<1.0){
             double sample=stamp+rtt*.5-local;
@@ -392,6 +412,7 @@ public class RemoteCoupe : MonoBehaviour
     internal WalkerRig DriverRig=>driverRig;
     public Collider FootCollider=>footCollider;
     public Vector3 Muzzle=>driverRig!=null?driverRig.Muzzle:DriverPosition+Vector3.up*1.44f;
+    public bool RoadEngineRunning {get;private set;}
     public void Initialize(DriveLink.Snapshot s,DistrictSession owner){
         session=owner;
         DriveCar.AddAvoidanceShape(gameObject);transform.SetPositionAndRotation(s.position,s.rotation);body=gameObject.AddComponent<Rigidbody>();body.isKinematic=true;
@@ -487,7 +508,8 @@ public class RemoteCoupe : MonoBehaviour
             var tr=model.wheels[i];tr.localPosition=CityFleet.Road(shape).wheelCenters[i];
             tr.localRotation=Quaternion.Euler(0,i<2?s.steer:0,0)*Quaternion.Euler(spin,0,0);
         }
-        model.SetLamps(s.headlights,s.brake);
+        RoadEngineRunning=s.ignition&&!s.driver.carStored&&s.health>0&&Wear.Condition>0&&!Wear.Burning;
+        model.SetLamps(RoadEngineRunning?s.lamps:VehicleLampState.Off);
         model.Spatter.Apply(s.spatter);
         if(PaintIndex!=s.paint){PaintIndex=s.paint;model.SetPaint(s.paint);}
     }

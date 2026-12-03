@@ -107,6 +107,8 @@ public enum CareerHeat { Clear,Investigate,Signal,Roadside,Pursuit,Backup,Search
     public int patrolSlot=-1,backupSlot=-1,shotSerial;
     public Vector3 shotStart,shotEnd,officerAt;public bool officerOut;
     // What the officer on foot is doing, shared with the guest so both players read the same intent.
+    // Zero in older cases. Remember the original NPC if its cruiser is later replaced.
+    public int officerOutfitPlusOne;
     public byte officerTask;public bool officerArmed;
     [NonSerialized] public float nextShot,returnFireUntil;
     // Damage the officer on foot has taken. Host only: the guest sees the fall through the crowd.

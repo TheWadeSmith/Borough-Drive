@@ -44,7 +44,8 @@ public static class ParkedFleetSites {
         car.transform.localScale=Vector3.one;
         car.GetComponent<MeshFilter>().sharedMesh=spec.combined;
         var r=car.GetComponent<MeshRenderer>();r.sharedMaterials=spec.materials;
-        var props=new MaterialPropertyBlock();props.SetColor("_BodyTint",CoupeBody.PaintColor(Mathf.Clamp(paint,0,CoupeBody.PaintNames.Length-1)));r.SetPropertyBlock(props);
+        var props=new MaterialPropertyBlock();props.SetColor("_BodyTint",CoupeBody.PaintColor(Mathf.Clamp(paint,0,CoupeBody.PaintNames.Length-1)));
+        VehicleLampGeometry.Bind(index,props);r.SetPropertyBlock(props);
         TrafficBody.FitCollider(car.GetComponent<BoxCollider>(),index);
     }
     // The generator tilts every baked car to the grade under it with these two slopes. A car left somewhere else is tilted the same way.

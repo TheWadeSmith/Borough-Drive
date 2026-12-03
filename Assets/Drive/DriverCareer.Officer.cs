@@ -27,6 +27,7 @@ public sealed partial class DriverCareer
     void OfficerOut(CareerCase c,Patrol u,Vector3 toward,string caption){
         if(c.officerOut||u==null)return;
         float side=Vector3.Dot(u.root.right,toward-u.root.position)>0?1.5f:-1.5f;
+        c.officerOutfitPlusOne=session.Traffic.DriverOutfit(u.slot)+1;
         c.officerOut=true;c.cruiserWreck=false;c.officerWounds=0;c.officerAt=OnGround(u.root.TransformPoint(new Vector3(side,0,.2f)));c.stationary=0;OfficerFor(c.target).approach=0;
         if(caption!=null)c.Announce(caption,"final");
     }
@@ -148,7 +149,7 @@ public sealed partial class DriverCareer
     // and clean-up apply. The cruiser stays parked and empty; the case escalates instead of ending in an arrest.
     void OfficerDown(string key,CareerCase c,bool peer,System.Action<CityWalker> fall){
         var o=officers[key];var at=o.body.position;
-        var body=session.Crowd.ReleaseDriver(at,o.body.eulerAngles.y,o.outfit,at);
+        var body=session.Crowd.ReleaseDriver(at,o.body.eulerAngles.y,o.outfit,at,officer:true);
         if(body){body.CarryWounds(c.officerWounds);fall(body);}
         // A replacement unit already driving to an officer whose cruiser was wrecked carries on.
         if(!c.cruiserWreck&&c.patrolSlot>=0){session.Traffic.LeaveCruiser(c.patrolSlot);DropUnit(key);c.patrolSlot=-1;}
@@ -171,11 +172,21 @@ public sealed partial class DriverCareer
         string key=c.target;
         if(!c.officerOut||shift.closed){DropOfficer(key);return;}
         var o=OfficerFor(key);
+        int count=session.Crowd.Outfits.Length;
+        bool recorded=c.officerOutfitPlusOne>0&&c.officerOutfitPlusOne<=count;
         if(!o.body){
             o.body=new GameObject("Arresting officer").transform;o.body.SetParent(transform,false);
-            o.outfit=(c.patrolSlot>=0?session.Traffic.DriverOutfit(c.patrolSlot):0)%session.Crowd.Outfits.Length;
-            o.rig=new WalkerRig(o.body,session.Crowd.Outfits[o.outfit]);o.shown=c.officerAt;o.body.position=o.shown;
+            o.outfit=c.patrolSlot>=0&&c.patrolSlot<session.Traffic.Count?session.Traffic.DriverOutfit(c.patrolSlot):0;
+            o.shown=c.officerAt;o.body.position=o.shown;
             OfficerTarget.Attach(o.body.gameObject,this,key);
+        }
+        // A guest can receive consecutive on-foot records without seeing the intervening boarding.
+        if(recorded&&o.outfit!=c.officerOutfitPlusOne-1){
+            o.rig?.RemoveDriver();o.rig=null;o.outfit=c.officerOutfitPlusOne-1;
+        }
+        if(o.rig==null){
+            o.rig=new WalkerRig(o.body,session.Crowd.Outfits[o.outfit]);
+            o.rig.SetOfficerUniform(true);
         }
         float dt=Time.deltaTime;var before=o.shown;float gap=Vector3.Distance(o.shown,c.officerAt);
         // The guest receives positions a few times a second; ease toward them.

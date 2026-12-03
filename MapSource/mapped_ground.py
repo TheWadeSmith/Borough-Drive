@@ -98,7 +98,7 @@ def merge_city_trails(survey,records,roads,water,buildings,view):
         survey.hard=union_all([survey.hard,*added],grid_size=.025)
         survey.sources["PhiladelphiaParkTrailM2"]=round(union_all(added).area)
 
-def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None):
+def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewed_parking_asphalt=None,*,concrete_aprons=None):
     drawn=Polygon();areas=defaultdict(float)
     if survey.hard.is_empty:return drawn,{}
     usable=land.difference(roads).difference(buildings)
@@ -108,6 +108,8 @@ def draw_surfaces(survey,land,roads,buildings,flat,pieces,rgb,photo=None,reviewe
             surface=geom.intersection(usable).difference(drawn)
             parts=list(pieces(surface,"Polygon"))
             if not parts:continue
+            if concrete_aprons is not None and material=="Concrete" and kind in ("Driveway","Parking Lot"):
+                concrete_aprons.append((surface,.12))
             tone,mode=MATERIALS.get(material,("9d9b92",0))
             shown=parts
             if kind=="Parking Lot" and material=="Unknown" and reviewed_parking_asphalt is not None:

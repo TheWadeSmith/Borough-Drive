@@ -21,7 +21,7 @@ public sealed class DistrictEngineAudio : MonoBehaviour
         TrackAircraft(ref peerAir,peer?peer.Plane:null,peer&&friend.mode==DriverMode.Flying,false);
         if(peer){
             var rig=Bind(ref peerRoad,peer.transform);
-            rig.Road(peer.ModelType,peer.Velocity.magnitude,-1,!peer.OnFoot&&peer.Wear.Condition>0&&!friend.carStored&&(peer.transform.position-session.lens.transform.position).sqrMagnitude<85*85,false,false,.82f);
+            rig.Road(peer.ModelType,peer.Velocity.magnitude,-1,peer.RoadEngineRunning&&(peer.transform.position-session.lens.transform.position).sqrMagnitude<85*85,false,false,.82f);
         }else if(peerRoad)peerRoad.Stop();
         if(Time.time>=nextTraffic){nextTraffic=Time.time+.22f;ChooseTraffic();}
         for(int i=0;i<slots.Length;i++){
@@ -30,7 +30,7 @@ public sealed class DistrictEngineAudio : MonoBehaviour
             var tr=session.Traffic.VehicleTransform(slot);
             if(!tr||!voices[i].transform.IsChildOf(tr)){voices[i].Stop();continue;}
             var car=session.Traffic;
-            bool running=!car.Parked(slot)&&tr.GetComponent<VehicleWear>().Condition>0;
+            bool running=car.RoadEngineRunning(slot);
             float dist=Vector3.Distance(tr.position,session.lens.transform.position);
             voices[i].Road(car.ModelAt(slot),car.SpeedAt(slot),-1,running,false,false,.64f*(1-Mathf.InverseLerp(40,68,dist)));
         }

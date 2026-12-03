@@ -56,8 +56,8 @@ public sealed partial class DriverCareer
             var shape=o.GetComponent<Collider>();shape.enabled=false;Destroy(shape);o.transform.localPosition=at;o.transform.localScale=scale;
             var m=o.GetComponent<Renderer>().material;m.color=color;m.EnableKeyword("_EMISSION");m.SetColor("_EmissionColor",color*2);return o;
         }
-        p.red=Piece("Red beacon",new Vector3(-.31f,1.66f,-.05f),new Vector3(.54f,.15f,.25f),Color.red);
-        p.blue=Piece("Blue beacon",new Vector3(.31f,1.66f,-.05f),new Vector3(.54f,.15f,.25f),new Color(.1f,.36f,1));
+        p.red=Piece("Red beacon",new Vector3(-.414f,1.740f,-.399f),new Vector3(.478f,.143f,.300f),Color.red);
+        p.blue=Piece("Blue beacon",new Vector3(.414f,1.740f,-.399f),new Vector3(.478f,.143f,.300f),new Color(.1f,.36f,1));
 
         patrols[key]=p;return p;
     }

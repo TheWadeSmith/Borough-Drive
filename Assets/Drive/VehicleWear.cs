@@ -60,6 +60,9 @@ public sealed class VehicleWear : MonoBehaviour
     void OnCollisionStay(Collision collision){if(Traffic)Traffic.RecordImpactSupport(Slot,collision);}
     void OnEnable(){active.Add(this);if(smoke&&SmokeLevel>0)smoke.Play();}
     void OnDisable() => active.Remove(this);
+    internal void SyncRoadLamps(VehicleLampState lamps){
+        if(panels)panels.SyncRoadLamps(lamps);
+    }
     public void Bind(int model, CoupeBody visual, Renderer combined = null){
         Model=model;body=visual;traffic=combined;
         if(panels)panels.Bind(visual!=null?visual.Shell:combined,CityFleet.Road(model));

@@ -8,6 +8,7 @@ public sealed class BreakawayBody : MonoBehaviour {
     readonly GameObject[] debris=new GameObject[3];
     readonly int[] stage=new int[3];
     Renderer baseline;
+    MaterialPropertyBlock lampProperties;
     MeshFilter shell;
     Mesh original;
     CityFleet.Vehicle spec;
@@ -63,6 +64,18 @@ public sealed class BreakawayBody : MonoBehaviour {
                 new Vector3(bumper.size.x*.85f,Mathf.Min(.13f,bumper.size.y*.55f),.11f),alloy);
         }
     }
+    internal void SyncRoadLamps(VehicleLampState lamps){
+        // Local and peer panels share the live material instances. Traffic uses per-renderer state.
+        if(!assembly||original!=spec.combined)return;
+        var props=lampProperties??=new MaterialPropertyBlock();
+        for(int i=0;i<surfaces.Length;i++){
+            if(stage[i]==2)continue;
+            var surface=surfaces[i];
+            surface.GetPropertyBlock(props);
+            VehicleLampGeometry.SetState(props,lamps);
+            surface.SetPropertyBlock(props);
+        }
+    }
     public void SetDamage(uint wear,bool canShed){
         if(!baseline||spec.breakaway==null||spec.breakaway.Length!=3||!spec.openShell||!spec.openTraffic)return;
         int front=(int)(wear&15),rear=(int)((wear>>4)&15);
@@ -115,6 +128,7 @@ public sealed class BreakawayBody : MonoBehaviour {
         visual.transform.localPosition=-bounds.center;visual.AddComponent<MeshFilter>().sharedMesh=mesh;
         var render=visual.AddComponent<MeshRenderer>();render.sharedMaterials=spec.materials;
         var props=new MaterialPropertyBlock();src.GetPropertyBlock(props);
+        VehicleLampGeometry.SetState(props,VehicleLampState.Off);
         // Use fleet-owned materials so a vehicle swap cannot destroy a piece already on the street.
         var sourceMats=src.sharedMaterials;
         if(original!=spec.combined){

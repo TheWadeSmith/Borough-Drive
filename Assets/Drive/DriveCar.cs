@@ -51,12 +51,33 @@ public class DriveCar : MonoBehaviour
         SetStored(false);Place(false);
     }
     void SetStored(bool value){
-        Stored=value;model.ShowVehicle(!value);Body.detectCollisions=!value;
+        Stored=value;if(value)IgnitionOn=false;
+        model.ShowVehicle(!value);Body.detectCollisions=!value;
+        UpdateLamps(headlightRequest);
         foreach(var wheel in wheels)wheel.enabled=!value;
         Body.isKinematic=value;
         GetComponent<UnityEngine.AI.NavMeshObstacle>().enabled=!value;
     }
     public bool Away {get;private set;}
+    public bool IgnitionOn {get;private set;}=true;
+    public bool RoadEngineRunning=>IgnitionOn&&!Stored&&Condition>0&&Wear&&Wear.Condition>0&&!Wear.Burning;
+    bool headlightRequest;
+    public bool HeadlightsEmitting=>RoadEngineRunning&&headlightRequest;
+    internal VehicleLampState LampState {
+        get {
+            if(!RoadEngineRunning)return VehicleLampState.Off;
+            var lamps=headlightRequest?VehicleLampState.Head:VehicleLampState.Off;
+            if(Braking)lamps|=VehicleLampState.Brake;
+            if(Reverse)lamps|=VehicleLampState.Reverse;
+            if(Mathf.Abs(SignedSpeed)>.8f){
+                if(SteerAngle< -18f)lamps|=VehicleLampState.Left;
+                if(SteerAngle>18f)lamps|=VehicleLampState.Right;
+                if((lamps&(VehicleLampState.Left|VehicleLampState.Right))!=0&&Mathf.Repeat(Time.time,.84f)<.42f)
+                    lamps|=VehicleLampState.Flash;
+            }
+            return lamps;
+        }
+    }
     public bool Honking {get;private set;}
     readonly MoreMountains.Feedbacks.MMSpringFloat impactSpring=new(){Damping=.64f,Frequency=5};
     public float ImpactPitch(float dt){
@@ -68,7 +89,8 @@ public class DriveCar : MonoBehaviour
     CarHorn horn;
     BoxCollider chassis,cabin;
     public void SetAway(bool value){
-        Away=value;gas=brake=steering=0;handbrake=value;EndMouseLook();
+        Away=value;IgnitionOn=!value;gas=brake=steering=0;handbrake=value;EndMouseLook();
+        UpdateLamps(headlightRequest);
         cockpit.root.gameObject.SetActive(!value&&View==1);
         if(value){Honking=false;horn.Set(false);}
     }
@@ -146,7 +168,10 @@ public class DriveCar : MonoBehaviour
         if(guest)Place(false);
     }
     public void SetImmunity(bool enabled){if(Immune!=enabled)damageEpoch++;Immune=enabled;Wear.Protected=enabled;if(enabled){Condition=100;LastDamage=0;DamageTime=-100;Wear.SetState(0);}}
-    public void UpdateLamps(bool on){model.SetLamps(on,Braking);}
+    public void UpdateLamps(bool on){
+        headlightRequest=on;
+        model.SetLamps(LampState);
+    }
     public void SetOnline(bool enabled){Online=enabled;Pause(Paused);}
     public float SteerAngle=>Mathf.Clamp(wheels[0].steerAngle,-SteeringStop,SteeringStop);
     float gas,brake,steering,steerAngle,reverseDelay,slip;

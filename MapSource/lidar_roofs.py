@@ -9,7 +9,6 @@ from PIL import Image
 from shapely import contains_xy
 from shapely.geometry import MultiPoint
 from shapely.ops import triangulate
-from shapely.geometry.polygon import orient
 from wall_surfaces import BRICK_LAYERS, wall_uv
 
 SERVICE="https://environment.data.gov.uk/spatialdata/lidar-composite-digital-surface-model-last-return-dsm-1m/wcs"
@@ -158,6 +157,14 @@ class SurveyRoof:
         ring_points=[p for ring in (poly.exterior,*poly.interiors) for p in ring.segmentize(4.5).coords]
         points=MultiPoint(ring_points+[tuple(row[:2]) for row in self.cloud])
         g=group("Surveyed roof planes",poly.centroid.coords[0],True)
+        boundary=poly.boundary
+        on_boundary={}
+        skirt_edges=set()
+        def boundary_point(p):
+            if p not in on_boundary:
+                on_boundary[p]=boundary.distance(shapely.Point(p))<=1e-7
+            return on_boundary[p]
+
         def emit(coords):
             if len(coords)!=3:return
             a,b,c=coords
@@ -165,6 +172,12 @@ class SurveyRoof:
             if abs(cross)<1e-7:return
             seq=[a,c,b] if cross>0 else coords
             face(g,[(x,self.height_at((x,z)),z) for x,z in seq],seq,roof,roof_mode,[0,1,2])
+            for a,b in zip(seq,seq[1:]+seq[:1]):
+                # Clipping can create intermediate eave vertices. Their roof
+                # heights can differ from an independent 4.5 m wall segment.
+                if (boundary_point(a) and boundary_point(b)
+                        and boundary_point(((a[0]+b[0])/2,(a[1]+b[1])/2))):
+                    skirt_edges.add((b,a))
         for tri in triangulate(points):
             if poly.covers(tri):
                 emit(list(tri.exterior.coords)[:3])
@@ -175,16 +188,25 @@ class SurveyRoof:
                     for patch in shapely.constrained_delaunay_triangles(piece).geoms:
                         emit(list(patch.exterior.coords)[:3])
         shell=group(wall_layer,poly.centroid.coords[0],True) if wall_layer else g
-        boundary=orient(poly,1) if wall_layer or metric_wall else poly
-        for ring in (boundary.exterior,*boundary.interiors):
-            points=list(ring.segmentize(4.5).coords)
-            for a,b in zip(points,points[1:]):
-                lo=self.eave;h1=self.height_at(a);h2=self.height_at(b)
-                if max(h1,h2)<=lo+.001:continue
-                vertices=[(a[0],lo,a[1]),(a[0],h1,a[1]),(b[0],h2,b[1]),(b[0],lo,b[1])]
-                length=math.dist(a,b)
-                if length<.001:continue
-                uv=wall_uv(vertices,(a,b)) if metric_wall or wall_layer in BRICK_LAYERS else [(0,lo),(0,h1),(length,h2),(length,lo)]
-                color=(255,255,255) if wall_layer in BRICK_LAYERS else wall
-                face(shell,vertices,uv,color,0 if wall_layer else wall_mode,[0,1,2,0,2,3])
-
+        lo=self.eave
+        color=(255,255,255) if wall_layer in BRICK_LAYERS else wall
+        for a,b in sorted(skirt_edges):
+            h1,h2=self.height_at(a),self.height_at(b)
+            if max(h1,h2)<=lo+.001:continue
+            if min(h1,h2)<=lo:
+                t=(lo-h1)/(h2-h1)
+                joint=(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t)
+                if h1<=lo:a,h1=joint,lo
+                else:b,h2=joint,lo
+            length=math.dist(a,b)
+            if length<.001:continue
+            vertices=[(a[0],lo,a[1])]
+            if h1>lo:vertices.append((a[0],h1,a[1]))
+            if h2>lo:vertices.append((b[0],h2,b[1]))
+            vertices.append((b[0],lo,b[1]))
+            if metric_wall or wall_layer in BRICK_LAYERS:
+                uv=wall_uv(vertices,(a,b))
+            else:
+                uv=[(math.dist(a,(x,z)),y) for x,y,z in vertices]
+            indices=[0,1,2,0,2,3] if len(vertices)==4 else [0,1,2]
+            face(shell,vertices,uv,color,0 if wall_layer else wall_mode,indices)

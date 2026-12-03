@@ -58,7 +58,19 @@ public partial class CityWalker : MonoBehaviour
         if(guest)agent.enabled=false;else agent.Warp(transform.position);
         nextDecision=Time.time+.12f+(director.Session.MapId!=0?(id%80)*.026f:id*.075f);
     }
-    void EnsureRig(){if(rig==null)rig=new WalkerRig(transform,outfit);if(CutMask!=0)rig.SeparateSkin(CutMask);rig.HeadDetached=(CutMask&HeadCut)!=0;}
+    internal bool IsOfficer {get;private set;}
+    internal void SetOfficerRole(bool officer){
+        if(IsOfficer==officer)return;
+        IsOfficer=officer;rig?.SetOfficerUniform(officer);
+    }
+    void EnsureRig(){
+        if(rig==null){
+            rig=new WalkerRig(transform,outfit);
+            if(IsOfficer)rig.SetOfficerUniform(true);
+        }
+        if(CutMask!=0)rig.SeparateSkin(CutMask);
+        rig.HeadDetached=(CutMask&HeadCut)!=0;
+    }
     public bool RefreshVisibility(Vector3 viewer){
         Vector3 position=PhysicalFall&&rig!=null&&(!isRemote||haveNetPose)?rig.RenderPosition:transform.position;
         float d=(position-viewer).sqrMagnitude;
