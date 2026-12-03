@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "version": "1.23.27",
+      "title": "Create Area rerender repair",
+      "notes": [
+        "Fixed a Create Area crash that could stop a map at the barrier stage after generating storefronts or garages."
+      ]
+    },
+    {
       "version": "1.23.26",
       "title": "Create Area progress and street cleanup",
       "notes": [

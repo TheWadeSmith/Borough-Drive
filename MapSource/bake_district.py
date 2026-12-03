@@ -23,7 +23,7 @@ from shapely import constrained_delaunay_triangles,make_valid,union_all,differen
 from shapely.geometry import LineString, Point, Polygon, MultiPolygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
-from area_progress import activity, detail, stage
+from area_progress import activity, detail as progress_detail, stage
 from street_markings import dividers
 from town_surface_details import FINISH_TAG, BROOM_SUFFIX, CAST_SUFFIX, GRAVEL_SUFFIX, connected_parking_aprons, paint_wear, bake_walk_details, concrete_kerbs, concrete_kerb_fit
 from elevation import Ground,RELIEF_SCALE
@@ -622,7 +622,7 @@ if custom:
     entry_walks=entrance_links(nodes,node_tags,mapped_sidewalk.union(surveys.paths),building_union,surface_roads,water,ground.height)
     mapped_sidewalk=mapped_sidewalk.union(entry_walks)
 if custom:stage(52,"Fitting sidewalks and paved surfaces")
-if custom:detail("Combining mapped sidewalks, paths and surveyed surfaces")
+if custom:progress_detail("Combining mapped sidewalks, paths and surveyed surfaces")
 mapped_walks=unary_union([mapped_sidewalk,*paving[5],*paving[11],*paving[12],paths,surveys.paths])
 block_planting=unary_union([surface_roads,water,building_union,hard_cover,lot_pavement.surface,mapped_walks,state_cover.hard,state_cover.bare,state_cover.wet])
 mapped_grass=unary_union([p for _,t,p in all_polys if number(t.get("layer"),0)==0 and
@@ -731,7 +731,7 @@ if custom:
     shrubs=habitat(state_cover.scrub,mapped_scrub,cape.shrub_beds)
     woodland=from_grid_overlay(difference(habitat(state_cover.forest,mapped_woods),shrubs,grid_size=.025))
     remaining=from_grid_overlay(difference(remaining,polygonal(unary_union([woodland,shrubs])),grid_size=.025))
-    detail("Checking sidewalks and road crossings")
+    progress_detail("Checking sidewalks and road crossings")
     # Restore narrow continuity in existing street walks before the ground slabs are drawn.
     if not remaining.is_empty:
         from neighborhood_walks import sidewalk_seams
@@ -835,7 +835,7 @@ survey_surfaces,survey_areas=draw_surfaces(surveys,land,surface_roads,building_u
                                         connected_aprons=matched_aprons if custom else None,
                                         concrete_walks=concrete_walks if custom else None,
                                         broom=bool(custom and custom.get("countryCode")=="US"),
-                                        progress=detail if custom else None)
+                                        progress=progress_detail if custom else None)
 already=survey_surfaces
 for (mode,tint),mapped_surface in lot_pavement.groups.items():
     geom=mapped_surface.intersection(sidewalk).difference(building_union).difference(already)
@@ -2875,7 +2875,7 @@ guardrail_spans=[]
 hedge_lines=None
 if custom:
     stage(74,"Fitting mapped barriers and gates")
-    detail(f"Checking {len(mapped_barriers)} mapped and inferred barrier segments")
+    progress_detail(f"Checking {len(mapped_barriers)} mapped and inferred barrier segments")
     opened_gates=set()
     hedge_lines={}
     for barrier in mapped_barriers:
@@ -3313,7 +3313,7 @@ data["vegetation"]=plant(
     entrance_footprints=foundation_entry_footprints,overhanging=chesapeake.overhanging,hedge_lines=hedge_lines,
     surveyed_canopy=planting_canopy,activity_surfaces=planting_activity_surfaces,reviewed_catalog=regional_catalog,
     cape_canopy=cape.canopy,motorway=motorway if custom else None,tree_road_surface=tree_road_surface,
-    progress=stage if custom else None,report_detail=detail if custom else None)
+    progress=stage if custom else None,report_detail=progress_detail if custom else None)
 data["treeLocations"]=tree_locations
 if custom:data["regionalAssetCatalog"]=regional_catalog.receipt()
 data["fineFoliage"]=any(k[0].startswith("Tree canopies") and k[0].endswith(" fine") for k in chunks)
