@@ -1090,7 +1090,7 @@ lot_access=LotAccess(road_query,frontages.solids,water,access_barriers,ground)
 loading_access=LoadingAccess(road_query)
 front_road_index=STRtree([row[2] for row in road_query])
 from frontage_evidence import FrontageIndex
-from street_face_openings import build as observed_street_openings
+from street_face_openings import build as observed_street_openings, grounded_part_eave
 from survey_joinery import storefront as surveyed_shop, upper as surveyed_upper, dress_covers, shop_intervals
 frontage_index=FrontageIndex(ORIGIN,SCALE,buildings,road_query,places,city,source,PLAY.bounds) if custom else None
 mid_atlantic=bool(custom and custom.get("countryCode")=="US" and -77.8<ORIGIN[0]<-74.3 and 38.6<ORIGIN[1]<40.65)
@@ -2538,7 +2538,7 @@ for building_index,(key,t,p) in enumerate(buildings):
     fascia_openings=None
     if record.get("conservedElevation"):documented_upper.add(tuple(map(tuple,row_evidence[key]["front"])))
     if (frontage_index and plan.get("construction")=="unclassified" and use=="yes" and not floors and not typology
-            and not (landmark or contained or schedule or reference_models.get(key) or key in arcade_plans)
+            and not (landmark or schedule or reference_models.get(key) or key in arcade_plans)
             and all(t.get(tag)!="no" for tag in ("building:windows","windows"))):
         match=frontage_index.documented_opening_face(key,t,edges,feature=identity)
         if match and "walkup" not in match[1]:
@@ -2546,10 +2546,15 @@ for building_index,(key,t,p) in enumerate(buildings):
             if (edge not in reserved_fronts and edge not in documented_upper and edge not in observed_faces
                     and edge not in face_finishes and not entrances.get(edge)):
                 eave=sampled.frontage_height(edge) if isinstance(sampled,SurveyRoof) else wall_top
-                finished=observed_street_openings(edge,eave,evidence,structure_ground,group,reference_face,
-                                                 absolute_face,partial(addressed_entry_grade,surveyed_frontage=True),
-                                                 t.get("entrance")!="no" and t.get("building:doors")!="no"
-                                                 and t.get("doors")!="no")
+                if contained:
+                    eave=(grounded_part_eave(edge,eave,contained,part_heights)
+                          if evidence.get("groundedPartWall") and not evidence.get("door") else None)
+                finished=None
+                if eave is not None:
+                    finished=observed_street_openings(edge,eave,evidence,structure_ground,group,reference_face,
+                                                     absolute_face,partial(addressed_entry_grade,surveyed_frontage=True),
+                                                     t.get("entrance")!="no" and t.get("building:doors")!="no"
+                                                     and t.get("doors")!="no")
                 if finished:
                     record["documentedStreetOpenings"]=finished
                     documented_upper.add(edge)

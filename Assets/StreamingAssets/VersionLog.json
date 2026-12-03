@@ -1,10 +1,17 @@
 {
   "entries": [
     {
+      "version": "1.23.33",
+      "title": "Historic sash windows on East Church",
+      "notes": [
+        "At 21 and 23 East Church Street, documented sash windows now fit the street-facing part of each house. Their heights follow the mapped front wall."
+      ]
+    },
+    {
       "version": "1.23.32",
       "title": "East Church windows and fountain paving",
       "notes": [
-        "Street-facing sash windows return at 21, 23, 115 and 117 East Church Street in Frederick, using historic inventories and exterior photographs to position them.",
+        "Street-facing sash windows return at 115 and 117 East Church Street in Frederick, using exterior photographs to position them.",
         "Around mapped fountains, paving can extend to the rim or creek bank where imagery confirms the same surface. This fills narrow gaps in the apron at Galleria Fountain."
       ]
     },

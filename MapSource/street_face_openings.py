@@ -1,12 +1,36 @@
 """Place sourced street openings in the existing façade plane and shell envelope."""
 import math
 
+from shapely.geometry import Polygon
+
 import opening_clearance as clearance
 from street_carpentry import Elevation
 
 GLASS = ((59, 77, 81), 23)
 SASH = ((184, 178, 156), 0)
 TIMBER = ((89, 65, 50), 0)
+
+
+def grounded_part_eave(edge, shell_eave, parts, heights):
+    if len(parts)!=len(heights):
+        return None
+    a,b=edge
+    span=math.dist(a,b)
+    if span<=.20:
+        return None
+    dx,dz=(b[0]-a[0])/span,(b[1]-a[1])/span
+    # Sample just inside the registered wall, with room for corner tolerances.
+    # A single grounded part must back the face; stacked or overlapping claims abstain.
+    strip=Polygon([(a[0]+dx*u-dz*d,a[1]+dz*u+dx*d)
+                   for u,d in ((.10,.04),(span-.10,.04),(span-.10,.18),(.10,.18))])
+    owners=[(tags,part,bottom,top) for (tags,part),(bottom,top,_) in zip(parts,heights)
+            if part.intersection(strip).area>.0001]
+    if len(owners)!=1:
+        return None
+    tags,part,bottom,top=owners[0]
+    if tags.get("building:part")=="yes" and bottom<=.10 and part.covers(strip):
+        return min(shell_eave,top)
+    return None
 
 
 def build(edge, eave, evidence, wall_datum, group, face, absolute_face, entry_grade, allow_door):
