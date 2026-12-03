@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "version": "1.23.38",
+      "title": "Faster ground generation",
+      "notes": [
+        "Create Area processes groups of ground polygons together while building lawns, sidewalks and other surfaces."
+      ]
+    },
+    {
       "version": "1.23.37",
       "title": "Street address plaques",
       "notes": [

@@ -4,6 +4,7 @@ Install numpy, shapely >= 2.1, mapbox-earcut and Pillow, then run this file.
 import collections
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from itertools import islice
 from array import array
 import gzip
 import json
@@ -20,6 +21,7 @@ import xml.etree.ElementTree as ET
 import mapbox_earcut as earcut
 import numpy as np
 from PIL import Image, ImageDraw
+import shapely
 from shapely import constrained_delaunay_triangles,make_valid,union_all,difference
 from shapely.geometry import LineString, Point, Polygon, MultiPolygon, box
 from shapely.geometry.polygon import orient
@@ -192,6 +194,60 @@ def flat(layer,p,y,color,mode=0,collision=True,cut=True,down=False,*,uv_axes=Non
     face(group(layer,p.centroid.coords[0],collision),[point(v,y(*v) if absolute else y) for v in xy],uvs,color,mode,faces.tolist(),world_space=absolute)
     if on_emitted is not None and tri.size:
         on_emitted(p)
+def flat_ground_area(layer, surface, y, color, mode, collision=True):
+    """Pack a uniform ground layer in bounded batches of clipped polygons."""
+    polygons = pieces(surface, "Polygon")
+    if not custom or structure_ground is not None:
+        for part in polygons:
+            flat(layer, part, y, color, mode, collision)
+        return
+
+    def terrain_pieces():
+        for footprint in polygons:
+            if footprint.is_empty or footprint.area < .002:
+                continue
+            if not transit_cut.is_empty and not footprint.disjoint(transit_cut):
+                footprint = footprint.difference(transit_cut)
+            for cell in ground.patches(footprint):
+                for part in pieces(cell, "Polygon"):
+                    if not (part.is_empty or part.area < .002):
+                        yield part
+
+    rgba = (*color, mode)
+    vertex_dtype = np.dtype([("xyzuv", "<f4", 5), ("rgba", "u1", 4)])
+    patches = terrain_pieces()
+    while batch := list(islice(patches, 256)):
+        oriented = shapely.orient_polygons(batch, exterior_cw=False)
+        centers = shapely.get_coordinates(shapely.centroid(oriented))
+        rings, owners = shapely.get_rings(oriented, return_index=True)
+        ring_sizes = shapely.get_num_coordinates(rings)
+        coordinates = shapely.get_coordinates(rings)
+        open_rings = np.ones(len(coordinates), dtype=bool)
+        open_rings[np.cumsum(ring_sizes)-1] = False
+        xy = coordinates[open_rings]
+        ring_ends = np.r_[0, np.cumsum(ring_sizes-1, dtype=np.intp)]
+        polygon_rings = np.searchsorted(owners, np.arange(len(oriented)+1))
+
+        vertices = np.empty(len(xy), dtype=vertex_dtype)
+        vertices["xyzuv"][:,0] = xy[:,0]
+        vertices["xyzuv"][:,1] = y+ground.heights(xy)
+        vertices["xyzuv"][:,2] = xy[:,1]
+        vertices["xyzuv"][:,3:] = xy
+        vertices["rgba"] = rgba
+        packed = memoryview(vertices).cast("B")
+
+        stride = vertex_struct.size
+        for center, first, last in zip(centers, polygon_rings[:-1], polygon_rings[1:]):
+            start, end = ring_ends[first], ring_ends[last]
+            ends = (ring_ends[first+1:last+1]-start).astype(np.uint32)
+            faces = earcut.triangulate_float64(xy[start:end], ends).reshape(-1,3)[:,::-1].flatten()
+            mesh, indices = group(layer, center, collision)
+            base = len(mesh)
+            mesh.buffer.extend(packed[start*stride:end*stride])
+            awning_space.emitted(mesh, base, end-start)
+            indices.extend(base+i for i in faces.tolist())
+
+
 from wall_surfaces import BRICK_LAYERS, plain_brick, wall_uv
 
 def sides(layer,p,lo,hi,color,mode,collision=True,facade=None,*,recess_edges=(),
@@ -890,15 +946,12 @@ if custom:
             surveys.sources["corroboratedFountainPavingFringeM2"]=round(rendered_fringe.area,1)
     lawn_join=shared_lawn_edge(lawn,lawn_infill,remaining,transit_cut,pieces)
     for geom,layer,tone,mode in [(woodland,"Woodland ground","687249",0),(shrubs,"Shrub beds","65824b",0),(coast,"Coastal ground","c5b995",0),(lots,"Paved lots","797b78",4),(remaining,"Unclassified ground","978e77",0)]:
-        for p in pieces(geom,"Polygon"):flat(layer,p,.115,rgb(tone),mode,True)
-for p in pieces(pavement,"Polygon"):
-    flat("Sidewalks",p,.12,rgb("c2bdaf"),5)
-for p in pieces(lawn,"Polygon"):
-    flat("Gardens",p,.12,rgb("76994f"),6,True)
+        flat_ground_area(layer,geom,.115,rgb(tone),mode)
+flat_ground_area("Sidewalks",pavement,.12,rgb("c2bdaf"),5)
+flat_ground_area("Gardens",lawn,.12,rgb("76994f"),6)
 if custom and not lawn_join.is_empty:
     emit_shared_lawn_edge(lawn_join,ground,group,pieces)
-for p in pieces(paths,"Polygon"):
-    flat("Walkways",p,.14,rgb("cdbda6"),5,False)
+flat_ground_area("Walkways",paths,.14,rgb("cdbda6"),5,False)
 if frederick:
     corridor=unary_union([ls.buffer(w/2+3.2) for _,t,ls,w,_ in road_query
                          if t.get("name") in ("North Market Street","South Market Street","East Patrick Street","West Patrick Street")])

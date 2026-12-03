@@ -101,6 +101,19 @@ class Ground:
         if self._play_values is None:self._play_values=playable_grid(self.values)*self.relief_scale
         return self._sample(self._play_values,x,z)
 
+    def heights(self, coordinates):
+        """Sample the same two terrain triangles for a batch of finite X/Z pairs."""
+        if self._play_values is None:
+            self.height(self.x, self.z)
+        values = self._play_values
+        rows, cols = values.shape
+        gx = np.clip((coordinates[:,0]-self.x)/self.step, 0, cols-1.000001)
+        gz = np.clip((coordinates[:,1]-self.z)/self.step, 0, rows-1.000001)
+        i, j = gx.astype(np.intp), gz.astype(np.intp)
+        u, w = gx-i, gz-j
+        a, b, c, d = values[j,i], values[j,i+1], values[j+1,i], values[j+1,i+1]
+        return np.where(u>=w, a+u*(b-a)+w*(d-b), a+w*(c-a)+u*(d-c))
+
     def measured_height(self,x,z):
         return self._sample(self.values,x,z)
 
