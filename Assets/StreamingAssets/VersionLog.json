@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "version": "1.23.45",
+      "title": "Trees survive a land-cover hiccup",
+      "notes": [
+        "Create Area retries the land-cover download up to three times before giving up, and never saves a blank or broken download as if it were good. A saved blank copy is replaced the next time the area is built.",
+        "If woodland data still cannot be downloaded, Show details now says \"Woodland data unavailable, trees reduced\" instead of quietly building the area with far fewer trees. Re-render the area later to restore them."
+      ]
+    },
+    {
       "version": "1.23.44",
       "title": "Quieter Create Area worker log",
       "notes": [
