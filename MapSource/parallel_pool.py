@@ -29,6 +29,7 @@ WORKER_BYTES = int(2.5 * 2**30)
 BELOW_NORMAL_PRIORITY_CLASS = 0x4000
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 JOB_OBJECT_ASSIGN_PROCESS = 0x0001
+ERROR_FILE_NOT_FOUND = 2
 
 
 class MEMORYSTATUSEX(ctypes.Structure):
@@ -91,7 +92,12 @@ def _initialize(job_name):
         raise OSError(ctypes.get_last_error(), "Could not lower the generation worker's priority.")
     job = kernel.OpenJobObjectW(JOB_OBJECT_ASSIGN_PROCESS, False, job_name)
     if not job:
-        raise OSError(ctypes.get_last_error(), "Could not open the generation worker job object.")
+        error = ctypes.get_last_error()
+        if error == ERROR_FILE_NOT_FOUND:
+            # The main worker already closed the job: every task finished before this
+            # worker started, or the build stopped. Leave without running anything.
+            os._exit(0)
+        raise OSError(error, "Could not open the generation worker job object.")
     try:
         if not kernel.AssignProcessToJobObject(job, me):
             raise OSError(ctypes.get_last_error(), "Could not join the generation worker job object.")

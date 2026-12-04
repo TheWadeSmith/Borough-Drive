@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "version": "1.23.44",
+      "title": "Quieter Create Area worker log",
+      "notes": [
+        "A spare helper process that starts after all of a build's work is done now exits quietly instead of writing an error to the worker log."
+      ]
+    },
+    {
       "version": "1.23.43",
       "title": "Faster Create Area builds",
       "notes": [
