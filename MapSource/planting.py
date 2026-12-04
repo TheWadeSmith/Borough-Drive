@@ -7,6 +7,8 @@ from collections import defaultdict, Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from zlib import crc32
+import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -20,6 +22,7 @@ from shapely.ops import nearest_points, unary_union
 from shapely.prepared import prep
 from shapely.strtree import STRtree
 
+from area_progress import activity
 from mapped_ground import measured_width
 from town_landscape import FLOWERING, SAPLING, STREET_CROWNS, YOUNG, tree_base, tree_blossoms, tree_form
 
@@ -201,6 +204,38 @@ def woodland_gap_sites(fringe, established):
             yield sites.representative_point(),f"woodland-fringe/{i}/{j}"
 
 
+CANOPY_ATTEMPTS = 3
+CANOPY_BACKOFF = 2.0
+
+
+def _canopy_labels(data, shape):
+    """Decode a land-cover raster, refusing a wrong-sized or blank one."""
+    try:
+        with Image.open(data) as image:
+            labels = np.asarray(image).copy()
+    except OSError as exc:
+        raise ValueError("Land-cover service returned an unreadable image") from exc
+    if labels.ndim != 2 or labels.shape != shape:
+        raise ValueError("Unexpected canopy grid")
+    if not labels.any():
+        raise ValueError("Land-cover service returned no data")
+    return labels
+
+
+def _download_canopy(url, shape):
+    """Fetch the land-cover raster, retrying transient failures with backoff."""
+    for attempt in range(CANOPY_ATTEMPTS):
+        try:
+            with urlopen(Request(url, headers={"User-Agent": "Borough Drive area builder"}), timeout=18) as res:
+                raw = res.read()
+            return raw, _canopy_labels(io.BytesIO(raw), shape)
+        except (OSError, ValueError) as exc:
+            client_error = isinstance(exc, HTTPError) and exc.code < 500 and exc.code != 429
+            if client_error or attempt == CANOPY_ATTEMPTS - 1:
+                raise
+            time.sleep(CANOPY_BACKOFF * 3 ** attempt)
+
+
 def survey(source, city, origin, scale, view, *, include_woody=True):
     if not chesapeake_coverage(origin):
         return LandCover()
@@ -212,16 +247,16 @@ def survey(source, city, origin, scale, view, *, include_woody=True):
                 renderingRule='{"rasterFunction":"None"}',f="image")
     url=SERVICE+"/exportImage?"+urlencode(params)
     tif=source/(city+"-canopy.tif");meta=source/(city+"-canopy.json")
+    shape=(math.ceil((z1-z0)/2), math.ceil((x1-x0)/2))
     try:
-        cached=tif.exists() and meta.exists() and json.loads(meta.read_text()).get("url")==url
-        if not cached:
-            with urlopen(Request(url,headers={"User-Agent":"Borough Drive area builder"}),timeout=18) as res:
-                raw=res.read()
-        with Image.open(tif if cached else io.BytesIO(raw)) as image:
-            labels=np.asarray(image).copy()
-            if labels.ndim!=2 or labels.shape!=(math.ceil((z1-z0)/2), math.ceil((x1-x0)/2)):
-                raise ValueError("Unexpected canopy grid")
-        if not cached:
+        labels=None
+        if tif.exists() and meta.exists() and json.loads(meta.read_text()).get("url")==url:
+            try:
+                labels=_canopy_labels(tif,shape)
+            except (OSError,ValueError):
+                pass  # An unreadable or blank saved copy is fetched again, never trusted.
+        if labels is None:
+            raw,labels=_download_canopy(url,shape)
             tif.write_bytes(raw);meta.write_text(json.dumps(dict(url=url,credit=CREDIT)))
         rows,cols=labels.shape
         from aerial_cover import Cover
@@ -234,7 +269,8 @@ def survey(source, city, origin, scale, view, *, include_woody=True):
         return LandCover(grass=grass,ground_classes=labels,woodland=trace(labels==3),scrub=trace(labels==4),
                          overhanging=trace((labels==11)|(labels==12)),other_impervious=trace(labels==8))
     except (OSError,ValueError) as exc:
-        print("Regional canopy data unavailable, using OSM planting:",exc,flush=True)
+        # Show details lists this; without woodland most trees are not planted.
+        activity(f"Woodland data unavailable, trees reduced: {exc}")
         return LandCover()
 
 
