@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from functools import lru_cache
 from http.client import HTTPException
+from email.utils import parsedate_to_datetime
 from urllib.error import HTTPError
 from threading import Thread
 from urllib.parse import urlencode,urlparse
@@ -20,6 +21,7 @@ from shapely import get_coordinates
 from shapely.geometry import Point,LineString
 from opening_clearance import ROOF_MARGIN
 from area_progress import activity
+from area_downloads import cache_entry, cached, save_cache
 from shapely.strtree import STRtree
 
 # Survey Detail limits are per job. Quick Build and local imports keep their existing paths.
@@ -167,6 +169,18 @@ class PhotoNetwork:
 
     def read(self,url,limit,headers=None,photo=False,*,provider=None):
         provider=provider or provider_for(url)
+        first_catalog=(provider=="Mapillary" and url.startswith(MAP+"?") and provider not in self.transports and not photo)
+        try:
+            return self._read_once(url,limit,headers,photo,provider,8. if first_catalog else 4.)
+        except PhotoProviderTimeout:
+            if not first_catalog or self.elapsed+1.>=self.seconds or self.requests>=self.limit:
+                raise
+            # One more discovery request, charged against the same overall budget.
+            self.transports[provider]=PhotoTransport()
+            self.metrics[provider]["retries"]=1
+            return self._read_once(url,limit,headers,photo,provider,4.)
+
+    def _read_once(self,url,limit,headers,photo,provider,request_seconds):
         if provider in self.transports and self.transports[provider].timed_out:
             raise PhotoProviderTimeout("Photo provider timed out")
         if self.exhausted(provider):
@@ -177,7 +191,7 @@ class PhotoNetwork:
         stats=self.metrics[provider]
         self.requests+=1
         stats["requests"]+=1
-        timeout=min(4.,self.seconds-self.elapsed)
+        timeout=min(request_seconds,self.seconds-self.elapsed)
         start=time.monotonic()
         try:
             response=self.transports[provider].read(url,limit,headers,photo,timeout)
@@ -185,7 +199,7 @@ class PhotoNetwork:
             return response
         except PhotoProviderTimeout:
             stats["failures"]+=1
-            if timeout<4. and time.monotonic()-start>=timeout:
+            if timeout<request_seconds and time.monotonic()-start>=timeout:
                 stats["sharedDeadlineReached"]=True
                 raise PhotoBudgetReached("Photo network time budget reached") from None
             raise
@@ -255,6 +269,18 @@ def image_variants(camera):
     if original:yield original,20_000_000
 
 
+def photo_cache_entry(folder,key):
+    path=cache_entry(key)
+    return path.parent/folder/path.name if path else None
+
+
+def retry_after(value):
+    try:
+        return time.time()+int(value) if value.isdecimal() else parsedate_to_datetime(value).timestamp()
+    except (AttributeError,TypeError,ValueError,OverflowError):
+        return 0.
+
+
 def discover(bounds,read=get,pages=4,*,quick=False):
     """Give every source a turn before crawling pages or enriching sequences."""
     cameras={}
@@ -301,13 +327,41 @@ def discover(bounds,read=get,pages=4,*,quick=False):
             if not url.startswith(PAN+"?"):
                 return
 
+    # Cache only image records, never Graph paging URLs or authorization headers.
+    # The parser and geographic checks are shared by live and cached observations.
+    catalog_path=photo_cache_entry("PhotoCatalogs","mapillary-public-v1/"+bounds+("/quick" if quick else "/survey"))
+    map_rows={}
+    def cached_catalog(days,*,complete_only=False):
+        entry=cached(catalog_path,days,max_bytes=4_000_000)
+        if entry and isinstance(entry[1],dict) and (not complete_only or entry[1].get("complete") is True):
+            try:
+                rows=json.loads(entry[0])
+                if isinstance(rows,list) and len(rows)<=1000 and all(isinstance(row,dict) for row in rows):
+                    return rows
+            except (ValueError,UnicodeError):
+                pass
+        return []
+
     def mapillary_views(token):
+        warm=cached_catalog(1/24,complete_only=True)
+        if warm:
+            collect("Mapillary",warm,mapillary)
+            if stats("Mapillary")["eligibleViews"]:
+                stats("Mapillary")["cache"]="recent catalog"
+                return
+        cooldown=cached(cooldown_path,7,max_bytes=0)
+        if cooldown and isinstance(cooldown[1],dict) and isinstance(cooldown[1].get("until"),(int,float)) and cooldown[1]["until"]>time.time():
+            raise HTTPError(MAP,429,"Retry-After",{},None)
         headers={"Authorization":"OAuth "+token}
         fields=("id,geometry,computed_geometry,camera_type,camera_parameters,computed_rotation,"
                 "computed_compass_angle,compass_angle,thumb_2048_url,thumb_original_url,creator,captured_at,sequence")
         def fetch(args):
             data=json.loads(read(MAP+"?"+urlencode({**args,"fields":fields}),4_000_000,headers))
-            collect("Mapillary",data["data"],mapillary)
+            rows=data["data"]
+            collect("Mapillary",rows,mapillary)
+            for row in rows:
+                if isinstance(row,dict) and str(row.get("id","")).isdigit():
+                    map_rows[str(row["id"])]={k:row[k] for k in fields.split(",") if k in row}
         # The first mixed page starts the source. Spatial queries give each
         # part of the area a chance when bbox results have no continuation.
         fetch(dict(bbox=bounds,limit=64))
@@ -385,6 +439,7 @@ def discover(bounds,read=get,pages=4,*,quick=False):
     lanes=[]
     token=os.environ.get("MAPILLARY_ACCESS_TOKEN")
     if token:
+        cooldown_path=photo_cache_entry("PhotoCatalogs","mapillary-rate/"+token)
         lanes.append(("Mapillary",mapillary_views(token)))
     else:
         status["Mapillary"]={"state":"not configured"}
@@ -403,8 +458,24 @@ def discover(bounds,read=get,pages=4,*,quick=False):
             except PhotoBudgetReached:
                 state["state"]="budget reached"
             except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                if name=="Mapillary" and isinstance(exc,HTTPError) and exc.code==429:
+                    until=retry_after((exc.headers or {}).get("Retry-After",""))
+                    if until>time.time():save_cache(cooldown_path,b"",{"until":until},budget=4*1024*1024)
                 state.update(state="unavailable",reason=f"HTTP {exc.code}" if isinstance(exc,HTTPError) else type(exc).__name__)
         lanes=active
+    if token:
+        state=stats("Mapillary")
+        blocked=state.get("reason") in ("HTTP 401","HTTP 403")
+        complete=state["state"] in ("available","no eligible views")
+        if not complete and not blocked:
+            previous=cached_catalog(7)
+            if previous:
+                collect("Mapillary",previous,mapillary,catalog=False)
+                state["cache"]="previous catalog"
+        if not state.get("cache") and not blocked and (complete or state["eligibleViews"]):
+            payload=json.dumps(list(map_rows.values()),separators=(",",":")).encode()
+            if len(payload)<=4_000_000:
+                save_cache(catalog_path,payload,{"source":"Mapillary","complete":complete},budget=4*1024*1024,compress=True)
     return list(cameras.values()),status
 
 
@@ -454,6 +525,7 @@ class FacadePhotos:
                     else:
                         reason=row.get("reason")
                         label=f"{name} {state}" + (f" ({reason})" if reason else "")
+                    if row.get("cache"):label+=" · "+row["cache"]
                     details.append(label)
                 activity(f"Street photo lookup found {len(self.photos)} eligible views · "+", ".join(details))
             photo_dir=os.environ.get("BOROUGH_SURVEY_PHOTOS")
@@ -499,7 +571,14 @@ class FacadePhotos:
         if not self.image_network.exhausted(self.photos[index]["provider"]):
             return True
         path=self.photo_cache_path(index)
-        return path is not None and path.is_file()
+        if path is not None and path.is_file():return True
+        entry=self.shared_mapillary_frame(index)
+        return entry is not None and entry.is_file()
+
+    def shared_mapillary_frame(self,index):
+        cam=self.photos[index]
+        if cam["provider"]=="Mapillary":
+            return photo_cache_entry("PhotoFrames","mapillary-survey-frame-v1/"+cam["page"])
 
     def survey_progress(self):
         failures=sum(row["failures"] for row in self.image_network.metrics.values())
@@ -543,12 +622,23 @@ class FacadePhotos:
             except PhotoBudgetReached:return None
             except (OSError,ValueError,Image.DecompressionBombError):pass
             if rgb is not None:self.legacy_loads+=1
+        shared=self.shared_mapillary_frame(index)
+        if rgb is None and shared:
+            hit=cached(shared,7,max_bytes=20_000_000)
+            if hit:
+                try:rgb=decode(io.BytesIO(hit[0]))
+                except PhotoBudgetReached:return None
+                except (OSError,ValueError,Image.DecompressionBombError):pass
         # Some panoramas have a cropped preview and a usable 2:1 original.
         # Apply the same admission and memory limits to both image variants.
         for url,limit in image_variants(cam):
             if rgb is not None or self.image_network.exhausted(cam["provider"]):break
             if not url:continue
-            try:rgb=decode(io.BytesIO(self.image_network.read(url,limit,photo=True,provider=cam["provider"])))
+            try:
+                raw=self.image_network.read(url,limit,photo=True,provider=cam["provider"])
+                rgb=decode(io.BytesIO(raw))
+                if rgb is not None and shared:
+                    save_cache(shared,raw,{"source":cam["page"],"license":cam["license"]},budget=64*1024*1024)
             except PhotoBudgetReached:break
             except (OSError,ValueError,Image.DecompressionBombError):continue
         if rgb is not None:

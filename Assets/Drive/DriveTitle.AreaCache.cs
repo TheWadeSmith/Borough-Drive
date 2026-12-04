@@ -56,8 +56,8 @@ static class AreaSourceCache
         RejectLinkedPath(root);
         bool dedicated=string.Equals(new DirectoryInfo(root).Name,CustomFolderName,StringComparison.OrdinalIgnoreCase)||
             (LocalCachePath is string local&&string.Equals(Path.GetFullPath(local),root,StringComparison.OrdinalIgnoreCase));
-        // The worker publishes SHA-256-named entries directly in these four folders.
-        foreach(string name in new[]{"","SurfaceMasks","GroundMaterials","Navigation"}){
+        // The worker publishes SHA-256-named entries directly in these folders.
+        foreach(string name in new[]{"","SurfaceMasks","GroundMaterials","Navigation","PhotoCatalogs","PhotoFrames"}){
             string folder=Path.Combine(root,name);
             try{
                 RejectLinkedPath(folder);

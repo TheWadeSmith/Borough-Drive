@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "version": "1.23.42",
+      "title": "More reliable street photo lookups",
+      "notes": [
+        "Create Area retries a slow initial Mapillary search once and can reuse previously found views and cached Survey photos. Clear Cache also removes these photo entries."
+      ]
+    },
+    {
       "version": "1.23.41",
       "title": "City buildings, roads and traffic",
       "notes": [
