@@ -191,13 +191,18 @@ def period_row(span, style, material):
 
 def doorstep(edge,u,walks,roads,water,solids,barriers,level_entry=False):
     """Prove a clear approach from the entrance into a pedestrian surface."""
+    from shapely import clip_by_rect
     from shapely.geometry import LineString, Point
     from shapely.ops import nearest_points
     (x,z),(xx,zz)=edge
     span=math.dist(*edge);dx=(xx-x)/span;dz=(zz-z)/span
     door=Point(x+dx*u,z+dz*u)
     test=LineString([(door.x+dz*.06,door.y-dx*.06),(door.x+dz*8,door.y-dx*8)])
-    hit=test.intersection(walks)
+    # Overlaying the 8 m probe with the whole area's walk collection dominated
+    # building time. Clip the walks to a box around the probe first: the line stays
+    # 1 m inside the box, so its crossings and their nearest point are unchanged.
+    x0,y0,x1,y1=test.bounds
+    hit=test.intersection(clip_by_rect(walks,x0-1,y0-1,x1+1,y1+1))
     if hit.is_empty:return None
     target=nearest_points(door,hit)[1]
     # If paving already meets the door, keep room between the stair and traffic.

@@ -11,6 +11,7 @@ sealed class AreaBuildJob : MonoBehaviour
 {
     readonly ConcurrentQueue<string> output=new();
     Process worker;
+    AreaWorkerJob workerJob;
     Task<(ProcessStartInfo Start,string CacheNote,string Request,string ReuseKey)> setup;
     Task<DriveLocation> verification;
     DriveLocation replacement;
@@ -133,6 +134,7 @@ sealed class AreaBuildJob : MonoBehaviour
             worker.OutputDataReceived+=Receive;worker.ErrorDataReceived+=Receive;
             started=worker.Start();
             if(!started)throw new IOException("Could not start the area builder.");
+            workerJob=AreaWorkerJob.Contain(worker);
             worker.BeginOutputReadLine();worker.BeginErrorReadLine();
             ResetWorkerCpu();
         }catch(Exception error){
@@ -163,6 +165,8 @@ sealed class AreaBuildJob : MonoBehaviour
     }
 
     bool StopWorker(){
+        // Ending the job also ends the worker's generation pool.
+        workerJob?.Terminate();
         try{if(!worker.HasExited)worker.Kill();return true;}
         catch(InvalidOperationException){return true;}
         catch(System.ComponentModel.Win32Exception error){Debug.LogWarning("Could not stop area worker · "+error.Message);return false;}
@@ -190,6 +194,7 @@ sealed class AreaBuildJob : MonoBehaviour
     }
     void DisposeWorker(){
         worker?.Dispose();worker=null;
+        workerJob?.Dispose();workerJob=null;
         ResetWorkerCpu();
         while(output.TryDequeue(out _)){}
     }

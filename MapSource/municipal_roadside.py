@@ -359,6 +359,17 @@ class RoadsideArchive:
         self.entries.append((index,centers))
         self.total+=len(owners)
 
+    def merge(self, section):
+        """Take one section's archive, rendered alone, in page order."""
+        for index,centers in section.entries:
+            if index in self.pages:
+                raise ValueError("A municipal roadside section was written twice.")
+            if self.total+len(centers)>AREA_LIMIT:
+                raise ValueError("Too many municipal roadside spans. Reduce the mapped area.")
+            self.pages.add(index)
+            self.entries.append((index,centers))
+            self.total+=len(centers)
+
     def finish(self):
         if not self.entries:
             return

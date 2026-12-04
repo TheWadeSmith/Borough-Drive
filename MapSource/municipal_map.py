@@ -1,4 +1,5 @@
 """Build offline, metre-scale municipal mesh pages from OpenMapTiles and measured elevations."""
+import contextlib
 import gzip
 import io
 import json
@@ -6,6 +7,7 @@ import math
 import struct
 import time
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from collections import defaultdict
 from types import SimpleNamespace
 from modern_city import place as modern_city_sites
@@ -161,6 +163,37 @@ def apply_user_boundary(source, config, outline):
         else:
             selected.append(polygon)
     return name, shapely.union_all(selected), url, relation
+
+
+# Terrain steps covered by one clipping window in near_triangles.
+NEAR_SPAN=4
+
+
+def near_triangles(geom, triangles, step):
+    """geom, or for large sets of terrain triangles, geom clipped to a window around each.
+
+    Overlaying a whole section's ground with every terrain triangle cost hours on
+    the busiest Whole City sections. Each window reaches 1 m past the triangles
+    whose lower corner lies in it, so it keeps the part each triangle shares."""
+    if len(triangles)<=NEAR_SPAN*NEAR_SPAN*2:
+        return geom
+    span=step*NEAR_SPAN
+    windows={}
+    near=[]
+    for x,z in np.floor(shapely.bounds(triangles)[:,:2]/span).astype(int).tolist():
+        window=windows.get((x,z))
+        if window is None:
+            bounds=(x*span-1,z*span-1,(x+1)*span+step+1,(z+1)*span+step+1)
+            try:
+                window=shapely.clip_by_rect(geom,*bounds)
+            except shapely.errors.GEOSException:
+                # The rectangle clipper rejects some degenerate rings that the overlay accepts.
+                window=None
+            if window is None or not window.is_valid:
+                window=geom.intersection(box(*bounds))
+            windows[x,z]=window
+        near.append(window)
+    return near
 
 
 def parts(geom, kind):
@@ -586,7 +619,63 @@ def prepare_municipal_water(config, path, perimeter, core, local_grid, water, oc
     return shared, profiles
 
 
-def build(c, streets, output, directory, source_boundary, discovered=None, *, water_plan, core_osm=None):
+class PageEffects:
+    """One rendered section's contributions to the whole-city atlas and records, in emission order."""
+    def __init__(self, idx):
+        self.idx=idx
+        self.drawing=[];self.places=[];self.candidates=[];self.fuel=[];self.fuel_aliases=[]
+        self.reference_urls=[];self.path_areas=[];self.grass_areas=[]
+        self.roadside=None;self.finishes=[];self.index=None
+    def poly(self, polygon, color):
+        self.drawing.append(("poly",polygon,color))
+    def line(self, points, color, width):
+        self.drawing.append(("line",points,color,width))
+    def paste(self, tint, mask):
+        self.drawing.append(("paste",tint,mask))
+
+
+_section_renderers={}
+
+def _render_section(task):
+    """Pool entry: rebuild the shared Whole City setup once per worker, then render one section."""
+    job,idx=task
+    key=job[1]
+    renderer=_section_renderers.get(key)
+    if renderer is None:
+        c,output,directory,source_boundary,discovered,water_plan,core_osm=job
+        output=Path(output)
+        streets=json.loads((output/"Streets.json").read_text(encoding="utf8"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            # The main worker already reported the shared setup.
+            renderer=build(c,streets,output,Path(directory),source_boundary,discovered,
+                           water_plan=Path(water_plan),core_osm=core_osm,section_worker=True)
+        _section_renderers.clear()
+        _section_renderers[key]=renderer
+    return renderer(idx)
+
+
+def render_sections(name, count, render_page, job):
+    """Yield each section's effects in page order, from a process pool when cores allow."""
+    from parallel_pool import run_ordered, worker_count
+    workers=worker_count(count)
+    if not workers:
+        for idx in range(count):
+            stage(65+int(29*idx/max(1,count)),f"{name} \u00b7 rendering section {idx+1} of {count}")
+            yield render_page(idx)
+        return
+    activity(f"Rendering {count} sections with {workers} worker processes")
+    ready={};following=0;done=0
+    for (_,idx),page in run_ordered(_render_section,[(job,idx) for idx in range(count)],workers,
+                                     f"rendering {name} sections"):
+        done+=1
+        stage(65+int(29*done/count),f"{name} \u00b7 rendered section {idx+1} ({done} of {count})")
+        ready[idx]=page
+        while following in ready:
+            yield ready.pop(following)
+            following+=1
+
+
+def build(c, streets, output, directory, source_boundary, discovered=None, *, water_plan, core_osm=None, section_worker=False):
     us_markings=us_road_markings(c)
     name,geo,url,osm_id=source_boundary
     stage(65,"Rendering the full municipality of "+name)
@@ -704,8 +793,19 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
     # containing its center instead of flattening it through a 2D deck clip.
     rail_centers=shapely.STRtree([Point(np.mean([p[0] for p in v]),np.mean([p[2] for p in v])) for v,_ in rail_faces])
     placed_rails=set()
-    for idx,(tx,ty,mask,_) in enumerate(pages):
-        stage(65+int(29*idx/max(1,len(pages))),f"{name} \u00b7 rendering section {idx+1} of {len(pages)}")
+    # Each section renders from the shared setup alone and returns its effects on the
+    # whole-city records. Serial and pooled builds replay them in page order.
+    rail_owner={}
+    fuel_first_page={}
+    for idx,(_,_,mask,_) in enumerate(pages):
+        for i in rail_centers.query(mask,predicate="intersects"):
+            rail_owner.setdefault(int(i),idx)
+        for i in fuel_index.query(mask,predicate="intersects"):
+            if fuel_canopies[i][1].intersection(mask).area>.01:
+                fuel_first_page.setdefault(int(i),idx)
+    def render_page(idx):
+        tx,ty,mask,_=pages[idx]
+        page=PageEffects(idx)
         try:
             tile=municipal_data(template.format(z=ZOOM,x=tx,y=ty),12<<20,vector_tile)
         except ServiceError as error:
@@ -714,9 +814,8 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         garage_meshes={finish:GarageMesh() for finish in GARAGE_FINISHES}
         concrete_ranges=[];fallback_pavement=[];deck_guards=[]
         for i in rail_centers.query(mask,predicate="intersects"):
-            if i not in placed_rails:
+            if rail_owner[int(i)]==idx:
                 groups[WALL].add(*rail_faces[i])
-                placed_rails.add(i)
         for index_ in face_index.query(mask,predicate="intersects"):
             vertices,indices=bridge_faces[index_]
             kind=PAVING if id(vertices) in public_faces else ROAD
@@ -745,10 +844,10 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 token=str(feature_id) if feature_id else f"{center.x:.0f},{center.y:.0f}"
                 identity=f"OpenMapTiles/{layer}/{token}/{title}"
                 if icon:
-                    municipal_places.setdefault(identity,dict(osm=identity,name=title or "",icon=icon,x=round(center.x,2),z=round(center.y,2)))
+                    page.places.append((identity,dict(osm=identity,name=title or "",icon=icon,x=round(center.x,2),z=round(center.y,2))))
                 if not title or not (interest or named_bridge):continue
-                municipal_candidates.setdefault(identity,dict(osm="",sourceId=identity,name=title,
-                    status="needs model or visual verification",x=round(center.x,2),z=round(center.y,2)))
+                page.candidates.append((identity,dict(osm="",sourceId=identity,name=title,
+                    status="needs model or visual verification",x=round(center.x,2),z=round(center.y,2))))
         # Subdivide terrain and wide surface polygons at grid triangles so roads follow grade.
         page_bounds=mask.bounds
         page_west,page_south,page_east,page_north=page_bounds
@@ -761,7 +860,8 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         tree=shapely.STRtree(grids)
         def graded(kind,g,offset,surface_height=height,down=False,stations=None):
             ids=tree.query(g,predicate="intersects")
-            for cut in shapely.intersection(g,tree.geometries[ids]):
+            triangles=tree.geometries[ids]
+            for cut in shapely.intersection(near_triangles(g,triangles,step),triangles):
                 for p in parts(cut,"Polygon"):
                     if p.area>.002:
                         for part in stations.surface(p) if stations is not None else (p,):
@@ -820,7 +920,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             protected.append(wet)
             for bed,_,xyz,faces in shared_water.clipped_meshes(mask):
                 groups[GROUND if bed else WATER].add(xyz,faces)
-            for p in parts(wet,"Polygon"):draw_poly(p,"#51818a")
+            for p in parts(wet,"Polygon"):page.poly(p,"#51818a")
         labels=[(p.get("name",""),g) for p,g in features("transportation_name") if p.get("name") and g.geom_type in ("LineString","MultiLineString")]
         names=shapely.STRtree([g for _,g in labels])
         for road in page_roads:
@@ -891,7 +991,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                     paint_roads.append((key,line,width,lanes,road_tags,section,road_y,-.009,road.line if us_markings else line))
                 road_name=road_tags.get("name") or road_tags.get("ref") or "Unnamed road"
                 xy=list(line.coords);roads.append((road_name,width,xy))
-                draw.line([pixel(x,z) for x,z in xy],fill="#d2cbb9",width=max(1,round(width*size[0]/(2*hx))))
+                page.line([pixel(x,z) for x,z in xy],"#d2cbb9",max(1,round(width*size[0]/(2*hx))))
         for props,raw_feature,_ in municipal_features(tile,"transportation",tx,ty,local,mask,clip=not us_markings):
             g=raw_feature.intersection(mask) if us_markings else raw_feature
             kind=props.get("class")
@@ -957,7 +1057,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 road_query.append((key,{**props,"name":roadname,"highway":"residential" if kind=="minor" else kind},line,width,0))
                 fallback_pavement.append((surface,concrete_road(props)))
                 xy=list(line.coords);roads.append((roadname or "Unnamed road",width,xy))
-                draw.line([pixel(x,z) for x,z in xy],fill="#d2cbb9",width=max(1,round(width*size[0]/(2*hx))))
+                page.line([pixel(x,z) for x,z in xy],"#d2cbb9",max(1,round(width*size[0]/(2*hx))))
         junctions=shapely.union_all([Point(xz).buffer(8.8,quad_segs=4) for xz,count in road_ends.items() if count>=3])
         left_hand=streets.get("drivingSide")=="left"
         lines=[rec[2] for rec in road_query]
@@ -999,18 +1099,17 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                     *[g.intersection(roof) for g in protected if g.intersects(roof)]])
             supports=emit_streamed_canopy(roof,mask,soffit,top,groups[WALL],groups[ROOF],
                                           height=height,keepout=keepout)
-            receipt=fuel_receipt.setdefault(i,dict(feature=key,owner="mapped streamed fuel canopy",
+            page.fuel.append((int(i),dict(feature=key,owner="mapped streamed fuel canopy",
                     center=list(roof.centroid.coords[0]),soffitY=round(soffit,3),topY=round(top,3),
-                    pages=[],tileAliases=[],supportCount=0))
-            receipt["pages"].append(idx)
-            receipt["supportCount"]+=supports
+                    pages=[],tileAliases=[],supportCount=0),supports))
         large_site_counts={}
         for props,outline,tile_id in municipal_features(tile,"building",tx,ty,local,mask,clip=False):
             for footprint in parts(outline,"Polygon"):
                 alias=next((i for i in fuel_index.query(footprint,predicate="intersects")
-                            if i in fuel_receipt and streamed_shell_alias(fuel_canopies[i][1],footprint,mask)),None)
+                            if fuel_first_page.get(int(i),len(pages))<=idx
+                            and streamed_shell_alias(fuel_canopies[i][1],footprint,mask)),None)
                 if alias is not None:
-                    fuel_receipt[alias]["tileAliases"].append(dict(page=idx,feature=tile_id))
+                    page.fuel_aliases.append((int(alias),dict(page=idx,feature=tile_id)))
                     continue
                 top,roof,raised_base=outer_building_span(props,footprint,height)
                 garage=garage_sources.resolve(props,footprint) if raised_base is None else None
@@ -1043,13 +1142,13 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                                          clip=poly,detail=False)
                         if owned is not None:
                             architecture[key].update(heightMetres=garage_height,parkingStructure=owned)
-                            draw_poly(poly,"#405052")
+                            page.poly(poly,"#405052")
                             continue
                     if raised_base is None and garage is None:
                         opening_candidates.append((key,footprint,roof))
                     groups[WALL].walls(poly,height,roof,raised_base)
                     groups[ROOF].surface(poly,lambda x,z:np.full_like(x,roof))
-                    draw_poly(poly,"#405052")
+                    page.poly(poly,"#405052")
         # A photograph supplies boundaries only. Render traced ground with the same materials as mapped land.
         def area_union(geometries):
             polygons=[p for geom in geometries for p in parts(geom,"Polygon")]
@@ -1065,16 +1164,16 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         paths=clip_area(area_union([*mapped_paving,*nominal_walks,roadside]),available)
         reference,reference_url=town_cover(mask.bounds,lon,lat,sx,sz)
         if reference is not None:
-            reference_urls.append(reference_url)
+            page.reference_urls.append(reference_url)
             corridor=clip_area(area_union(walk_corridors),available)
             traced_paths=area_union([reference.path_surface(corridor)])
             paths=area_union([paths,traced_paths])
-            trace_path_area+=traced_paths.area
+            page.path_areas.append(traced_paths.area)
         plantable=exclude_area(available,paths)
         grass=clip_area(area_union(mapped_grass),plantable)
         if reference is not None:
             traced_grass=clip_area(trace_town_grass(reference),exclude_area(plantable,area_union(woody_cover)))
-            trace_grass_area+=traced_grass.area
+            page.grass_areas.append(traced_grass.area)
             grass=area_union([grass,traced_grass])
         display_grass=grass
         if temperate:
@@ -1134,7 +1233,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             for patch in sorted(parts(geometry,"Polygon"),key=lambda p:-p.area):
                 brush.polygon([pixel(x,z) for x,z in patch.exterior.coords],fill=1)
                 for ring in patch.interiors:brush.polygon([pixel(x,z) for x,z in ring.coords],fill=0)
-            atlas.paste(tint,(0,0,*size),overlay)
+            page.paste(tint,overlay)
         plots,site_footprints,extra_buildings=modern_city_sites(
             mask,SimpleNamespace(height=lambda x,z:height(np.array(x),np.array(z))),{},{},{},
             land_use,shapely.union_all(road_surfaces),road_query,shells,architecture,
@@ -1143,7 +1242,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         for site in plots:
             if site["model"] in ("Bench","Trash Bin","Umbrella Table","News Box 02") and paths.covers(Point(site["x"],site["z"])):
                 site["y"]=round(site["y"]+.105,3)
-        for p in extra_buildings:draw_poly(p,"#405052")
+        for p in extra_buildings:page.poly(p,"#405052")
         if fallback_pavement:
             concrete=shapely.union_all([surface for surface,is_concrete in fallback_pavement if is_concrete])
             asphalt=shapely.union_all([surface for surface,is_concrete in fallback_pavement if not is_concrete])
@@ -1160,21 +1259,49 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             scrub=shapely.union_all([g for props,g in features("landcover")
                                     if props.get("class")=="scrub" or props.get("subclass")=="scrub"])
             plant_roads=area_union([road_ground,*[surface for surface,_ in fallback_pavement]])
-            roadside_archive.page(idx,raw_mask,grade.outer_identity,page_context,paths,wet,shapely.union_all([p for _,_,p in shells]),
+            section_roadside=RoadsideArchive(directory)
+            section_roadside.page(idx,raw_mask,grade.outer_identity,page_context,paths,wet,shapely.union_all([p for _,_,p in shells]),
                           shapely.union_all(woody_cover),scrub,mapped=reviewed_barriers,deck_guards=deck_guards,
                           tree_road_surface=plant_roads)
+            page.roadside=section_roadside
         facade_openings,opening_counts=page_openings(opening_candidates,shells,architecture,road_query,land_use,
             list(features("housenumber")),list(features("poi")),mask,paths,ramps,height,site_footprints,building_access_barriers)
         scenery={"sites":plots,"matchedRoadPaving":True,"concreteRoadRanges":concrete_ranges}
         used_finishes=[finish for finish,mesh in garage_meshes.items() if mesh.count]
-        if used_finishes:
-            streets["finishTiles"]=sorted(set(streets.get("finishTiles",()))|set(used_finishes))
+        page.finishes=used_finishes
         with (directory/f"{idx}.bin").open("wb") as f:
             wrote_openings=write_town_page(f,groups,garage_meshes,roads,scenery,facade_openings)
-        index.append(dict(west=page_west,south=page_south,east=page_east,north=page_north,
-                          crossingApproaches=len(lips),rampAreaM2=round(ramps.area,2),largeSiteBuildings=large_site_counts))
+        page.index=dict(west=page_west,south=page_south,east=page_east,north=page_north,
+                          crossingApproaches=len(lips),rampAreaM2=round(ramps.area,2),largeSiteBuildings=large_site_counts)
         if wrote_openings:
-            index[-1]["inferredFacadeOpenings"]=opening_counts
+            page.index["inferredFacadeOpenings"]=opening_counts
+        return page
+    if section_worker:
+        return render_page
+    def apply(page):
+        nonlocal trace_path_area,trace_grass_area
+        for op,*args in page.drawing:
+            if op=="poly":draw_poly(*args)
+            elif op=="line":draw.line(args[0],fill=args[1],width=args[2])
+            else:atlas.paste(args[0],(0,0,*size),args[1])
+        for identity,record in page.places:municipal_places.setdefault(identity,record)
+        for identity,record in page.candidates:municipal_candidates.setdefault(identity,record)
+        for i,record,supports in page.fuel:
+            receipt=fuel_receipt.setdefault(i,record)
+            receipt["pages"].append(page.idx)
+            receipt["supportCount"]+=supports
+        for i,alias in page.fuel_aliases:
+            fuel_receipt[i]["tileAliases"].append(alias)
+        reference_urls.extend(page.reference_urls)
+        for area in page.path_areas:trace_path_area+=area
+        for area in page.grass_areas:trace_grass_area+=area
+        if page.roadside is not None:roadside_archive.merge(page.roadside)
+        if page.finishes:
+            streets["finishTiles"]=sorted(set(streets.get("finishTiles",()))|set(page.finishes))
+        index.append(page.index)
+    section_job=(c,str(output),str(directory),source_boundary,discovered,str(water_plan),core_osm)
+    for page in render_sections(name,len(pages),render_page,section_job):
+        apply(page)
     roadside_archive.finish()
     if boundary_roads:
         restrictions=Restrictions(road_osm)

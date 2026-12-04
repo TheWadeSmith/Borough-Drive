@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "version": "1.23.43",
+      "title": "Faster Create Area builds",
+      "notes": [
+        "Whole City renders its sections on spare processor cores at low priority, so the game keeps its frame rate. Cancelling a build or quitting ends every helper process.",
+        "Downtown builds spend about half as long fitting lawns, yards and doorsteps, and the slowest Whole City sections no longer take over an hour each."
+      ]
+    },
+    {
       "version": "1.23.42",
       "title": "More reliable street photo lookups",
       "notes": [

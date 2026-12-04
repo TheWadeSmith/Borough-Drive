@@ -6,7 +6,7 @@ import numpy as np
 from mapbox_earcut import triangulate_float64
 import math
 
-from shapely import get_parts, intersection, union_all
+from shapely import clip_by_rect, get_parts, intersection, union_all
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.prepared import prep
@@ -32,6 +32,14 @@ def setback_owner(tags, use, addresses, known_entries, nearby_doors, grouped):
     if any(known_entries.values()) or nearby_doors:
         return "existing, mapped or private access needs its own approach"
     return None
+
+
+def _near(area, shape):
+    # Overlaying a small yard with a whole-area mask cost most of the yard
+    # fitting time. Clip the mask to a box 1 m beyond the yard first: the yard
+    # lies well inside it, so the overlay keeps the same shared region.
+    x0,y0,x1,y1=shape.bounds
+    return clip_by_rect(area,x0-1,y0-1,x1+1,y1+1)
 
 
 def _local(index, corridor):
@@ -130,12 +138,12 @@ class SetbackApproaches:
         exposed=union_all(scraps)
         if exposed.area<(.30 if raised else .06) or paving.area-exposed.area>.004:
             return None,"existing paving would split the new path or landing"
-        if any(mask.intersects(yard) and mask.context.intersection(yard).area>.008 for mask in self.exclusions):
+        if any(mask.intersects(yard) and _near(mask.context,yard).intersection(yard).area>.008 for mask in self.exclusions):
             return None,"driveway, reserved surface or planted ground blocks the path"
         evidence="address, clear owning frontage and rendered lawn (inferred)"
         # A closely connected observed path has priority. Otherwise require an
         # ordinary lawn almost end to end, with only minor exposed natural soil.
-        observed=self.observed.context.intersection(yard).area if self.observed.intersects(yard) else 0.
+        observed=_near(self.observed.context,yard).intersection(yard).area if self.observed.intersects(yard) else 0.
         grass=_local(self.lawn,yard).area
         soil=_local(self.soil,yard).area
         if grass+soil<yard.area-.025:
