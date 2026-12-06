@@ -279,6 +279,8 @@ def run(c):
             evidence=route_evidence_summary(roads["routes"])
             if evidence:report["trafficRouteEvidence"]=evidence
             archive.writestr("Sources/Generation-report.json",json.dumps(report,indent=2,ensure_ascii=False))
+            from ai_vision import used as ai_used
+            if ai_used():archive.writestr("Sources/ai-vision.json",json.dumps(ai_used().report(),indent=2))
             if "freedom-tower" in modeled:
                 archive.write(catalog/"lower-manhattan-skyline.json.gz","Sources/lower-manhattan-skyline.json.gz")
             if modeled:
