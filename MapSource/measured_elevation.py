@@ -138,6 +138,7 @@ def layout(items,edge,base):
                 if 0<=region[0]-l<=.88:region[0]=l
                 if 0<=r-region[1]<=.88:region[1]=r
         finishes=[v[:3] for v in regions]
+        kept=window_rows.align_rows(kept,width)
         for part in kept:part["unitBounds"]=[0.,width]
         return dict(parts=kept,paint=finishes,bands=bands,coverage=coverage,storeys=storeys,
                     rowFit=2,pairedGeometry=True,shopFields=shop_fields,
@@ -226,7 +227,9 @@ def build(edge,profile,height,material,color,entrances,group,face):
         parts=[p for p in parts if not overlap(p["box"],bounds)]
         parts.append(dict(kind="door",box=bounds,trim=[140,133,117],tone=[68,66,60],rise=0,barsX=[],barsY=[],shutters=False))
     paired=data.get("pairedGeometry",False)
-    if not paired:window_rows.consistent_sashes(parts,data["paint"],span)
+    # Every row shares one window design, also on paired-photo fronts: the
+    # measured size and position stay, small per-sash differences do not.
+    window_rows.consistent_sashes(parts,data["paint"],span)
     # A hidden storey inherits the surveyed bay axes in its own frontage.
     units={}
     for part in parts:
@@ -292,6 +295,7 @@ def build(edge,profile,height,material,color,entrances,group,face):
         shape=Polygon(arch(l,r,lo,hi,part["rise"]))
         faces.append((part,shape));holes.append(shape)
     cut=unary_union(holes)
+    from ai_fronts import finish_tile
     finishes=data["paint"]
     boundaries=sorted({0.,span,*[min(span,max(0,v)) for l,r,_ in finishes for v in [l,r]]})
     for l,r in zip(boundaries,boundaries[1:]):
@@ -304,7 +308,10 @@ def build(edge,profile,height,material,color,entrances,group,face):
                 mode=77
         wall=pigment(match) if match else color
         if match and mode>=64:mode+=32
-        field=front.finish("limestucco") if match and data.get("fieldSurface")=="smooth pale render" and len(finishes)==1 else front
+        # A measured smooth render wins; otherwise the AI's reading of the wall material picks the texture.
+        ai_tile=finish_tile(data.get("aiMaterial"),match) if match else None
+        field=(front.finish("limestucco") if match and data.get("fieldSurface")=="smooth pale render" and len(finishes)==1
+               else front.finish(ai_tile) if ai_tile else front)
         field.fill(box(l,upper_only if upper_only is not None else .10,r,height).difference(cut),.205,wall,mode)
     from shopfront_survey import build_shop, wood_finish
     for shop in data.get("shopFields",[]):

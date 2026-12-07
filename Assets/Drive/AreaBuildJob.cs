@@ -83,7 +83,9 @@ sealed class AreaBuildJob : MonoBehaviour
                 string key=Environment.GetEnvironmentVariable("MAPILLARY_ACCESS_TOKEN",EnvironmentVariableTarget.User);
                 if(!string.IsNullOrEmpty(key))start.EnvironmentVariables["MAPILLARY_ACCESS_TOKEN"]=key;
             }
-            foreach(string setting in new[]{"BOROUGH_REGIONAL_CATALOG","BOROUGH_REGIONAL_CATALOG_SHA256"}){
+            foreach(string setting in new[]{"BOROUGH_REGIONAL_CATALOG","BOROUGH_REGIONAL_CATALOG_SHA256",
+                "BOROUGH_AI","BOROUGH_AI_API_KEY","DEEPSEEK_API_KEY","BOROUGH_AI_BASE_URL","BOROUGH_AI_MODEL",
+                "BOROUGH_AI_MAX_REQUESTS","BOROUGH_AI_CONCURRENCY"}){
                 if(!string.IsNullOrEmpty(start.EnvironmentVariables[setting]))continue;
                 string value=Environment.GetEnvironmentVariable(setting,EnvironmentVariableTarget.User);
                 if(!string.IsNullOrEmpty(value))start.EnvironmentVariables[setting]=value;
