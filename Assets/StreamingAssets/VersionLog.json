@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "1.23.45",
+      "title": "Optional AI reading of building fronts",
+      "notes": [
+        "Create Area can show each straightened street photo of a building front to a vision AI using your own API key. It adds the windows, doors and shop windows that trees, vans or poor light hid from the photo measurement. Measured openings always take priority.",
+        "Set BOROUGH_AI_API_KEY as a Windows user environment variable to turn it on; DeepSeek is used by default. Without a key, builds are unchanged. Answers are saved, so rebuilding an area asks again for nothing, and each build stops at 4,000 requests.",
+        "The AI also names each wall's material and colour, so brick, painted brick, stone, stucco and siding fronts get the matching texture, and it adds cornices and string courses. It reads round and segmental window heads, glazing bars, double doors and closed shutters, and records the style, storeys and other features such as awnings, pilasters and lintels for later use.",
+        "Windows in the same row now match: one sill, head height, width, arch, glazing pattern and frame colour per row, including fronts measured from paired photos. Windows the AI adds copy the measured windows beside them, its doors and shop windows no longer cut into measured rows, and dark sign panels misread as windows are removed when the AI sees a sign there."
+      ]
+    },
+    {
       "version": "1.23.44",
       "title": "Quieter Create Area worker log",
       "notes": [
