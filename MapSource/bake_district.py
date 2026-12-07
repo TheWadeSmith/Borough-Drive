@@ -1181,7 +1181,7 @@ from shop_sign_parts import mount as mount_sign
 blade_faces=[]
 places,shop_signs,print_context=collect(ROOT,RES,PLAY,buildings,road_query,node_tags,nodes,ways,all_polys,ground,source,arcade_plans)
 from lidar_roofs import RoofSurface,SurveyRoof,part_height
-from lidar_steps import split as split_lidar_steps,facade_block as steps_facade_block
+from lidar_steps import split as split_lidar_steps,facade_split as steps_facade_split
 roof_samples=RoofSurface(source/"roof-surface.tif",ORIGIN,SCALE) if (left_hand or custom) else None
 evidence_path=source/"building-evidence.json"
 building_evidence=json.loads(evidence_path.read_text(encoding="utf8")) if evidence_path.exists() else {}
@@ -1856,15 +1856,15 @@ for building_index,(key,t,p) in enumerate(buildings):
         recorded_rise=number(t.get("roof:height"),number(t.get("roof:levels"),0)*2.65)
         if recorded_rise>0:wall_top=max(.85,base-recorded_rise)
     # A block whose LiDAR roof steps between levels: build each part at its measured
-    # height, with the street facade on the part that holds the frontage.
+    # height, with the street facade on the part that holds every street wall.
     lidar_wings=[];flat_block=False
     if (custom and lidar is not None and samples is not None and not contained and not landmark and not small_house
             and not t.get("roof:shape") and not t.get("height") and not reference_models.get(key) and key not in arcade_plans):
         steps=None if SurveyRoof(p,samples,base).valid else split_lidar_steps(p,samples)   # A valid survey mesh already follows it.
-        front=steps_facade_block(p,steps,frontages.frontage) if steps else None
-        if front is not None:
-            # The block on the street keeps the facade; the others are wings, lower or taller.
-            p,tall,sloped=steps[front];lidar_wings=[block for k,block in enumerate(steps) if k!=front]
+        cut=steps_facade_split(p,steps,frontages.frontage) if steps else None
+        if cut:
+            # The block holding every street wall keeps the facade; the others are wings, lower or taller.
+            p,tall,sloped,lidar_wings=cut
             flat_block=not sloped   # Rough returns would crumple a survey drape.
             samples=roof_samples.samples(p,roof_datum,None,ortho=ground_photo)
             base=wall_top=lidar=tall
@@ -2936,17 +2936,7 @@ for building_index,(key,t,p) in enumerate(buildings):
         if pitched:
             wing_roof.build(color,roof_tone,group,face,house_wall,finish,
                             wall_layer=wall_layer if continuous_brick else None,metric_wall=wall_field is not None)
-        windows=0
-        if PLAY.covers(wing.representative_point()):
-            # Street walls of a wing get window bays; the facade block keeps the storefronts.
-            wing_ring=list(orient(wing,1).exterior.coords)
-            wall_height=(wing_roof.eave if pitched else wing_top)-.3
-            for wa,wb in zip(wing_ring,wing_ring[1:]):
-                if frontages.frontage(wa,wb,check_exposure=bool(custom))[0]:
-                    windows+=upper_bays(wa,wb,.9,wall_height,max(1,round(wall_height/3.4)),bay_width,surface_kind,color,False,group,face,
-                                        persistent_glass=bool(custom),wall_finish=wall_field) or 0
-        wing_records.append(dict(areaM2=round(wing.area,1),heightMetres=round(wing_top,2),roof="survey mesh" if pitched else "flat",
-                                 streetWindows=windows))
+        wing_records.append(dict(areaM2=round(wing.area,1),heightMetres=round(wing_top,2),roof="survey mesh" if pitched else "flat"))
     if wing_records:
         record["lidarWings"]=wing_records
     if landmark=="delmonico":delmonico_porch(p,solid,group,face)

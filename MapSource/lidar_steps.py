@@ -11,7 +11,7 @@ caller drapes it with the survey. Small blocks and ambiguous surveys are left wh
 import math
 
 import numpy as np
-from shapely import affinity, contains_xy
+from shapely import affinity, contains_xy, snap
 from shapely.geometry import LineString, box
 from shapely.ops import unary_union
 
@@ -234,18 +234,32 @@ def split(poly, samples):
         if len(own) < 10 or len(own) < inside.sum() * .5:
             return None
         sloped = _spread(own) > FLAT and _smooth_slope(pts[mine], own)
-        blocks.append((affinity.rotate(piece, angle, origin=pivot), float(np.percentile(own, 85) if sloped else np.median(own)), sloped))
+        # Outer walls land exactly on the footprint's own vertices.
+        block = snap(affinity.rotate(piece, angle, origin=pivot), poly, .05)
+        blocks.append((block, float(np.percentile(own, 85) if sloped else np.median(own)), sloped))
     heights = sorted(height for _, height, _ in blocks)
     if heights[-1] - heights[0] < MIN_STEP:
         return None
     return blocks
 
 
-def facade_block(poly, blocks, frontage):
-    """Index of the block with the most street frontage, or None. `frontage(a, b)` -> (front, party).
+def facade_split(poly, blocks, frontage):
+    """(facade polygon, height, sloped, wings) or None. `frontage(a, b)` -> (front, party).
 
-    That block keeps the building's facade; the caller gives the other blocks' street walls windows."""
+    Facade evidence (photos, storefronts, addresses) is keyed by the footprint's street
+    edges, and only one block gets a facade. So every street edge must stay whole, with
+    its original coordinates, on one block: the footprint less the other blocks."""
     ring = list(poly.exterior.coords)
-    front = [LineString(e) for e in zip(ring, ring[1:]) if frontage(*e)[0]]
-    held = [sum(e.intersection(block[0].buffer(.3)).length for e in front) for block in blocks]
-    return max(range(len(blocks)), key=held.__getitem__) if front and max(held) > 0 else None
+    fronts = [e for e in zip(ring, ring[1:]) if frontage(*e)[0]]
+    if not fronts:
+        return None
+    for k, (block, height, sloped) in enumerate(blocks):
+        others = [b for j, b in enumerate(blocks) if j != k]
+        facade = poly.difference(unary_union([b[0] for b in others]))
+        if facade.geom_type != "Polygon":
+            return None
+        edges = set(zip(facade.exterior.coords, list(facade.exterior.coords)[1:]))
+        edges |= {(b, a) for a, b in edges}
+        if all(e in edges for e in fronts):
+            return facade, height, sloped, others
+    return None
