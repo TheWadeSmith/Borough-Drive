@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.50",
+      "title": "Street objects from Mapillary and crosswalks from aerial photos",
+      "notes": [
+        "Create Area now adds the street lights, fire hydrants, benches, trash cans, bike racks, mailboxes and utility poles that Mapillary located in its street photos, where OpenStreetMap has none of that kind nearby. They go through the same sidewalk clearance as mapped objects, so none stand in a lane, crossing or doorway. Street lights stand at their real places along the curb and the usual evenly spaced lights fill only the gaps. Detections cached with the area download work without a Mapillary token.",
+        "Crosswalks are drawn in their own paving where the map says so: brick, paver and cobblestone crossings get a band across the road in the color of the aerial photo instead of plain asphalt. Concrete bands are drawn only where the aerial photo shows one, because the map's concrete usually describes the sidewalk.",
+        "With an AI key set in Maryland, crossings the map leaves unclear are read from three-inch aerial photos. A reading is kept only when the photo's own pixels agree: a reddish band is brick, a bright grey band concrete, and paint needs a white stripe on the crossing that the road beside it lacks."
+      ]
+    },
+    {
       "version": "1.23.49",
       "title": "AI-seen awnings, balconies and pilasters",
       "notes": [
