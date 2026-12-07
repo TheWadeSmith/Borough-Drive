@@ -108,7 +108,11 @@ def elevations(observations,edges,base,*,upper_starts=None):
                 continue
             survey.update(parts=panes,shopFields=[])
             layouts[edge].update(upperOnly=raised,entranceCandidates=[])
-        if survey:layouts[edge]["survey"]=survey
+        if survey:
+            from ai_fronts import wall_finish
+            material=wall_finish(items)
+            if material:survey["aiMaterial"]=material
+            layouts[edge]["survey"]=survey
     return layouts
 
 

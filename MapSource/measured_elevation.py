@@ -292,6 +292,7 @@ def build(edge,profile,height,material,color,entrances,group,face):
         shape=Polygon(arch(l,r,lo,hi,part["rise"]))
         faces.append((part,shape));holes.append(shape)
     cut=unary_union(holes)
+    from ai_fronts import finish_tile
     finishes=data["paint"]
     boundaries=sorted({0.,span,*[min(span,max(0,v)) for l,r,_ in finishes for v in [l,r]]})
     for l,r in zip(boundaries,boundaries[1:]):
@@ -304,7 +305,10 @@ def build(edge,profile,height,material,color,entrances,group,face):
                 mode=77
         wall=pigment(match) if match else color
         if match and mode>=64:mode+=32
-        field=front.finish("limestucco") if match and data.get("fieldSurface")=="smooth pale render" and len(finishes)==1 else front
+        # A measured smooth render wins; otherwise the AI's reading of the wall material picks the texture.
+        ai_tile=finish_tile(data.get("aiMaterial"),match) if match else None
+        field=(front.finish("limestucco") if match and data.get("fieldSurface")=="smooth pale render" and len(finishes)==1
+               else front.finish(ai_tile) if ai_tile else front)
         field.fill(box(l,upper_only if upper_only is not None else .10,r,height).difference(cut),.205,wall,mode)
     from shopfront_survey import build_shop, wood_finish
     for shop in data.get("shopFields",[]):

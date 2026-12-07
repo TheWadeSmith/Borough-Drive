@@ -962,7 +962,7 @@ class FacadePhotos:
         image=parts.pop("_wallImage",None)
         if image is None:return
         from ai_fronts import submit
-        street_level=parts.get("base",ground)-ground<.6
+        street_level=bool(parts.get("base",ground)-ground<.6)
         job=submit(image,parts,street_level)
         if job is not None:self.ai_fronts.append((parts,image,job,street_level))
 
