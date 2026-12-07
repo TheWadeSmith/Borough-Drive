@@ -95,7 +95,9 @@ class RoofSurface:
             # Filter trees and ground using the independently surveyed roof height.
             good &= (values>=known_height-min(5.,known_height*.47)-.6)&(values<=known_height+1.25)
             if good.any() and abs(np.percentile(values[good],90)-known_height)>2.1:return None
-        if good.sum()<4 or good.sum()<len(values)*.75:return None
+        # Cells the survey never hit say nothing about the roof; trees and ground do.
+        observed=np.isfinite(values)&(self.data[rows[rr],cols[cc]]>-9998)
+        if good.sum()<4 or good.sum()<observed.sum()*.75 or observed.sum()<len(values)*.45:return None
         x=self.x+(cols[cc[good]]+.5)*self.dx
         z=self.z-(rows[rr[good]]+.5)*self.dz
         return np.column_stack((x,z,values[good]))
