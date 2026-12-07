@@ -22,7 +22,6 @@ VERSION = 3
 MAX_ADDED = 40
 MAX_FEATURES = 30
 OVERLAP = .24           # Same rule survey_parts uses for conflicting openings.
-SNAP_METRES = .25       # Align a new window with a measured row this close.
 EDGE_METRES = .05
 GLASS = [62, 68, 74]
 FRAME = [122, 116, 104]
@@ -142,12 +141,43 @@ def _box(item, width, height, kinds):
     return box
 
 
-def _snap(box, rows):
-    """Line a new window up with a measured window row it nearly matches."""
-    for low, high in rows:
-        if abs(box[1] - low) < SNAP_METRES and abs(box[3] - high) < SNAP_METRES:
-            return [box[0], low, box[2], high]
-    return box
+def _in_row(box, openings, share=.5):
+    """The openings at much the same height as box."""
+    return [p for p in openings if min(p["box"][3], box[3]) - max(p["box"][1], box[1])
+            > share * min(p["box"][3] - p["box"][1], box[3] - box[1])]
+
+
+def _row_twin(box, windows):
+    """A copy of the measured window design for a new window in the same row, or None.
+
+    The AI's box is loose, so only its position is kept: the row's sill, head,
+    width, arch, glazing and colours come from the windows the photo measured."""
+    # Only a row that spans much the same height: a short false detection, such as
+    # a sign read as windows, must not shrink a real window that crosses it.
+    row = [p for p in windows if min(p["box"][3], box[3]) - max(p["box"][1], box[1])
+           > .7 * max(p["box"][3] - p["box"][1], box[3] - box[1])]  # Stricter than _in_row.
+    if not row:
+        return None
+    centre = (box[0] + box[2]) / 2
+    half = float(np.median([p["box"][2] - p["box"][0] for p in row])) / 2
+    sill = float(np.median([p["box"][1] for p in row]))
+    head = float(np.median([p["box"][3] for p in row]))
+    model = min(row, key=lambda p: abs((p["box"][0] + p["box"][2]) / 2 - centre))
+    return dict(model, box=[round(centre - half, 3), round(sill, 3), round(centre + half, 3), round(head, 3)],
+                clipped=False)
+
+
+def _shared_colours(added, measured):
+    """One glass and frame colour for each kind of AI shop window or door on the wall."""
+    for kind in ("door", "shop_glazing"):
+        same = [p for p in added if p["kind"] == kind]
+        source = [p for p in measured if p["kind"] == kind] or same
+        if not same:
+            continue
+        tone = np.median([p["tone"] for p in source], axis=0).round().astype(int).tolist()
+        trim = np.median([p["trim"] for p in source], axis=0).round().astype(int).tolist()
+        for p in same:
+            p.update(tone=list(tone), trim=list(trim))
 
 
 def _pixels(image, box, scale):
@@ -289,26 +319,41 @@ def merge(parts, answer, image, ground=True):
         return 0
     measured = parts.get("openings", [])
     taken = [p["box"] for p in measured]
-    rows = {(p["box"][1], p["box"][3]) for p in measured if p["kind"] == "window"}
     kinds = set(LIMITS) if ground else {"window"}
     if parts.get("shopField") or parts.get("shopFields"):
         kinds.discard("shop_glazing")  # The measured shop front already covers it.
-    shuttered = []
-    detailed = []
-    added = []
+    read = []
     for item in items[:200]:
         box = _box(item, width, height, kinds)
-        if box is None:
-            continue
-        details = _details(item, box)
-        if details:
-            detailed.append((box, item["kind"], details))
+        if box is not None:
+            read.append((item, box, _details(item, box)))
+    # The AI also sees shutters, arches, glazing bars and leaves on openings the
+    # photo measurement found. Apply them first, so new windows copy the result.
+    shuttered = [box for item, box, _ in read if item.get("shutters") is True and item["kind"] == "window"]
+    measured = [dict(p, shutters=True) if p["kind"] == "window" and not p.get("shutters")
+                and any(_overlap(p["box"], s) > .5 for s in shuttered) else p for p in measured]
+    enriched = []
+    for p in measured:
+        match = next((d for item, b, d in read if d and item["kind"] == p["kind"] and _overlap(p["box"], b) > .5), None)
+        enriched.append(_enrich(p, match) if match else p)
+    measured = enriched
+    windows = [p for p in measured if p["kind"] == "window"]
+    added = []
+    for item, box, details in read:
         shutters = item.get("shutters") is True and item["kind"] == "window"
-        if shutters:
-            shuttered.append(box)
-        if item["kind"] == "window":
-            box = _snap(box, rows)
+        twin = _row_twin(box, windows) if item["kind"] == "window" else None
+        if twin:
+            box = twin["box"]
+        # A door or shop window goes only where the measurement found nothing at
+        # that height: inside a measured row, the row fitter would drop the
+        # windows it touches and break a regular front.
+        if item["kind"] != "window" and _in_row(box, measured):
+            continue
         if any(_overlap(box, t) > OVERLAP for t in taken) or len(added) >= MAX_ADDED:
+            continue
+        if twin:
+            added.append(dict(twin, evidence="AI reading of the straightened photo"))
+            taken.append(box)
             continue
         tone, trim = _colours(image, box, scale)
         bars = dict(barsX=[], barsY=[.76] if item["kind"] == "door" else [])
@@ -319,15 +364,7 @@ def merge(parts, answer, image, ground=True):
                           **{k: True for k in ("pairedLeaves", "shutterCover") if details.get(k)},
                           evidence="AI reading of the straightened photo"))
         taken.append(box)
-    # The AI also sees shutters on windows the photo measurement found.
-    measured = [dict(p, shutters=True) if p["kind"] == "window" and not p.get("shutters")
-                and any(_overlap(p["box"], s) > .5 for s in shuttered) else p for p in measured]
-    # ...and the arch, glazing bars and leaves of windows and doors it measured.
-    enriched = []
-    for p in measured:
-        match = next((d for b, kind, d in detailed if kind == p["kind"] and _overlap(p["box"], b) > .5), None)
-        enriched.append(_enrich(p, match) if match else p)
-    measured = enriched
+    _shared_colours(added, measured)
     parts["openings"] = [*measured, *added]
     parts["aiOpenings"] = len(added)
     return len(added)
