@@ -15,7 +15,7 @@ def overlap(a,b):
 
 def layout(items,edge,base):
     a,b=map(np.asarray,edge);width=np.linalg.norm(b-a);axis=(b-a)/width
-    openings=[];samples=[];courses=[];coverage=[];storeys=[];calibrated={}
+    openings=[];samples=[];courses=[];coverage=[];storeys=[];calibrated={};features=[]
     shop_fields=[]
     for item in sorted(items,key=lambda m:(m.get("triangulatedTracks",0),len(m.get("parts",{}).get("openings",[]))),reverse=True):
         section=item.get("parts")
@@ -53,6 +53,14 @@ def layout(items,edge,base):
                     dict(cover,box=rect(cover["box"])) for cover in shop.get("covers",[])]))
         for x,col in section["paint"]:samples.append((left+x+dx,col))
         for l,lo,r,hi,col in section["bands"]:courses.append((rect([l+dx,lo+dy,r+dx,hi+dy]),col))
+        # Awnings, balconies and pilasters the AI saw; overlapping photos repeat them.
+        for feature in section.get("aiFeatures",[]):
+            if not feature.get("colour"):continue
+            l,lo,r,hi=feature["box"];bounds=rect([l+dx,lo+dy,r+dx,hi+dy])
+            if bounds[2]-bounds[0]<.1 or bounds[3]-bounds[1]<.1:continue
+            area=(bounds[2]-bounds[0])*(bounds[3]-bounds[1])
+            if any(f["kind"]==feature["kind"] and overlap(f["box"],bounds)>.4*area for f in features):continue
+            features.append(dict(feature,box=bounds))
         for detail in section.get("storeys",[]):
             storeys.append({**detail,"l":left+detail["l"],"r":left+detail["r"],"y":bottom+detail["y"],
                             "axes":[[left+x,spacing] for x,spacing in detail.get("axes",[])]})
@@ -141,10 +149,10 @@ def layout(items,edge,base):
         kept=window_rows.align_rows(kept,width)
         for part in kept:part["unitBounds"]=[0.,width]
         return dict(parts=kept,paint=finishes,bands=bands,coverage=coverage,storeys=storeys,
-                    rowFit=2,pairedGeometry=True,shopFields=shop_fields,
+                    rowFit=2,pairedGeometry=True,shopFields=shop_fields,aiFeatures=features,
                     fieldSurface="smooth pale render" if all(item.get("parts",{}).get("fieldSurface")=="smooth pale render" for item in items) else None,unmeasured="unknown within the photographed face")
     fitted,bands=window_rows.fit_frontage(kept,bands,finishes,width)
-    return dict(parts=fitted,paint=finishes,bands=bands,coverage=coverage,storeys=storeys,rowFit=2)
+    return dict(parts=fitted,paint=finishes,bands=bands,coverage=coverage,storeys=storeys,rowFit=2,aiFeatures=features)
 
 
 def pigment(tone):
@@ -436,6 +444,11 @@ def build(edge,profile,height,material,color,entrances,group,face):
         if head+thickness>height:continue
         tone=pigment(np.median([c for _,c in sightings.values()],axis=0))
         front.shelf(max(0,l-.075),min(span,r+.075),head,head+thickness,.30,.195,tone)
+    if data.get("aiFeatures"):
+        from facade_features import draw
+        floor=upper_only if upper_only is not None else 0.
+        shown=[f for f in data["aiFeatures"] if f["box"][1]>=floor-.05]
+        profile["aiFeaturesDrawn"]=draw(front,shown,[s.bounds for _,s in faces],height,span)
     if paired or upper_only is not None:
         profile["renderedOpenings"]=[dict(kind=p["kind"],box=[round(x,3) for x in shape.bounds],
             rise=round(p["rise"],3),source=p.get("entryEvidence") or p.get("evidence") or "mapped entrance",
