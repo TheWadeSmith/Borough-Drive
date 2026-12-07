@@ -36,6 +36,7 @@ from town_surface_details import FINISH_TAG, BROOM_SUFFIX, CAST_SUFFIX, GRAVEL_S
 from elevation import Ground,RELIEF_SCALE
 from street_objects import category,owns_footprint,bake as bake_street_objects
 import mapped_utilities
+import mapillary_objects
 
 ROOT = Path(__file__).resolve().parents[1]
 custom = json.loads(Path(sys.argv[sys.argv.index("--location")+1]).read_text(encoding="utf-8-sig")) if "--location" in sys.argv else None
@@ -83,6 +84,14 @@ for el in xml.findall("node"):
         node_tags[key] = tags(el)
 ways = {el.get("id"): (tags(el), [n.get("ref") for n in el.findall("nd")])
         for el in xml.findall("way")}
+mapillary_counts=None
+OBSERVED_LAMP_SPACING=18   # Over 10 m keeps fixture meshes matched to their own lens; night lights stay near today's count.
+OBSERVED_LAMP_LIMIT=150
+if custom:
+    # Street objects seen in Mapillary photos join the map as ordinary nodes.
+    added_nodes,added_tags,mapillary_counts=mapillary_objects.nodes(
+        mapillary_objects.load(source),nodes,node_tags,ORIGIN,SCALE,VIEW)
+    nodes={**nodes,**added_nodes};node_tags={**node_tags,**added_tags}
 def pieces(geom, kind):
     if geom.is_empty:
         return []
@@ -173,8 +182,9 @@ def face(g, coords, uvs, color, mode, indices,vertex_colors=None,level_above=2.8
 reference_face=partial(face,level_above=.34)
 absolute_face=partial(face,world_space=True)
 graded={"Fuel forecourt paving","Forecourt curb cuts","Parking curb cuts","Forecourt store walks","Parking stall paint","District edge","Road closed","Road bed","Sidewalks","Mapped paving","Gardens","Woodland ground","Shrub beds","Coastal ground","Unclassified ground","Paved lots","Walkways","Lane paint","Crosswalks","Mapped water","Wading bed"}
-from mapped_ground import LAYERS_3D
+from mapped_ground import LAYERS_3D, MATERIALS as GROUND_MATERIALS
 graded.update(LAYERS_3D.values())
+graded.add("Crosswalk paving")
 graded.update(("Ballfield infield","Ballfield chalk","Service aprons"))
 graded.update(("Park activity surfaces","Park court lines","District finish mulch playground","District finish mulch planting bed"))
 graded.update(("Road edge finish","Shoulder markings"))
@@ -533,14 +543,14 @@ def road_profile_patches(surface,key):
             if polygon.area>=.002:
                 yield from stations.surface(polygon)
 
-def flat_road_marking(key,polygon,color,layer="Lane paint",offset=-.009):
+def flat_road_marking(key,polygon,color,layer="Lane paint",offset=-.009,mode=0):
     profile=road_profiles.get(key)
     if profile is None:
-        flat(layer,polygon,offset,color,0,False)
+        flat(layer,polygon,offset,color,mode,False)
         return
     paint_y=lambda x,z:profile.height(x,z)+offset
     for part in road_profile_patches(polygon.difference(transit_cut),key):
-        flat(layer,part,paint_y,color,0,False,False,minimum_area=0.)
+        flat(layer,part,paint_y,color,mode,False,False,minimum_area=0.)
 
 for key,deck in road_profiles.items():
     layer="Road bed (graded approach)" if deck.kind=="ground" else "Road bed (deck)"
@@ -3631,6 +3641,15 @@ if us_markings:
     dimensions={key:(width,lanes) for key,_,_,width,lanes in road_query}
     from us_crosswalks import mapped_crossings
     crossing_sites=list(mapped_crossings(road_grade_inputs if custom else stock_crossing_roads,ways,nodes,node_tags))
+    if custom:
+        # Crossings the map leaves unclear are read from 3-inch aerial photos when AI is on.
+        import aerial_crossings
+        readings,data["aerialCrossings"]=aerial_crossings.read(crossing_sites,ORIGIN,SCALE,activity)
+        if readings:
+            node_tags=aerial_crossings.apply(node_tags,readings)
+            crossing_sites=list(mapped_crossings(road_grade_inputs,ways,nodes,node_tags))
+            crossing_report=data["aerialCrossings"]
+            activity(f"Aerial crosswalks: {crossing_report['sure']} of {crossing_report['asked']} unclear crossings read from 3-inch imagery")
     turn_arrows=mapped_turn_arrows(ways,nodes,dimensions,left_hand,crossing_sites)
     for road in road_grade_inputs if custom else stock_crossing_roads:
         if road.key not in turn_arrows:
@@ -3745,6 +3764,11 @@ if us_markings:
         if crossing.at_grade:
             nav_crossings.append(crossing.walk)
             data["curbCrossings"].append(dict(x=round(x,3),z=round(z,3),dx=round(dx,5),dz=round(dz,5),reach=round(crossing.reach+2,2)))
+        for key,polygon,material in crossing.paving:
+            tone,mode=GROUND_MATERIALS[material]
+            # Bricks and pavers take their colour from the aerial photo, as surveyed sidewalks do.
+            observed=None if material=="Concrete" else (maryland_aerial.measure(polygon,"crosswalk paving colour",lambda image:image.surface_color(polygon))[0] if maryland_aerial else None) or ground_photo.surface_color(polygon)
+            flat_road_marking(key,polygon,observed or rgb(tone),"Crosswalk paving",.001,mode)
         for key,marks in crossing.paint:
             for polygon in pieces(marks,"Polygon"):
                 flat_road_marking(key,polygon,rgb("e4e1d3"),"Crosswalks",.002)
@@ -3969,12 +3993,49 @@ for key,t,poly in buildings:
             g=group("Awnings",a1,False)
             face(g,[point(a1,3.46),point(b1,3.46),point(b2,3.04),point(a2,3.04)],[(0,0),(span,0),(span,1),(0,1)],color,0,[0,1,2,0,2,3])
             face(g,[point(a2,2.85),point(a2,3.04),point(b2,3.04),point(b2,2.85)],[(0,0)]*4,color,0,[0,1,2,0,2,3])
+def lamp_post(pos,nx,nz):
+    """A cobra-head street light at pos with its arm reaching (nx,nz) over the road."""
+    lamps.append(pos)
+    solid("Lamp posts",pos.buffer(.14,quad_segs=2),.12,.82,rgb("485a5b"))
+    solid("Lamp posts",pos.buffer(.078,quad_segs=2),.82,6.25,rgb("59696a"))
+    tip=Point(pos.x+nx*1.88,pos.y+nz*1.88)
+    strip("Lamp arms",LineString([pos,tip]),.10,6.14,6.25,rgb("657378"))
+    fixture=LineString([(tip.x-nx*.32,tip.y-nz*.32),(tip.x+nx*.50,tip.y+nz*.50)]).buffer(.205,quad_segs=2)
+    solid("Lamp heads",fixture,6.02,6.22,rgb("546268"))
+    sides("Lamp glass",fixture.buffer(-.026),5.94,6.025,rgb("e6dab4"),8,False)
+    panel=orient(fixture.buffer(-.026),sign=1.); pts=list(panel.exterior.coords)[:-1]
+    face(group("Lamp glass",tip.coords[0],False),[point(v,5.94) for v in pts],pts,rgb("efdda9"),8,[i for j in range(1,len(pts)-1) for i in (0,j,j+1)])
+    data["lamps"].append({"x":round(tip.x,2),"y":round(tip.y,2)})
+
+def lamp_clear(pos,spacing):
+    return (VIEW.covers(pos) and pos.distance(building_union)>=.7 and not furniture_space.protected.intersects(pos.buffer(.22))
+            and not any(pos.distance(v)<spacing for v in lamps))
+
 lamps=[]
 if custom:
     for streetlight in parking.get("townLights",()):
         x,z=streetlight["lens"]
         data["lamps"].append({"x":round(x,2),"y":round(z,2)})
         lamps.append(Point(streetlight["base"]))
+# Street lights at their observed places along the road (mapped or seen in
+# street photos), set at the usual kerb offset so they never stand in a lane.
+observed_lamps=collections.Counter()
+for n,t in node_tags.items():
+    if t.get("highway")!="street_lamp" or n not in nodes or not road_query or not custom:continue
+    q=Point(nodes[n])
+    _,_,ls,width,_=min(road_query,key=lambda rec:rec[2].distance(q))
+    if ls.distance(q)>width/2+8 or len(lamps)>=OBSERVED_LAMP_LIMIT:
+        observed_lamps["away from roads"]+=1;continue
+    at=ls.project(q);a=ls.interpolate(max(0,at-.5));b=ls.interpolate(min(ls.length,at+.5));on=ls.interpolate(at)
+    tx,tz=b.x-a.x,b.y-a.y;m=math.hypot(tx,tz)
+    if m<.01:continue
+    nx,nz=-tz/m,tx/m
+    if (q.x-on.x)*nx+(q.y-on.y)*nz<0:nx,nz=-nx,-nz
+    pos=Point(on.x+nx*(width/2+1.1),on.y+nz*(width/2+1.1))
+    if not lamp_clear(pos,OBSERVED_LAMP_SPACING):
+        observed_lamps["blocked"]+=1;continue
+    lamp_post(pos,-nx,-nz)
+    observed_lamps["mapillary" if t.get("_mapillary") else "mapped"]+=1
 for key,t,ls,width,lanes in road_query:
     if t.get("highway") not in ("primary","secondary","residential") or ls.length<18: continue
     for d in np.arange(12,ls.length,78 if frederick else 32):
@@ -3982,18 +4043,8 @@ for key,t,ls,width,lanes in road_query:
         side=1 if int(key)%2 else -1
         nx,nz=-math.sin(ang)*side,math.cos(ang)*side
         pos=Point(a.x+nx*(width/2+1.1),a.y+nz*(width/2+1.1))
-        if (custom and len(lamps)>=105) or not VIEW.covers(pos) or pos.distance(building_union)<.7 or furniture_space.protected.intersects(pos.buffer(.22)) or any(pos.distance(v)<(52 if frederick else 19) for v in lamps):continue
-        lamps.append(pos)
-        solid("Lamp posts",pos.buffer(.14,quad_segs=2),.12,.82,rgb("485a5b"))
-        solid("Lamp posts",pos.buffer(.078,quad_segs=2),.82,6.25,rgb("59696a"))
-        tip=Point(pos.x-nx*1.88,pos.y-nz*1.88)
-        strip("Lamp arms",LineString([pos,tip]),.10,6.14,6.25,rgb("657378"))
-        fixture=LineString([(tip.x+nx*.32,tip.y+nz*.32),(tip.x-nx*.50,tip.y-nz*.50)]).buffer(.205,quad_segs=2)
-        solid("Lamp heads",fixture,6.02,6.22,rgb("546268"))
-        sides("Lamp glass",fixture.buffer(-.026),5.94,6.025,rgb("e6dab4"),8,False)
-        panel=orient(fixture.buffer(-.026),sign=1.); pts=list(panel.exterior.coords)[:-1]
-        face(group("Lamp glass",tip.coords[0],False),[point(v,5.94) for v in pts],pts,rgb("efdda9"),8,[i for j in range(1,len(pts)-1) for i in (0,j,j+1)])
-        data["lamps"].append({"x":round(tip.x,2),"y":round(tip.y,2)})
+        if (custom and len(lamps)>=105) or not lamp_clear(pos,52 if frederick else 19):continue
+        lamp_post(pos,-nx,-nz)
 
 
 # Fixed road segments with a clear run-up, including a short approach from Frederick's start.
@@ -4106,6 +4157,14 @@ data["mappedUtilities"]=mapped_utilities.bake(
     (pedestrian_space,mapped_walks,pavement,surveys.paths),
     building_union,water,decks.values(),ground,group,face,nav_solids,number,
     occupied=furniture_space.occupied)
+if mapillary_counts is not None:
+    seen=lambda r:str(r.get("osm","")).startswith("node/-")
+    built=collections.Counter(r["kind"] for r in data["streetObjects"] if seen(r))
+    built.update({"street light":observed_lamps["mapillary"],"utility pole":sum(map(seen,data["mappedUtilities"]))})
+    data["mapillaryObjects"]=dict(new=dict(mapillary_counts),built=dict(+built),lampsRefused=observed_lamps["blocked"])
+    if mapillary_counts:
+        activity(f"Street objects seen in Mapillary photos: {sum(built.values())} built of "
+                 f"{mapillary_objects.summary(mapillary_counts)} not already mapped")
 if custom:
     from ballfields import build as baseball_layouts
     baseball_layouts(site_parts,all_polys,PLAY,water,surface_roads,building_union,surveys.paths,ground_photo,flat,nav_solids,data.get("parkFacilities",[]))

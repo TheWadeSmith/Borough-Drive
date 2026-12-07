@@ -117,6 +117,8 @@ def run(c):
     cfg.write_text(json.dumps(c,indent=2))
     from area_catalog import discover
     discover(source,bounds)
+    from mapillary_objects import acquire as acquire_street_objects
+    acquire_street_objects(source,bounds,activity)
     from overture_buildings import acquire as acquire_overture
     acquire_overture(source,bounds)
     from shapely.geometry import box
@@ -341,6 +343,11 @@ def run(c):
                 archive.writestr("Sources/maryland-aerial.json",json.dumps(reference))
                 extra+=reference["provider"]+" "+reference["service"]+"\n"
             extra+=model_credits(streets.get("regionalAssetCatalog",{}).get("assets",{}))
+            if any(streets.get("mapillaryObjects",{}).get("built",{}).values()):
+                extra+="Street light, hydrant, bench, trash can, bike rack, mailbox and utility pole positions: Mapillary map features, CC BY-SA 4.0. https://www.mapillary.com\n"
+                if (source/"mapillary-objects.json").is_file():archive.write(source/"mapillary-objects.json","Sources/mapillary-objects.json")
+            if streets.get("aerialCrossings",{}).get("sure"):
+                extra+="Crosswalk markings read by AI from Maryland iMAP Three Inch Imagery, Maryland Department of Information Technology.\n"
             if report["historicInventoryCoverage"]:
                 extra+="Historic district facts: Maryland iMAP, Maryland Department of Planning, Maryland Historical Trust, and National Park Service National Register nominations. Document URLs and pages accompany individual street elevations in Streets.json. Historical photographs are reference only.\n"
             if (source/"overture-buildings.json.gz").exists():

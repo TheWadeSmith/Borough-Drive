@@ -33,6 +33,32 @@ def _paint_style(tags):
     return None
 
 
+# A crossing built in its own paving instead of paint -> mapped_ground material.
+PAVINGS = {"brick":"Brickpaver", "paving_stones":"Paving stones", "sett":"Cobblestone", "concrete":"Concrete"}
+
+
+def _paving(tags):
+    for t in tags:
+        if t.get("crossing:markings")=="surface" and t.get("surface") in PAVINGS:
+            # A mapped crossing's surface=concrete usually describes the footway itself; only a
+            # band seen brighter than the road in an aerial photo is built as concrete.
+            if t["surface"]=="concrete" and not t.get("_aerial"):
+                continue
+            return PAVINGS[t["surface"]]
+    return None
+
+
+def settled(tags):
+    """True when the mapped tags already say what the crossing looks like."""
+    explicit = [t.get("crossing:markings", "") for t in tags]
+    if any(v in ("no", "none", "unmarked") for v in explicit) or any(t.get("crossing") in ("no", "unmarked") for t in tags):
+        return True
+    if _paving(tags):
+        return True
+    # "yes" and a bare "surface" say only that something is there; other values name a look.
+    return any(v not in ("", "yes", "surface") for v in explicit)
+
+
 @dataclass
 class Crossing:
     node: str
@@ -42,6 +68,8 @@ class Crossing:
     walk: object
     paint: list
     at_grade: bool
+    paving: list = ()      # (road key, polygon, material) for crossings built in another paving
+    settled: bool = True   # The map already says how it is marked.
 
 
 def mapped_crossings(roads, ways, nodes, node_tags):
@@ -114,4 +142,11 @@ def mapped_crossings(roads, ways, nodes, node_tags):
                 if covered.area>.002:
                     paint.append((owner.key,covered))
                     remaining = remaining.difference(covered)
-        yield Crossing(n,nodes[n],(ax,az),reach,walk,paint,road.kind=="ground")
+        material = _paving(evidence)
+        paving = []
+        if material:
+            for owner,_ in matches:
+                covered = walk.intersection(owner.footprint)
+                if covered.area>.05 and not unpainted_surface(owner.tags):
+                    paving.append((owner.key,covered,material))
+        yield Crossing(n,nodes[n],(ax,az),reach,walk,paint,road.kind=="ground",paving,settled(evidence))
