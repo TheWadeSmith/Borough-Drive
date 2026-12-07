@@ -2936,7 +2936,17 @@ for building_index,(key,t,p) in enumerate(buildings):
         if pitched:
             wing_roof.build(color,roof_tone,group,face,house_wall,finish,
                             wall_layer=wall_layer if continuous_brick else None,metric_wall=wall_field is not None)
-        wing_records.append(dict(areaM2=round(wing.area,1),heightMetres=round(wing_top,2),roof="survey mesh" if pitched else "flat"))
+        windows=0
+        if PLAY.covers(wing.representative_point()):
+            # A wing wall can still face a street along a side the footprint does not front; give it window bays.
+            wing_ring=list(orient(wing,1).exterior.coords)
+            wall_height=(wing_roof.eave if pitched else wing_top)-.3
+            for wa,wb in zip(wing_ring,wing_ring[1:]):
+                if frontages.frontage(wa,wb,check_exposure=bool(custom))[0]:
+                    windows+=upper_bays(wa,wb,.9,wall_height,max(1,round(wall_height/3.4)),bay_width,surface_kind,color,False,group,face,
+                                        persistent_glass=bool(custom),wall_finish=wall_field) or 0
+        wing_records.append(dict(areaM2=round(wing.area,1),heightMetres=round(wing_top,2),roof="survey mesh" if pitched else "flat",
+                                 streetWindows=windows))
     if wing_records:
         record["lidarWings"]=wing_records
     if landmark=="delmonico":delmonico_porch(p,solid,group,face)
