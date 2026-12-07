@@ -35,6 +35,8 @@ MATERIALS = {"red brick": "pressedbrick", "buff brick": "buffbrick", "painted br
              "stucco": "limestucco", "wood siding": "bevelsiding", "vinyl siding": "bevelsiding",
              "concrete": "castconcrete", "metal": "metal", "glass": None}
 BANDS = {"cornice": 1.2, "string course": .63}          # Tallest believable band, metres.
+# Built as geometry (measured_elevation.build); the rest are recorded for later use.
+DRAWN = {"awning", "canopy", "balcony", "pilasters", "columns"}
 RECORDED = {"awning", "balcony", "bay window", "porch", "fire escape", "columns", "pilasters", "sign",
             "mural", "dormer", "chimney", "gable", "cupola", "quoins", "ornament", "canopy", "stoop",
             "window box", "lintels", "keystones", "transom", "railing", "downpipe", "lamp", "date stone"}
@@ -292,6 +294,15 @@ def _wall(parts, answer):
         parts["paint"] = [[round(u + .21, 3), colour] for u in np.arange(0, parts["width"], .42)]
 
 
+def _region_colour(image, box, scale):
+    """The typical colour inside a box of the wall photo, or None for a sliver."""
+    l, r, t, b = _pixels(image, box, scale)
+    if r - l < 2 or b - t < 1:
+        return None
+    region = image[t:b, l:r]
+    return swatch(region, np.ones(region.shape[:2], bool), 65)
+
+
 def _features(parts, answer, image, scale):
     items = answer.get("features")
     if not isinstance(items, list):
@@ -305,20 +316,29 @@ def _features(parts, answer, image, scale):
         box = _metres(item, width, height) if kind else None
         if box is None:
             continue
-        if kind in BANDS:
-            w, h = box[2] - box[0], box[3] - box[1]
-            if w < .56 or not .055 < h < BANDS[kind] or w < 3 * h or any(_overlap(box, t) > .5 for t in taken):
+        w, h = box[2] - box[0], box[3] - box[1]
+        if kind in BANDS or kind == "lintels":
+            # A lintel is a short band over one window; the elevation builds it as a
+            # lintel only where the same detail repeats over several bays of a row.
+            if kind == "lintels":
+                if not (.4 < w < 3.0 and .05 < h < .45 and w > 1.5 * h):
+                    continue
+            elif w < .56 or not .055 < h < BANDS[kind] or w < 3 * h:
                 continue
-            l, r, t, b = _pixels(image, box, scale)
-            if r - l < 2 or b - t < 1:
+            if any(_overlap(box, t) > .5 for t in taken):
                 continue
-            region = image[t:b, l:r]
-            colour = swatch(region, np.ones(region.shape[:2], bool), 65)
+            colour = _region_colour(image, box, scale)
             if colour:
                 added.append([*(round(v, 3) for v in box), colour])
                 taken.append(box)
         elif len(recorded) < MAX_FEATURES:
-            recorded.append(dict(kind=kind, box=[round(v, 3) for v in box]))
+            feature = dict(kind=kind, box=[round(v, 3) for v in box])
+            if kind in DRAWN:
+                colour = _region_colour(image, box, scale)
+                if not colour:
+                    continue
+                feature["colour"] = colour
+            recorded.append(feature)
     if added:
         parts["bands"] = [*bands, *added]
     if recorded:

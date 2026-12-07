@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "version": "1.23.49",
+      "title": "AI-seen awnings, balconies and pilasters",
+      "notes": [
+        "With an AI key set, building fronts now get the awnings, shop canopies, balconies and pilasters the AI saw in the street photo, in the colour of the photo. Awnings keep 2.3 m of headroom over the sidewalk and sit above the windows and doors they shelter; balconies are built only on upper floors; pilasters never cover a window.",
+        "Lintels the AI sees become lintels where the same detail repeats over several windows of a row. Other features the AI records, such as dormers and fire escapes, are still only recorded."
+      ]
+    },
+    {
       "version": "1.23.48",
       "title": "Version notes split",
       "notes": [
