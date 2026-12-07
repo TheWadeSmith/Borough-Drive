@@ -141,6 +141,27 @@ def _box(item, width, height, kinds):
     return box
 
 
+def _covered(box, cover):
+    """Share of box lying inside cover."""
+    area = max(0., min(box[2], cover[2]) - max(box[0], cover[0])) * max(0., min(box[3], cover[3]) - max(box[1], cover[1]))
+    return area / max(1e-9, (box[2] - box[0]) * (box[3] - box[1]))
+
+
+def _not_windows(measured, answer, read, width, height):
+    """Measured windows that are really part of a sign or awning the AI is sure of.
+
+    The photo measurement sometimes reads lettering or a dark sign panel as a row
+    of small windows. Such a window is dropped only if it lies mostly inside the
+    sign and the AI saw no window there."""
+    items = answer.get("features")
+    covers = [_metres(f, width, height) for f in (items[:100] if isinstance(items, list) else [])
+              if _kind(f, {"sign", "awning"})]
+    covers = [c for c in covers if c]
+    seen = [box for item, box, _ in read if item["kind"] == "window"]
+    return [p for p in measured if p["kind"] == "window" and any(_covered(p["box"], c) > .6 for c in covers)
+            and not any(_overlap(p["box"], s) > OVERLAP for s in seen)]
+
+
 def _in_row(box, openings, share=.5):
     """The openings at much the same height as box."""
     return [p for p in openings if min(p["box"][3], box[3]) - max(p["box"][1], box[1])
@@ -318,7 +339,6 @@ def merge(parts, answer, image, ground=True):
     if not isinstance(items, list):
         return 0
     measured = parts.get("openings", [])
-    taken = [p["box"] for p in measured]
     kinds = set(LIMITS) if ground else {"window"}
     if parts.get("shopField") or parts.get("shopFields"):
         kinds.discard("shop_glazing")  # The measured shop front already covers it.
@@ -336,7 +356,9 @@ def merge(parts, answer, image, ground=True):
     for p in measured:
         match = next((d for item, b, d in read if d and item["kind"] == p["kind"] and _overlap(p["box"], b) > .5), None)
         enriched.append(_enrich(p, match) if match else p)
-    measured = enriched
+    false = _not_windows(enriched, answer, read, width, height)
+    measured = [p for p in enriched if not any(p is f for f in false)]
+    taken = [p["box"] for p in measured]
     windows = [p for p in measured if p["kind"] == "window"]
     added = []
     for item, box, details in read:
@@ -367,6 +389,8 @@ def merge(parts, answer, image, ground=True):
     _shared_colours(added, measured)
     parts["openings"] = [*measured, *added]
     parts["aiOpenings"] = len(added)
+    if false:
+        parts["aiRemoved"] = len(false)
     return len(added)
 
 

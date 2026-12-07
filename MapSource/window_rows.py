@@ -209,6 +209,37 @@ def fit(parts,bands,span):
     return result,adjusted
 
 
+def align_rows(parts,span):
+    """One sill, head and width per row, keeping every measured window where it is.
+
+    Paired-photo fronts are measured too exactly for bay fitting to add or move
+    windows, but small differences between sashes of one row still read as noise."""
+    windows=[p for p in parts if p["kind"]=="window"]
+    out=[p for p in parts if p["kind"]!="window"]
+    for row in rows(windows):
+        items=sorted(row["items"],key=lambda p:measurements(p)[0])
+        if len(items)<2:out.extend(items);continue
+        sill=float(np.median([p["box"][1] for p in items]))
+        head=float(np.median([p["box"][3] for p in items]))
+        width=float(np.median([measurements(p)[2] for p in items]))
+        height=head-sill
+        centres=[measurements(p)[0] for p in items]
+        # A picture or oriel window keeps its own width.
+        target=[width if .70*width<measurements(p)[2]<1.40*width else measurements(p)[2] for p in items]
+        def share(i,j):
+            """Room for window i beside neighbour j, keeping a 0.18 m pier; equal windows split it evenly."""
+            return 2*(abs(centres[j]-centres[i])-.18)*target[i]/(target[i]+target[j])
+        for i,(p,x) in enumerate(zip(items,centres)):
+            if not .70*height<measurements(p)[3]<1.40*height:out.append(p);continue  # e.g. a transom light
+            w=target[i]
+            if i>0:w=min(w,share(i,i-1))
+            if i+1<len(items):w=min(w,share(i,i+1))
+            if w<.36:out.append(p);continue
+            w=min(w,2*(min(x,span-x)-.02))
+            out.append(dict(p,box=[round(x-w/2,3),round(sill,3),round(x+w/2,3),round(head,3)]))
+    return out
+
+
 def fit_frontage(parts,bands,finishes,span):
     """Keep distinct attached properties independent when a survey has a shared outline."""
     cuts=[0.]

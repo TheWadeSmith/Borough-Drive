@@ -138,6 +138,7 @@ def layout(items,edge,base):
                 if 0<=region[0]-l<=.88:region[0]=l
                 if 0<=r-region[1]<=.88:region[1]=r
         finishes=[v[:3] for v in regions]
+        kept=window_rows.align_rows(kept,width)
         for part in kept:part["unitBounds"]=[0.,width]
         return dict(parts=kept,paint=finishes,bands=bands,coverage=coverage,storeys=storeys,
                     rowFit=2,pairedGeometry=True,shopFields=shop_fields,
@@ -226,7 +227,9 @@ def build(edge,profile,height,material,color,entrances,group,face):
         parts=[p for p in parts if not overlap(p["box"],bounds)]
         parts.append(dict(kind="door",box=bounds,trim=[140,133,117],tone=[68,66,60],rise=0,barsX=[],barsY=[],shutters=False))
     paired=data.get("pairedGeometry",False)
-    if not paired:window_rows.consistent_sashes(parts,data["paint"],span)
+    # Every row shares one window design, also on paired-photo fronts: the
+    # measured size and position stay, small per-sash differences do not.
+    window_rows.consistent_sashes(parts,data["paint"],span)
     # A hidden storey inherits the surveyed bay axes in its own frontage.
     units={}
     for part in parts:
