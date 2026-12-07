@@ -1181,7 +1181,7 @@ from shop_sign_parts import mount as mount_sign
 blade_faces=[]
 places,shop_signs,print_context=collect(ROOT,RES,PLAY,buildings,road_query,node_tags,nodes,ways,all_polys,ground,source,arcade_plans)
 from lidar_roofs import RoofSurface,SurveyRoof,part_height
-from lidar_steps import split as split_lidar_steps,keeps_front as steps_keep_front
+from lidar_steps import split as split_lidar_steps,facade_block as steps_facade_block
 roof_samples=RoofSurface(source/"roof-surface.tif",ORIGIN,SCALE) if (left_hand or custom) else None
 evidence_path=source/"building-evidence.json"
 building_evidence=json.loads(evidence_path.read_text(encoding="utf8")) if evidence_path.exists() else {}
@@ -1855,16 +1855,19 @@ for building_index,(key,t,p) in enumerate(buildings):
     if partial_house_roof and assessor_eave is None:
         recorded_rise=number(t.get("roof:height"),number(t.get("roof:levels"),0)*2.65)
         if recorded_rise>0:wall_top=max(.85,base-recorded_rise)
-    # A tall street block with a lower rear wing: keep the block, with its fronts,
-    # at the block's own height and build each wing at its measured height.
-    lidar_wings=[]
+    # A block whose LiDAR roof steps between levels: build each part at its measured
+    # height, with the street facade on the part that holds the frontage.
+    lidar_wings=[];flat_block=False
     if (custom and lidar is not None and samples is not None and not contained and not landmark and not small_house
             and not t.get("roof:shape") and not t.get("height") and not reference_models.get(key) and key not in arcade_plans):
         steps=None if SurveyRoof(p,samples,base).valid else split_lidar_steps(p,samples)   # A valid survey mesh already follows it.
-        if steps and steps_keep_front(p,steps["high"],frontages.frontage):
-            p=steps["high"];lidar_wings=steps["lows"]
+        front=steps_facade_block(p,steps,frontages.frontage) if steps else None
+        if front is not None:
+            # The block on the street keeps the facade; the others are wings, lower or taller.
+            p,tall,sloped=steps[front];lidar_wings=[block for k,block in enumerate(steps) if k!=front]
+            flat_block=not sloped   # Rough returns would crumple a survey drape.
             samples=roof_samples.samples(p,roof_datum,None,ortho=ground_photo)
-            tall=base=wall_top=lidar=steps["highHeight"]
+            base=wall_top=lidar=tall
     sampled=None
     house_roof=None
     # A mapped roof:shape often describes only the dominant roof. Where a
@@ -1895,11 +1898,11 @@ for building_index,(key,t,p) in enumerate(buildings):
                     wall_top=min(part.height(x,z) for part in model.parts for x,z in part.polygon.exterior.coords)
     # An uncorroborated compact roof can retain a stable shell or regional
     # roof form; interpolating every return often turns vegetation into facets.
-    if not conservative_house_roof and not house_roof and samples is not None and not contained and (not t.get("roof:shape") or small_house and not original_roof) and landmark in ("","pavilion"):
+    if not conservative_house_roof and not house_roof and not flat_block and samples is not None and not contained and (not t.get("roof:shape") or small_house and not original_roof) and landmark in ("","pavilion"):
         candidate=SurveyRoof(p,samples,base)
         if candidate.valid:
             sampled=candidate;wall_top=sampled.eave
-    if not (photo_fuel_roof or conservative_house_roof or partial_house_roof or sampled or house_roof) and roof_samples and roof_image and surveyed and surveyed<=24 and not contained and not original_roof and not landmark:
+    if not (photo_fuel_roof or conservative_house_roof or partial_house_roof or sampled or house_roof or flat_block) and roof_samples and roof_image and surveyed and surveyed<=24 and not contained and not original_roof and not landmark:
         # Municipal heights generally describe the peak. Recover sloping fronts and
         # lower rear wings with the aerially clear returns below the peak-height band.
         broad=roof_samples.samples(p,measured_base+ground.datum,surveyed,house=True)
@@ -2922,11 +2925,30 @@ for building_index,(key,t,p) in enumerate(buildings):
         solid("Buildings",p,.1,wall_top,color,0 if regional_field else surface_kind,roof_tone,
               facade=(edges,retail,floors,bay_width,landmark),roof_mode=finish,wall_layer=wall_layer if regional_field else None,
               recess_edges=cafe_fronts,shop_recesses=shop_grades,wall_remainders=authored_frontages)
-    for wing,wing_top in lidar_wings:
-        solid("Buildings",wing,.1,wing_top,color,0 if regional_field else surface_kind,roof_tone,roof_mode=finish,
-              wall_layer=wall_layer if regional_field else None)
-    if lidar_wings:
-        record["lidarWings"]=[dict(areaM2=round(w.area,1),heightMetres=round(h,2)) for w,h in lidar_wings]
+    wing_records=[]
+    for wing,wing_top,sloped in lidar_wings:
+        # A wing whose returns slope is draped with them, as a whole surveyed roof is.
+        wing_points=roof_samples.samples(wing,roof_datum,None,ortho=ground_photo) if sloped else None
+        wing_roof=SurveyRoof(wing,wing_points,wing_top) if wing_points is not None else None
+        pitched=bool(wing_roof and wing_roof.valid)
+        solid("Buildings",wing,.1,wing_roof.eave if pitched else wing_top,color,0 if regional_field else surface_kind,
+              roof_tone,roof_mode=finish,wall_layer=wall_layer if regional_field else None)
+        if pitched:
+            wing_roof.build(color,roof_tone,group,face,house_wall,finish,
+                            wall_layer=wall_layer if continuous_brick else None,metric_wall=wall_field is not None)
+        windows=0
+        if PLAY.covers(wing.representative_point()):
+            # Street walls of a wing get window bays; the facade block keeps the storefronts.
+            wing_ring=list(orient(wing,1).exterior.coords)
+            wall_height=(wing_roof.eave if pitched else wing_top)-.3
+            for wa,wb in zip(wing_ring,wing_ring[1:]):
+                if frontages.frontage(wa,wb,check_exposure=bool(custom))[0]:
+                    windows+=upper_bays(wa,wb,.9,wall_height,max(1,round(wall_height/3.4)),bay_width,surface_kind,color,False,group,face,
+                                        persistent_glass=bool(custom),wall_finish=wall_field) or 0
+        wing_records.append(dict(areaM2=round(wing.area,1),heightMetres=round(wing_top,2),roof="survey mesh" if pitched else "flat",
+                                 streetWindows=windows))
+    if wing_records:
+        record["lidarWings"]=wing_records
     if landmark=="delmonico":delmonico_porch(p,solid,group,face)
     if custom_house:
         # GSA records a rusticated base and three stories of engaged granite
