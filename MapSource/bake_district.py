@@ -1181,6 +1181,7 @@ from shop_sign_parts import mount as mount_sign
 blade_faces=[]
 places,shop_signs,print_context=collect(ROOT,RES,PLAY,buildings,road_query,node_tags,nodes,ways,all_polys,ground,source,arcade_plans)
 from lidar_roofs import RoofSurface,SurveyRoof,part_height
+from lidar_steps import split as split_lidar_steps,keeps_front as steps_keep_front
 roof_samples=RoofSurface(source/"roof-surface.tif",ORIGIN,SCALE) if (left_hand or custom) else None
 evidence_path=source/"building-evidence.json"
 building_evidence=json.loads(evidence_path.read_text(encoding="utf8")) if evidence_path.exists() else {}
@@ -1854,6 +1855,16 @@ for building_index,(key,t,p) in enumerate(buildings):
     if partial_house_roof and assessor_eave is None:
         recorded_rise=number(t.get("roof:height"),number(t.get("roof:levels"),0)*2.65)
         if recorded_rise>0:wall_top=max(.85,base-recorded_rise)
+    # A tall street block with a lower rear wing: keep the block, with its fronts,
+    # at the block's own height and build each wing at its measured height.
+    lidar_wings=[]
+    if (custom and lidar is not None and samples is not None and not contained and not landmark and not small_house
+            and not t.get("roof:shape") and not t.get("height") and not reference_models.get(key) and key not in arcade_plans):
+        steps=None if SurveyRoof(p,samples,base).valid else split_lidar_steps(p,samples)   # A valid survey mesh already follows it.
+        if steps and steps_keep_front(p,steps["high"],frontages.frontage):
+            p=steps["high"];lidar_wings=steps["lows"]
+            samples=roof_samples.samples(p,roof_datum,None,ortho=ground_photo)
+            tall=base=wall_top=lidar=steps["highHeight"]
     sampled=None
     house_roof=None
     # A mapped roof:shape often describes only the dominant roof. Where a
@@ -2911,6 +2922,11 @@ for building_index,(key,t,p) in enumerate(buildings):
         solid("Buildings",p,.1,wall_top,color,0 if regional_field else surface_kind,roof_tone,
               facade=(edges,retail,floors,bay_width,landmark),roof_mode=finish,wall_layer=wall_layer if regional_field else None,
               recess_edges=cafe_fronts,shop_recesses=shop_grades,wall_remainders=authored_frontages)
+    for wing,wing_top in lidar_wings:
+        solid("Buildings",wing,.1,wing_top,color,0 if regional_field else surface_kind,roof_tone,roof_mode=finish,
+              wall_layer=wall_layer if regional_field else None)
+    if lidar_wings:
+        record["lidarWings"]=[dict(areaM2=round(w.area,1),heightMetres=round(h,2)) for w,h in lidar_wings]
     if landmark=="delmonico":delmonico_porch(p,solid,group,face)
     if custom_house:
         # GSA records a rusticated base and three stories of engaged granite
