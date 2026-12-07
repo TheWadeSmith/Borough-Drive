@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "version": "1.23.51",
+      "title": "Building heights and stepped roofs from LiDAR",
+      "notes": [
+        "Create Area now trusts the laser survey on more buildings. Spots the survey missed no longer count against a roof, so downtown buildings that were built from a 5 to 8 m estimate now stand at their measured 13 to 16 m.",
+        "Blocks with a tall street front and lower rear wings now step down to each wing's measured height, with a straight wall at each step. The street front keeps all its detail. Pitched and uneven roofs stay as before."
+      ]
+    },
+    {
       "version": "1.23.50",
       "title": "Street objects from Mapillary and crosswalks from aerial photos",
       "notes": [
