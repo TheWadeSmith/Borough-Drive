@@ -2176,6 +2176,7 @@ for building_index,(key,t,p) in enumerate(buildings):
             prior["sourceWall"][2]+=delta
             if "base" in prior.get("parts",{}):prior["parts"]["base"]+=delta
             photos.rows.append(({},identity,prior))
+    photos.finish_ai_fronts()
     observations=[row[2] for row in photos.rows[observation_start:]]
     cached=previous_models.get(key,[])
     layouts=({(tuple(d["edge"][0]),tuple(d["edge"][1])):d["profile"] for d in cached}

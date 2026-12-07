@@ -21,6 +21,7 @@ Settings (environment, passed through from the player's Windows user settings):
 Answers are cached by endpoint, model, task, prompt, options and image, so rebuilding
 an area asks nothing again. The key is only ever sent in the Authorization header.
 """
+import atexit
 import base64
 import hashlib
 import io
@@ -139,6 +140,7 @@ class VisionAI:
         self.failures = {}
         self.in_a_row = 0
         self.problem = None
+        self.pool = None
         self.cache = None
         self.key = ""
         self.local = False
@@ -316,6 +318,17 @@ class VisionAI:
             self._save(key, task, answer)
             return answer
         return None
+
+    def submit(self, task, version, prompt, image, **options):
+        """Start ask() in the background and return its Future, or None when AI is off."""
+        if not self.enabled:
+            return None
+        with self.lock:
+            if self.pool is None:
+                self.pool = ThreadPoolExecutor(self.concurrency, thread_name_prefix="ai-vision")
+                # A failed or cancelled build must not wait for, or pay for, queued requests.
+                atexit.register(self.pool.shutdown, wait=False, cancel_futures=True)
+        return self.pool.submit(self.ask, task, version, prompt, image, **options)
 
     def ask_many(self, task, version, prompt, images, **options):
         """Ask the same question about many images at once, answers in input order."""

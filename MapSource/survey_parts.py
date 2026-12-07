@@ -375,6 +375,7 @@ def survey(view,peer,edge,bottom,top,block_view=None,mask_rectified=False,extra_
                         result["openings"].append(door)
         if top-bottom>14:result["storeys"]=commercial(im,other,scale,floor,bottom)
         result.update(start=(a+axis*left).tolist(),width=width,base=floor,height=height)
+        result["_wallImage"]=im  # For ai_fronts; FacadePhotos removes it before saving.
         return result
     return {}
 

@@ -488,6 +488,7 @@ def wall_pixels(a,b,camera,cam,image_width):
 class FacadePhotos:
     def __init__(self,buildings,origin,scale,ground,bounds,quick=False,*,survey_detail=False):
         self.quick=quick
+        self.ai_fronts=[]
         online=bool(bounds) and os.environ.get("BOROUGH_PHOTO_SOURCES")!="local"
         self.survey_detail=survey_detail and online
         self.discovery_network=PhotoNetwork(14 if quick else 24,14. if quick else 22.) if online else None
@@ -738,7 +739,7 @@ class FacadePhotos:
                             along=(sign["x"]-part["x"])*(-part["nz"])+(sign["z"]-part["z"])*part["nx"]
                             return (abs(along)<(sign["w"]+part["w"])*.5+.12 and
                                     abs(sign["y"]-part["y"])<(sign.get("h",.8)+part["h"])*.5+.12)
-                        if any(overlaps(sign) for sign in protected):self.rows.pop()
+                        if any(overlaps(sign) for sign in protected):self.drop_front(self.rows.pop()[2])
                         else:pages.append(result[1])
         return pages
 
@@ -770,6 +771,7 @@ class FacadePhotos:
                                             blockers=frontages.solids,excluded_eyes=primaries)
                             if found:
                                 _,_,info=self.rows.pop()
+                                self.finish_ai_fronts()  # on_edge copies the openings below.
                                 if info.get("parts",{}).get("openings"):
                                     observations.append(info)
                                     index=next(i for i,c in enumerate(self.photos) if c["page"]==info["page"])
@@ -916,7 +918,7 @@ class FacadePhotos:
                     confidence="multi-view image agreement on the mapped wall; dimensions and colour estimated")
                 if model["planeFit"]:
                     info["cameraPlaneOffsetMetres"],info["triangulatedTracks"]=model["planeFit"]
-                self.rows.append(({},building,info))
+                self.rows.append(({},building,info));self.read_front(info,base)
                 if any("local" not in photo for photo in (cam,*model["sources"])):
                     self.online_matches+=1
                 return (tuple(a),tuple(b)),cam["page"]
@@ -946,7 +948,7 @@ class FacadePhotos:
             if cam["fov"]!=360:
                 mask_view=WallView(self.blocked(idx),cam,view.eye,view.a,view.a+view.span,view.base,h)
             info["parts"]=survey(view,model["peer"],full_edge,base+(lo if roof_top else .16),base+full_height,mask_view)
-            self.rows.append((sign,building,info))
+            self.rows.append((sign,building,info));self.read_front(info,base)
             if any("local" not in photo for photo in (cam,*model["sources"])):
                 self.online_matches+=1
             if bounded:
@@ -954,7 +956,33 @@ class FacadePhotos:
                 if self.matches==1:self.survey_progress()
             return (tuple(a),tuple(b)),cam["page"]
 
+    def read_front(self,info,ground):
+        """Show an accepted wall photo to the player's AI, if they set one up."""
+        parts=info.get("parts") or {}
+        image=parts.pop("_wallImage",None)
+        if image is None:return
+        from ai_fronts import submit
+        street_level=parts.get("base",ground)-ground<.6
+        job=submit(image,parts,street_level)
+        if job is not None:self.ai_fronts.append((parts,image,job,street_level))
+
+    def drop_front(self,info):
+        """Cancel the AI reading of a row that was taken back."""
+        parts=info.get("parts")
+        for entry in [e for e in self.ai_fronts if e[0] is parts]:
+            entry[2].cancel();self.ai_fronts.remove(entry)
+
+    def finish_ai_fronts(self):
+        """Add the AI's openings to the walls surveyed so far, waiting for answers in flight."""
+        from ai_fronts import merge
+        pending,self.ai_fronts=self.ai_fronts,[]
+        for parts,image,job,street_level in pending:
+            try:merge(parts,job.result(),image,street_level)
+            except Exception as error:  # An AI reading is optional; the measured wall stands.
+                activity(f"AI facade reading skipped for one wall: {type(error).__name__}")
+
     def save(self,source,facades):
+        self.finish_ai_fronts()
         report=dict(providers=self.status,referenceSections=len(self.rows),reconstructedFacades=facades,
                     adaptation="Camera references for modeled elevations. The renderer uses game materials.",
                     photos=[dict(building=b,licenseURL=LICENSES.get(c["license"],""),**c) for _,b,c in self.rows])

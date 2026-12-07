@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "version": "1.23.45",
+      "title": "Optional AI reading of building fronts",
+      "notes": [
+        "Create Area can show each straightened street photo of a building front to a vision AI using your own API key. It adds the windows, doors and shop windows that trees, vans or poor light hid from the photo measurement. Measured openings always take priority.",
+        "Set BOROUGH_AI_API_KEY as a Windows user environment variable to turn it on; DeepSeek is used by default. Without a key, builds are unchanged. Answers are saved, so rebuilding an area asks again for nothing, and each build stops at 4,000 requests."
+      ]
+    },
+    {
       "version": "1.23.44",
       "title": "Quieter Create Area worker log",
       "notes": [
