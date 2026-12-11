@@ -242,6 +242,63 @@ class HouseRoof:
         return max((section.height(x,y) for section in self.parts
                    for facet in section.facets() for x,y in facet.exterior.coords),default=None)
 
+    def fitted_plateaus(self,samples):
+        """Retain level roof projections with contiguous, independently supported returns."""
+        # The survey reader supplies raster centres. Do not infer connectivity
+        # from unordered scattered observations or coarse survey grids.
+        steps=[np.diff(np.unique(samples[:,i])) for i in (0,1)]
+        if not all(len(s) for s in steps):return
+        pitch=np.array([s.min() for s in steps])
+        if np.any(pitch<.35) or np.any(pitch>1.25):return
+        cells=(samples[:,:2]-samples[:,:2].min(axis=0))/pitch
+        if np.max(abs(cells-cells.round()))>.001:return
+        cells=cells.round().astype(int)
+        holdout=(cells[:,0]%2==0)&(cells[:,1]%2==0)
+        dx=samples[:,0]-self.cx;dz=samples[:,1]-self.cz
+        x=dx*self.u+dz*self.v;y=-dx*self.v+dz*self.u;obs=samples[:,2]
+        result=[]
+        for section in self.parts:
+            if section.form not in ("gable","hip","shed") or section.polygon.area<30:
+                result.append(section);continue
+            surface=(x[:,None]*section.planes[:,0]+y[:,None]*section.planes[:,1]+section.planes[:,2]).min(axis=1)
+            inside=shapely.intersects_xy(section.polygon,x,y)
+            raised=inside & ~holdout & (obs-surface>.35) & (obs-surface<3.)
+            available={tuple(cells[i]):i for i in np.flatnonzero(raised)}
+            remainder=section.polygon
+            while available:
+                cell,i=available.popitem()
+                pending=[(cell,i)];cluster=[i]
+                while pending:
+                    (u,v),j=pending.pop()
+                    for adjacent in ((u-1,v),(u+1,v),(u,v-1),(u,v+1)):
+                        k=available.get(adjacent)
+                        if k is not None and abs(obs[j]-obs[k])<.28:
+                            del available[adjacent]
+                            cluster.append(k);pending.append((adjacent,k))
+                if len(cluster)<8:continue
+                h=float(np.median(obs[cluster]))
+                if np.percentile(abs(obs[cluster]-h),90)>.28:continue
+                pad=.5*min(pitch)
+                extent=box(x[cluster].min()-pad,y[cluster].min()-pad,x[cluster].max()+pad,y[cluster].max()+pad)
+                patch=remainder.intersection(extent)
+                if patch.geom_type!="Polygon" or not 3.<=patch.area<=min(45.,section.polygon.area*.45):continue
+                within=shapely.intersects_xy(patch,x,y)
+                check=within & holdout
+                if check.sum()<3 or (within.sum()*pitch.prod()<patch.area*.72):continue
+                error=abs(obs[within]-h)
+                if np.percentile(error,80)>.32 or np.median(abs(obs[check]-surface[check])-abs(obs[check]-h))<.35:continue
+                # A projection replaces one slope. A patch spanning a ridge
+                # could otherwise erase a taller crest between its corners.
+                corners=np.array(patch.exterior.coords)
+                heights=corners @ section.planes[:,:2].T+section.planes[:,2]
+                active=heights.argmin(axis=1)
+                if not np.all(active==active[0]) or heights.min(axis=1).max()>h:continue
+                result.append(Section(patch,"flat inset",np.array([[0.,0.,h]]),float(error.mean()),int(within.sum())))
+                remainder=remainder.difference(patch)
+            result.extend(Section(piece,section.form,section.planes.copy(),section.error,section.count)
+                          for piece in polygon_parts(remainder))
+        self.parts=result
+
     def resolve_ridge(self,mapped,surveyed,corroborated):
         """Fit a roof inside an explicit envelope or retain corroborated measured planes."""
         ridge=self.ridge()
@@ -297,16 +354,19 @@ class HouseRoof:
                 if located:doors[key]=located
         return result,doors
 
-    def build(self,wall,roof,wall_mode,group,face,roof_image=None,roof_mode=27,wall_layer=None):
+    def build(self,wall,roof,wall_mode,group,face,roof_image=None,roof_mode=27,wall_layer=None,
+              *,shell_top=None,metric_wall=False):
         center=(self.cx,self.cz)
         roof_mesh=group("Surveyed roof planes",center,True)
-        shell=group(wall_layer or "Buildings",center,True)
+        shell=(roof_mesh if shell_top is not None and not wall_layer else group(wall_layer or "Buildings",center,True))
         if wall_layer:wall_mode=0
         if wall_layer in BRICK_LAYERS:wall=(255,255,255)
-        trim=group("Residential joinery",center,False)
-        self.build_walls(None,shell,wall,wall_mode,face,trim,roof,roof_mode,shared_brick=wall_layer in BRICK_LAYERS)
+        trim=group("Residential joinery",center,False) if shell_top is None else None
+        metric=metric_wall or wall_layer in BRICK_LAYERS
+        self.build_walls(None,shell,wall,wall_mode,face,trim,roof,roof_mode,shared_brick=metric,
+                         bottom=.10 if shell_top is None else shell_top)
         for section in self.parts:
-            self.build_walls(section,shell,wall,wall_mode,face,shared_brick=wall_layer in BRICK_LAYERS)
+            self.build_walls(section,shell,wall,wall_mode,face,shared_brick=metric)
             for piece in section.facets():
                 def roof_triangle(coords):
                     if roof_image:
@@ -318,11 +378,15 @@ class HouseRoof:
                             roof_triangle([a,mid,c]);roof_triangle([mid,b,c]);return
                     xyz=[(*self.world(x,y),section.height(x,y)) for x,y in coords]
                     colors=[roof_image.pixel(x,z,roof) for x,z,_ in xyz] if roof_image else None
-                    face(roof_mesh,[(x,h,z) for x,z,h in xyz],coords,roof,roof_mode,[0,1,2],colors)
+                    vertices=[(x,h,z) for x,z,h in xyz]
+                    if shell_top is not None:
+                        face(roof_mesh,vertices,[(x,z) for x,_,z in vertices],roof,roof_mode,[0,1,2])
+                    else:
+                        face(roof_mesh,vertices,coords,roof,roof_mode,[0,1,2],colors)
                 for tri in shapely.constrained_delaunay_triangles(piece).geoms:
                     roof_triangle(list(orient(tri,sign=-1.).exterior.coords)[:3])
 
-    def build_walls(self,section,shell,wall,mode,face,trim=None,roof=None,roof_mode=27,*,shared_brick=False):
+    def build_walls(self,section,shell,wall,mode,face,trim=None,roof=None,roof_mode=27,*,shared_brick=False,bottom=.10):
         # Trace each surveyed edge directly. Intersecting two separately clipped
         # copies of a nearly parallel edge can drop its wall on rotated footprints.
         exterior=section is None
@@ -370,14 +434,14 @@ class HouseRoof:
                         if hi-lo<.00001:continue
                         left,right=at(lo),at(hi)
                         h1,h2=owner.height(*left),owner.height(*right)
-                        f1=neighbour.height(*left) if neighbour else .10
-                        f2=neighbour.height(*right) if neighbour else .10
+                        f1=neighbour.height(*left) if neighbour else bottom
+                        f2=neighbour.height(*right) if neighbour else bottom
                         if (h1-f1)+(h2-f2)<=.00001:continue
                         ax,az=self.world(*left);bx,bz=self.world(*right)
                         vertices=[(ax,f1,az),(ax,h1,az),(bx,h2,bz),(bx,f2,bz)]
                         uv=wall_uv(vertices,(self.world(*a),self.world(*b))) if shared_brick else [(lo,f1),(lo,h1),(hi,h2),(hi,f2)]
                         face(shell,vertices,uv,wall,mode,[0,1,2,0,2,3])
-                        if exterior:
+                        if trim is not None:
                             # The roof edge and its fascia follow the measured
                             # slope, including the rakes around a front gable.
                             ox=(dz*self.u+dx*self.v)*.17;oz=(dz*self.v-dx*self.u)*.17

@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.52",
+      "title": "Building heights and stepped roofs from LiDAR",
+      "notes": [
+        "Create Area now trusts the laser survey on more buildings. Spots the survey missed no longer count against a roof, so downtown buildings that were built from a 5 to 8 m estimate now stand at their measured 13 to 16 m.",
+        "Buildings with measured height steps can have a tall front, a lower wing or a tower. Create Area checks that the split preserves mapped entrances and street frontages.",
+        "Surveyed pitched roofs can now form continuous slopes, ridges and raised sections. The wall beneath each slope meets the roof, and windows follow the height available on the street side."
+      ]
+    },
+    {
       "version": "1.23.51",
       "title": "Land cover, elevation and climate in Create Area",
       "notes": [

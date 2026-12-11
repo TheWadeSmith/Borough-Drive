@@ -6,9 +6,11 @@ from urllib.request import Request,urlopen
 
 import numpy as np
 from PIL import Image
-from shapely import contains_xy
-from shapely.geometry import MultiPoint
+from shapely import contains_xy, dwithin, get_coordinates, intersects_xy, points
+from shapely.geometry import LineString, MultiPoint
 from shapely.ops import triangulate
+from lidar_steps import MAX_UNSUPPORTED_SHARE, supported_cells
+from residential_roofs import HouseRoof
 from wall_surfaces import BRICK_LAYERS, wall_uv
 
 SERVICE="https://environment.data.gov.uk/spatialdata/lidar-composite-digital-surface-model-last-return-dsm-1m/wcs"
@@ -95,7 +97,15 @@ class RoofSurface:
             # Filter trees and ground using the independently surveyed roof height.
             good &= (values>=known_height-min(5.,known_height*.47)-.6)&(values<=known_height+1.25)
             if good.any() and abs(np.percentile(values[good],90)-known_height)>2.1:return None
-        if good.sum()<4 or good.sum()<len(values)*.75:return None
+        # Cells the survey never hit say nothing about the roof; trees and ground do.
+        observed=np.isfinite(values)&(self.data[rows[rr],cols[cc]]>-9998)
+        if good.sum()<4 or good.sum()<observed.sum()*.75 or observed.sum()<len(values)*.45:return None
+        if good.sum()<len(values)*.75:
+            # The relaxed count is for scattered holes, not a missing half of the building.
+            hits=np.zeros(mask.shape,dtype=bool)
+            hits[rr[good],cc[good]]=True
+            near=supported_cells(hits,math.ceil(2.25/self.dz),math.ceil(2.25/self.dx))
+            if np.count_nonzero(mask & ~near) > MAX_UNSUPPORTED_SHARE * len(values):return None
         x=self.x+(cols[cc[good]]+.5)*self.dx
         z=self.z-(rows[rr[good]]+.5)*self.dz
         return np.column_stack((x,z,values[good]))
@@ -131,14 +141,79 @@ def part_height(tags,poly,number,surface,datum,ortho,parent_top):
     return bottom,level_based_top(tags,number),"mapped storeys; height inferred"
 
 
+def fitted_survey_roof(poly,samples,top,low,high,estimate_peak):
+    """Recover coherent planes only where the measured returns support every facet."""
+    if poly.area>=430 or poly.interiors or not 45<=len(samples)<=800:return None
+    # The stock drape clips at the central height band. Do not let a handful
+    # of ground or chimney returns determine the slope of a complete section.
+    usable=samples[(samples[:,2]>=low-1.) & (samples[:,2]<=high+1.25)]
+    if len(usable)<max(45,.90*len(samples)):return None
+    # A clear aerial patch at one end cannot establish a ridge through the
+    # other end. Check interior coverage on a metre lattice before fitting.
+    interior=poly.buffer(-1.)
+    if interior.is_empty:return None
+    x0,y0,x1,y1=interior.bounds
+    if max(x1-x0,y1-y0)>75:return None
+    xs,ys=np.meshgrid(np.arange(x0+.5,x1,1.),np.arange(y0+.5,y1,1.))
+    inside=contains_xy(interior,xs,ys)
+    if not inside.any():return None
+    probes=points(xs[inside],ys[inside])
+    if np.count_nonzero(~dwithin(probes,MultiPoint(usable[:,:2]),2.75))>len(probes)*.02:return None
+    model=HouseRoof(poly,usable,conservative=True)
+    if not model.parts or model.error>.65:return None
+    dx=samples[:,0]-model.cx;dz=samples[:,1]-model.cz
+    x=dx*model.u+dz*model.v;y=-dx*model.v+dz*model.u
+    pitched=0.
+    for section in model.parts:
+        for facet in section.facets():
+            inside=intersects_xy(facet,x,y)
+            if inside.sum()<6:return None
+            xy=np.column_stack((x[inside],y[inside]))
+            observed=samples[inside,2]
+            heights=(xy @ section.planes[:,:2].T+section.planes[:,2]).min(axis=1)
+            agreement=abs(heights-observed)<1.2
+            if (agreement.sum()<max(6,len(xy)*.65) or
+                    MultiPoint(xy[agreement]).convex_hull.area<.22*facet.area):return None
+            if np.ptp(heights)>.8:pitched+=facet.area
+    if pitched<poly.area*.35:return None
+    model.fitted_plateaus(samples)
+    ridge=model.ridge()
+    if ridge is None or abs(ridge-high)>1.25:return None
+    floor=min(s.height(x,y) for s in model.parts for x,y in s.polygon.exterior.coords)
+    # P85 is a fallback estimate, not an observed crest. Keep the fitted
+    # elevation when the high returns corroborate it. Explicit heights, known
+    # municipal envelopes and accepted stepped parts retain their exact top.
+    peak=top
+    if estimate_peak:
+        if abs(np.percentile(usable[:,2],98)-ridge)>.65 or np.count_nonzero(abs(usable[:,2]-ridge)<.4)<3:return None
+        peak=ridge
+    offset=peak-ridge
+    # The roof skin and opaque shell cap must both use the level building
+    # datum (the face writer blends to terrain below 2.82 metres).
+    shell_top=floor+offset-.05
+    if shell_top<2.82 or abs(offset)>1.25:return None
+    for section in model.parts:section.planes[:,2]+=offset
+    # Report the surfaces that will actually be emitted, including inserted
+    # plateaus and any translation to a recorded peak, against the returns.
+    errors=np.array([abs(model.local_height(a,b)-h) for a,b,h in zip(x,y,samples[:,2])])
+    model.error=float(np.mean(errors))
+    return model,shell_top,peak
+
+
 class SurveyRoof:
     """A footprint-clipped, low-pass surface. Boundary vertices use in-footprint returns only."""
-    def __init__(self,poly,samples,top):
+    def __init__(self,poly,samples,top,*,estimate_peak=False):
         self.poly=poly
         low,high=np.percentile(samples[:,2],[12,88])
         self.valid=(high-low>=1.4 and high-low<min(16,top*.48) and
                     abs(high-top)<max(3.5,top*.16) and len(samples)>=16)
         if not self.valid:return
+        fitted=fitted_survey_roof(poly,samples,top,low,high,estimate_peak)
+        self.fitted=None
+        self.cache={}
+        if fitted:
+            self.fitted,self.eave,self.peak=fitted
+            return
         # Aggregate on a metric lattice. Median bins reject isolated chimneys,
         # birds, and single pixels from an adjoining higher facade.
         bins={}
@@ -154,13 +229,17 @@ class SurveyRoof:
         if not self.valid:return
         self.cloud=np.array(centers)
         self.eave=float(top-(high-low))
-        self.cache={}
         self.compact=poly.area<430
         self.range=(float(np.percentile(samples[:,2],4)-high+top)-.35,float(top))
 
     def height_at(self,p):
         p=tuple(p)
         if p not in self.cache:
+            if self.fitted:
+                m=self.fitted
+                x,z=p[0]-m.cx,p[1]-m.cz
+                self.cache[p]=m.local_height(x*m.u+z*m.v,-x*m.v+z*m.u)
+                return self.cache[p]
             d=np.sum((self.cloud[:,:2]-p)**2,axis=1)
             k=min(3,len(d))
             near=np.argpartition(d,k-1)[:k]
@@ -179,6 +258,14 @@ class SurveyRoof:
         return self.cache[p]
 
     def frontage_height(self,edge):
+        if self.fitted:
+            m=self.fitted
+            line=LineString([((x-m.cx)*m.u+(z-m.cz)*m.v,-(x-m.cx)*m.v+(z-m.cz)*m.u) for x,z in edge])
+            # Each section is a minimum of planes, so its lowest wall height
+            # falls at a segment endpoint, including either side of a step.
+            heights=[s.height(x,y) for s in m.parts
+                     for x,y in get_coordinates(line.intersection(s.polygon.buffer(1e-7)))]
+            if heights:return min(heights)
         # Match the boundary vertices used to build the roof skirt below.
         a,b=edge
         n=max(1,math.ceil(math.dist(a,b)/4.5))
@@ -186,6 +273,10 @@ class SurveyRoof:
         return max(self.eave,min(heights))
 
     def build(self,wall,roof,group,face,wall_mode=0,roof_mode=0,*,wall_layer=None,metric_wall=False):
+        if self.fitted:
+            self.fitted.build(wall,roof,wall_mode,group,face,roof_mode=roof_mode,wall_layer=wall_layer,
+                              shell_top=self.eave,metric_wall=metric_wall)
+            return
         import shapely
         poly=self.poly
         ring_points=[p for ring in (poly.exterior,*poly.interiors) for p in ring.segmentize(4.5).coords]
