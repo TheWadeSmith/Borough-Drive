@@ -9,6 +9,7 @@ from PIL import Image
 from shapely import contains_xy
 from shapely.geometry import MultiPoint
 from shapely.ops import triangulate
+from lidar_steps import MAX_UNSUPPORTED_SHARE, supported_cells
 from wall_surfaces import BRICK_LAYERS, wall_uv
 
 SERVICE="https://environment.data.gov.uk/spatialdata/lidar-composite-digital-surface-model-last-return-dsm-1m/wcs"
@@ -98,6 +99,12 @@ class RoofSurface:
         # Cells the survey never hit say nothing about the roof; trees and ground do.
         observed=np.isfinite(values)&(self.data[rows[rr],cols[cc]]>-9998)
         if good.sum()<4 or good.sum()<observed.sum()*.75 or observed.sum()<len(values)*.45:return None
+        if good.sum()<len(values)*.75:
+            # The relaxed count is for scattered holes, not a missing half of the building.
+            hits=np.zeros(mask.shape,dtype=bool)
+            hits[rr[good],cc[good]]=True
+            near=supported_cells(hits,math.ceil(2.25/self.dz),math.ceil(2.25/self.dx))
+            if np.count_nonzero(mask & ~near) > MAX_UNSUPPORTED_SHARE * len(values):return None
         x=self.x+(cols[cc[good]]+.5)*self.dx
         z=self.z-(rows[rr[good]]+.5)*self.dz
         return np.column_stack((x,z,values[good]))

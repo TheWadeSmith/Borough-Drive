@@ -1860,8 +1860,12 @@ for building_index,(key,t,p) in enumerate(buildings):
     lidar_wings=[];flat_block=False
     if (custom and lidar is not None and samples is not None and not contained and not landmark and not small_house
             and not t.get("roof:shape") and not t.get("height") and not reference_models.get(key) and key not in arcade_plans):
-        steps=None if SurveyRoof(p,samples,base).valid else split_lidar_steps(p,samples)   # A valid survey mesh already follows it.
-        cut=steps_facade_split(p,steps,frontages.frontage) if steps else None
+        steps=split_lidar_steps(p,samples)   # A continuous survey drape cannot represent a vertical step.
+        cut=None
+        if steps:
+            registered_doors=entrance_points.query(p.boundary,predicate="dwithin",distance=.5)
+            cut=steps_facade_split(p,steps,frontages.frontage,tenant_edges=(row["edge"] for row in tenants[key]),
+                                   mapped_doors=entrance_points.geometries.take(registered_doors))
         if cut:
             # The block holding every street wall keeps the facade; the others are wings, lower or taller.
             p,tall,sloped,lidar_wings=cut
