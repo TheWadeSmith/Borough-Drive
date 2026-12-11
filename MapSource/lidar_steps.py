@@ -55,6 +55,23 @@ def _surface(heights):
     return out
 
 
+MAX_UNSUPPORTED_SHARE = .08  # Allow small unobserved corners after the 2.25 m neighborhood.
+
+
+def supported_cells(observed, row_radius, col_radius):
+    """Centers within a rectangular neighborhood of an observed raster cell."""
+    rows, cols = observed.shape
+    horizontal = observed.copy()
+    for shift in range(1, min(cols, col_radius + 1)):
+        horizontal[:, shift:] |= observed[:, :-shift]
+        horizontal[:, :-shift] |= observed[:, shift:]
+    supported = horizontal.copy()
+    for shift in range(1, min(rows, row_radius + 1)):
+        supported[shift:, :] |= horizontal[:-shift, :]
+        supported[:-shift, :] |= horizontal[shift:, :]
+    return supported
+
+
 def _components(surface):
     """Label cells joined by neighbours within JUMP of each other; -1 where nothing was observed."""
     seen = np.isfinite(surface)
@@ -67,6 +84,9 @@ def _components(surface):
             near = _shifted(surface, dj, di, np.nan)
             linked = seen & (np.abs(near - surface) <= limit)
             best = np.where(linked, np.minimum(best, _shifted(labels, dj, di, big)), best)
+        # Labels are grid indices in the same connected component. Follow one more
+        # link per pass to avoid rescanning large, smooth roofs once per cell of span.
+        best[seen] = best.ravel()[best[seen]]
         if (best[seen] == labels[seen]).all():
             return labels
         labels = np.where(seen, best, -1)
@@ -100,6 +120,19 @@ def _blocks(surface, labels, total):
     for rank, k in enumerate(ids):
         ranked[labels == k] = rank
     return ranked, len(ids)
+
+
+def _measured_steps(raw, labels, levels):
+    """Every proposed level needs a jump at a measured edge, not just a missing band."""
+    witnessed = set()
+    for dj, di in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        neighbor = _shifted(labels, dj, di, -1)
+        distinct = (labels >= 0) & (neighbor >= 0) & (labels != neighbor)
+        jump = np.abs(raw - _shifted(raw, dj, di, np.nan)) > JUMP * math.hypot(dj, di)
+        contact = distinct & jump
+        witnessed.update(np.unique(labels[contact]))
+        witnessed.update(np.unique(neighbor[contact]))
+    return len(witnessed) == levels
 
 
 def _neighbourhood(labels, levels):
@@ -184,6 +217,8 @@ def split(poly, samples):
     if poly.area < MIN_AREA or samples is None or len(samples) < 40:
         return None
     h = samples[:, 2]
+    if np.ptp(h) < MIN_STEP:
+        return None
     angle, pivot = _axis(poly), poly.centroid
     local = affinity.rotate(poly, -angle, origin=pivot)
     a = math.radians(-angle)
@@ -199,10 +234,13 @@ def split(poly, samples):
     np.add.at(counts, (j, i), 1)
     raw = np.where(counts > 0, sums / np.maximum(counts, 1), np.nan)
     # Join cells on a smoothed surface, so a stray return links nothing, but judge each cell by its own returns.
-    labels, levels = _blocks(raw, _components(raw), int((counts > 0).sum()))
+    labels, levels = _blocks(raw, _components(_surface(raw)), int((counts > 0).sum()))
     if levels < 2:
         return None
-    level_of = labels[j, i]
+    if not _measured_steps(raw, labels, levels):
+        return None
+    observed_levels = labels
+    level_of = observed_levels[j, i]
     labels = _fill(_smooth(_smooth(labels, levels), levels), levels)
     pieces, taken = [], None
     for level in range(levels - 1):
@@ -227,8 +265,17 @@ def split(poly, samples):
         return None
     pieces += [(q, levels - 1) for q in kept]
     blocks = []
+    cx = x0 + (np.arange(width) + .5) * CELL
+    cz = z0 + (np.arange(depth) + .5) * CELL
     for piece, level in pieces:
-        inside = contains_xy(piece.buffer(-CELL * .5), pts[:, 0], pts[:, 1])
+        core = piece.buffer(-CELL * .5)
+        # Erosion and raster rotation leave small gaps even on a fully surveyed
+        # roof. A broad unsampled region cannot establish the height of this block.
+        in_core = contains_xy(core, cx[None, :], cz[:, None])
+        supported = supported_cells(observed_levels == level, 3, 3)
+        if np.count_nonzero(in_core & ~supported) > MAX_UNSUPPORTED_SHARE * np.count_nonzero(in_core):
+            return None
+        inside = contains_xy(core, pts[:, 0], pts[:, 1])
         mine = inside & (level_of == level)
         own = h[mine]
         if len(own) < 10 or len(own) < inside.sum() * .5:
@@ -243,21 +290,30 @@ def split(poly, samples):
     return blocks
 
 
-def facade_split(poly, blocks, frontage):
+def facade_split(poly, blocks, frontage, *, tenant_edges=(), mapped_doors=()):
     """(facade polygon, height, sloped, wings) or None. `frontage(a, b)` -> (front, party).
 
     Facade evidence (photos, storefronts, addresses) is keyed by the footprint's street
     edges, and only one block gets a facade. So every street edge must stay whole, with
     its original coordinates, on one block: the footprint less the other blocks."""
     ring = list(poly.exterior.coords)
-    fronts = [e for e in zip(ring, ring[1:]) if frontage(*e)[0]]
+    fronts = {tuple(map(tuple, edge)) for edge in tenant_edges}
+    for edge in zip(ring, ring[1:]):
+        if frontage(*edge)[0] or any(LineString(edge).distance(door) <= .55 for door in mapped_doors):
+            fronts.add(edge)
     if not fronts:
         return None
     for k, (block, height, sloped) in enumerate(blocks):
         others = [b for j, b in enumerate(blocks) if j != k]
-        facade = poly.difference(unary_union([b[0] for b in others]))
+        wings = unary_union([b[0] for b in others])
+        # Rotation can put a wing corner a few ulps off its original perimeter
+        # segment. Node that segment before clipping: a hairline remnant otherwise
+        # becomes a long full-height wall when the facade ring is extruded.
+        facade = snap(poly, wings, 1e-7).difference(wings)
         if facade.geom_type != "Polygon":
-            return None
+            continue
+        if facade.boundary.hausdorff_distance(block.boundary) > .05:
+            continue
         edges = set(zip(facade.exterior.coords, list(facade.exterior.coords)[1:]))
         edges |= {(b, a) for a, b in edges}
         if all(e in edges for e in fronts):
