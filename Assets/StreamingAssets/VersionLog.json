@@ -5,7 +5,8 @@
       "title": "Building heights and stepped roofs from LiDAR",
       "notes": [
         "Create Area now trusts the laser survey on more buildings. Spots the survey missed no longer count against a roof, so downtown buildings that were built from a 5 to 8 m estimate now stand at their measured 13 to 16 m.",
-        "Buildings whose roofs step between heights are now built as separate blocks, each at its own measured height, with a straight wall at each step: tall fronts with lower rear wings, low fronts before taller blocks, and towers over part of a roof. A building is only split where every street wall stays whole on one block, so its storefronts, windows and trim are unchanged. A block whose survey fits a pitched roof gets that pitch; a block cluttered with rooftop equipment stays flat at its typical height."
+        "Buildings with measured height steps can have a tall front, a lower wing or a tower. Create Area checks that the split preserves mapped entrances and street frontages.",
+        "Surveyed pitched roofs can now form continuous slopes, ridges and raised sections. The wall beneath each slope meets the roof, and windows follow the height available on the street side."
       ]
     },
     {
