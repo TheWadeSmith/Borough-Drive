@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "version": "1.23.53",
+      "title": "Create Area street lights and signs",
+      "notes": [
+        "Fixed a failure at 99% on maps with many street signs and lamps. Create Area now reserves space for parking lights and counts all three together.",
+        "If an area fails its final street checks, the message now identifies which part of the layout failed."
+      ]
+    },
+    {
       "version": "1.23.52",
       "title": "Building heights and stepped roofs from LiDAR",
       "notes": [

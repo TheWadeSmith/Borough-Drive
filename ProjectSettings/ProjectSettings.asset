@@ -149,7 +149,7 @@ PlayerSettings:
   loadStoreDebugModeEnabled: 0
   visionOSBundleVersion: 1.0
   tvOSBundleVersion: 1.0
-  bundleVersion: 1.23.52
+  bundleVersion: 1.23.53
   preloadedAssets: []
   metroInputSource: 0
   wsaTransparentSwapchain: 0

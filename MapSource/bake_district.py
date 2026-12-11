@@ -86,6 +86,7 @@ ways = {el.get("id"): (tags(el), [n.get("ref") for n in el.findall("nd")])
         for el in xml.findall("way")}
 mapillary_counts=None
 OBSERVED_LAMP_SPACING=18   # Over 10 m keeps fixture meshes matched to their own lens; night lights stay near today's count.
+STREET_FIXTURE_LIMIT=255  # StreetFixtures sends one-based pole IDs in a byte. Zero means no hit.
 OBSERVED_LAMP_LIMIT=150
 if custom:
     # Street objects seen in Mapillary photos join the map as ordinary nodes.
@@ -4028,10 +4029,14 @@ from bake_signs import board_text
 from PIL import ImageFont
 blade_font=ImageFont.truetype(str(ROOT/"Assets/Resources/Interface.ttf"),53)
 blade_half={}
+if custom:
+    # Parking lights already own meshes. Reserve their IDs before emitting street posts.
+    sign_limit=min(140,STREET_FIXTURE_LIMIT-len(parking.get("townLights",())))
 for n,names in road_nodes.items():
+    if custom and len(data["signs"])>=sign_limit:break
     names=sorted(name for name in names if not name.isnumeric() and name!="Service lane")
     q=Point(nodes[n])
-    if (custom and len(data["signs"])>=140) or len(names)<2 or not sign_bounds.covers(q): continue
+    if len(names)<2 or not sign_bounds.covers(q): continue
     _,_,ls,_,_=min(road_query,key=lambda rec:rec[2].distance(q))
     d=ls.project(q); a=ls.interpolate(max(0,d-1));b=ls.interpolate(min(ls.length,d+1))
     angle=math.atan2(b.y-a.y,b.x-a.x)
@@ -4099,12 +4104,15 @@ if custom:
         lamps.append(Point(streetlight["base"]))
 # Street lights at their observed places along the road (mapped or seen in
 # street photos), set at the usual kerb offset so they never stand in a lane.
+# The lamp count includes parking lights. Stop before creating any unaddressable geometry.
+lamp_limit=min(OBSERVED_LAMP_LIMIT,STREET_FIXTURE_LIMIT-len(data["signs"]))
 observed_lamps=collections.Counter()
 for n,t in node_tags.items():
-    if t.get("highway")!="street_lamp" or n not in nodes or not road_query or not custom:continue
+    if not custom or len(lamps)>=lamp_limit:break
+    if t.get("highway")!="street_lamp" or n not in nodes or not road_query:continue
     q=Point(nodes[n])
     _,_,ls,width,_=min(road_query,key=lambda rec:rec[2].distance(q))
-    if ls.distance(q)>width/2+8 or len(lamps)>=OBSERVED_LAMP_LIMIT:
+    if ls.distance(q)>width/2+8:
         observed_lamps["away from roads"]+=1;continue
     at=ls.project(q);a=ls.interpolate(max(0,at-.5));b=ls.interpolate(min(ls.length,at+.5));on=ls.interpolate(at)
     tx,tz=b.x-a.x,b.y-a.y;m=math.hypot(tx,tz)
@@ -4117,13 +4125,15 @@ for n,t in node_tags.items():
     lamp_post(pos,-nx,-nz)
     observed_lamps["mapillary" if t.get("_mapillary") else "mapped"]+=1
 for key,t,ls,width,lanes in road_query:
+    if custom and len(lamps)>=min(105,lamp_limit):break
     if t.get("highway") not in ("primary","secondary","residential") or ls.length<18: continue
     for d in np.arange(12,ls.length,78 if frederick else 32):
+        if custom and len(lamps)>=min(105,lamp_limit):break
         a=ls.interpolate(d);b=ls.interpolate(min(d+.5,ls.length));ang=math.atan2(b.y-a.y,b.x-a.x)
         side=1 if int(key)%2 else -1
         nx,nz=-math.sin(ang)*side,math.cos(ang)*side
         pos=Point(a.x+nx*(width/2+1.1),a.y+nz*(width/2+1.1))
-        if (custom and len(lamps)>=105) or not lamp_clear(pos,52 if frederick else 19):continue
+        if not lamp_clear(pos,52 if frederick else 19):continue
         lamp_post(pos,-nx,-nz)
 
 

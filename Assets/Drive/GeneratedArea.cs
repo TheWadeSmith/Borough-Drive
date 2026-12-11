@@ -93,10 +93,15 @@ public sealed class GeneratedArea
             using var archive=ZipFile.OpenRead(path);
             var map=JsonUtility.FromJson<DistrictData>(Load<TextAsset>("Streets").text);
             if(map?.ground?.values==null||map.ground.cols<2||map.ground.rows<2||
-               (long)map.ground.cols*map.ground.rows!=map.ground.values.Length||map.ground.step<=0||
-               map.spawn?.Length!=3||map.roads==null||map.roads.Length==0||map.signs==null||map.lamps==null||
-               map.signs.Length+map.lamps.Length>255||map.places==null||map.ramps==null||map.halfX<100||map.halfZ<100||
-               map.halfX>2500||map.halfZ>2500||!float.IsFinite(map.halfX+map.halfZ))throw new InvalidDataException("Invalid street layout");
+               (long)map.ground.cols*map.ground.rows!=map.ground.values.Length||map.ground.step<=0)throw new InvalidDataException("Invalid street terrain grid");
+            if(map.spawn?.Length!=3)throw new InvalidDataException("Invalid street spawn point");
+            if(map.roads==null||map.roads.Length==0)throw new InvalidDataException("Area has no roads");
+            if(map.signs==null||map.lamps==null||map.places==null||map.ramps==null)
+                throw new InvalidDataException("Missing street layout records");
+            if(map.signs.Length+map.lamps.Length>byte.MaxValue)
+                throw new InvalidDataException($"Too many street fixtures ({map.signs.Length} signs + {map.lamps.Length} lights, maximum {byte.MaxValue})");
+            if(map.halfX<100||map.halfZ<100||
+               map.halfX>2500||map.halfZ>2500||!float.IsFinite(map.halfX+map.halfZ))throw new InvalidDataException("Invalid street layout dimensions");
             if(map.HasTown){
                 var town=map.town;var grid=map.ground.regional;
                 if(town.halfX<map.halfX||town.halfZ<map.halfZ||!float.IsFinite(town.halfX+town.halfZ)||
