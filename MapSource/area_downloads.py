@@ -7,6 +7,7 @@ import math
 import os
 import tempfile
 import time
+import zlib
 import xml.etree.ElementTree as ET
 from http.client import HTTPException
 from pathlib import Path
@@ -49,14 +50,16 @@ class ServiceError(Exception):
     status = None
 
 
-def fetch(url, limit, timeout, activity):
+def fetch(url, limit, timeout, activity, *, transfer_budget=None):
     host = urlsplit(url).hostname
     request = Request(url, headers={"User-Agent": "Borough Drive area generator/1.19"})
     try:
         with urlopen(request, timeout=timeout) as reply:
             data = bytearray()
             started = last = time.monotonic()
-            while chunk := reply.read(131072):
+            if transfer_budget is not None:
+                transfer_budget.check_length(reply.headers.get("Content-Length"))
+            while chunk := (reply.read(131072) if transfer_budget is None else transfer_budget.read(reply, 131072)):
                 data.extend(chunk)
                 now = time.monotonic()
                 if len(data) > limit or now-started > timeout*2:
@@ -84,7 +87,7 @@ def cached(path, days, *, max_bytes=None):
                                               or entry.getinfo("source.json").file_size > 4096):
                     return None
                 return entry.read("data"), json.loads(entry.read("source.json"))
-    except (OSError, BadZipFile, KeyError, ValueError):
+    except (OSError, BadZipFile, KeyError, ValueError, EOFError, RuntimeError, zlib.error):
         pass
     return None
 
@@ -293,26 +296,50 @@ def validate_terrain(data):
         raise ServiceError("the elevation service returned an unreadable raster") from exc
 
 
-def ground_data(url, name, bounds, c, activity):
-    if url.startswith("terrarium:"):
+def regional_surface(bounds, local_surface=None):
+    from copernicus_dem import NAME as copernicus_name, acquire as copernicus_terrain, valid_cached_crop
+    entry=cache_entry("copernicus-glo30-v2:"+bounds)
+    for saved in (local_surface,cached(entry,30,max_bytes=8*1024*1024)):
+        if not (saved and isinstance(saved[1],dict) and saved[1].get("name")==copernicus_name
+                and saved[1].get("bounds")==bounds and saved[1].get("gridVersion")==2):
+            continue
+        if valid_cached_crop(saved[0],bounds):
+            return saved
+    try:
+        data,info=copernicus_terrain(bounds)
+        validate_terrain(data)
+    except (OSError,HTTPException,ValueError,KeyError,IndexError,ServiceError) as exc:
+        raise ServiceError(f"{copernicus_name}: {exc}") from exc
+    save_cache(entry,data,info)
+    return data,info
+
+
+def ground_data(url, name, bounds, c, activity, local_surface=None):
+    errors=[]
+    if not url.startswith("terrarium:"):
+        try:
+            ground=fetch(url,8*1024*1024,22,activity)
+            validate_terrain(ground)
+            return ground, {"name":name,"url":url}
+        except ServiceError as exc:
+            errors.append(f"{name}: {exc}")
+            activity(errors[-1]+". Switching to measured terrain tiles")
+    try:
         data,info=tiled_terrain(bounds,math.ceil((c["width"]+230)/9),math.ceil((c["depth"]+230)/9),activity)
         validate_terrain(data)
         return data,info
+    except ServiceError as exc:
+        errors.append(f"{TERRAIN_NAME}: {exc}")
+        activity(errors[-1]+". Trying Copernicus GLO-30 regional surface heights")
     try:
-        ground=fetch(url,8*1024*1024,22,activity)
-        validate_terrain(ground)
-        return ground, {"name":name,"url":url}
-    except ServiceError as first:
-        activity(f"{name}: {first}. Switching to measured terrain tiles")
-        try:
-            data,info=tiled_terrain(bounds,math.ceil((c["width"]+230)/9),math.ceil((c["depth"]+230)/9),activity)
-            validate_terrain(data)
-            return data,info
-        except ServiceError as second:
-            raise ValueError(f"Ground elevation unavailable. {name}: {first}. {TERRAIN_NAME}: {second}. Retry this area to reuse its downloaded streets.") from second
+        return regional_surface(bounds,local_surface)
+    except ServiceError as exc:
+        errors.append(str(exc))
+        raise ValueError("Ground elevation unavailable. "+"; ".join(errors)+". Retry this area to reuse its downloaded streets.") from exc
 
 
 def acquire_inputs(c, source, bounds, osm, dem, england, terrain_name, check_streets, stage, activity):
+    from copernicus_dem import NAME as copernicus_name, CREDIT as copernicus_credit, TERMS as copernicus_terms
     key="ea_dtm" if england else "terrarium" if dem.startswith("terrarium:") else "usgs"
     osmfile=source/(c["id"]+".osm.gz")
     tif=source/(c["id"]+("-dtm.tif" if england else "-3dep.tif"))
@@ -326,6 +353,12 @@ def acquire_inputs(c, source, bounds, osm, dem, england, terrain_name, check_str
         entry=cache_entry(url)
         local=previous.get("osm" if is_map else key)==url and path.is_file()
         saved=(path.read_bytes(),previous.get(meta,{"name":"OpenStreetMap" if is_map else terrain_name,"url":url})) if local else cached(entry,days)
+        local_surface=None
+        if not is_map and saved and isinstance(saved[1],dict) and saved[1].get("name")==copernicus_name:
+            local_surface=saved
+            preferred=cached(entry,days) if local else None
+            saved=preferred if preferred and isinstance(preferred[1],dict) and preferred[1].get("name")!=copernicus_name else None
+            local=False
         if saved:
             try:
                 data,info=saved
@@ -346,8 +379,11 @@ def acquire_inputs(c, source, bounds, osm, dem, england, terrain_name, check_str
                 data,info=street_data(url,bounds,activity)
                 doc=osm_document(gzip.decompress(data))
             else:
-                data,info=ground_data(url,terrain_name,bounds,c,activity)
-            save_cache(entry,data,info)
+                data,info=ground_data(url,terrain_name,bounds,c,activity,local_surface)
+            # Cache a DSM under its own key so a temporary primary outage doesn't
+            # prevent the next district job from receiving available ground surveys.
+            if is_map or info["name"]!=copernicus_name:
+                save_cache(entry,data,info)
         if is_map:
             check_streets(doc,c)
             activity(f"Received {len(doc.findall('way')):,} mapped ways")
@@ -357,4 +393,6 @@ def acquire_inputs(c, source, bounds, osm, dem, england, terrain_name, check_str
     credit=sources["terrainSource"]["name"]
     if credit==TERRAIN_NAME:
         credit+=". "+TERRAIN_ATTRIBUTION
+    elif credit==copernicus_name:
+        credit+=". "+copernicus_credit+". "+copernicus_terms
     return stamp,osmfile,tif,credit

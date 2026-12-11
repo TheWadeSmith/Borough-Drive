@@ -15,6 +15,7 @@ public sealed class SurveyCoverage
 public class DriveLocation
 {
     public string id,name,region;
+    public string regionalClimateSummary;
     public SurveyCoverage surveyCoverage;
     public int columns,rows,perZone,schema,landmarkModels,landmarkReview;
     [NonSerialized] public ulong key;

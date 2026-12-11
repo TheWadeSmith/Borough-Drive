@@ -60,6 +60,15 @@ def tile_route_margin(props):
     return 0
 
 
+def airfield_axis_width(tags):
+    kind=tags.get("aeroway") or tags.get("class")
+    if kind not in ("runway","taxiway"):return None
+    from carriageways import measured_width
+    # Retain the finish underneath a mapped axis. With no measured width, reserve
+    # only a narrow runway/taxiway strip, leaving adjacent airport grounds available.
+    return measured_width(str(tags.get("width",""))) or (18. if kind=="runway" else 7.5)
+
+
 def mapped_route_corridors(ways, nodes):
     # Some paths and rail rights-of-way have an axis but no separately meshed
     # surface. Keep the existing finish beneath these routes too.
@@ -67,13 +76,14 @@ def mapped_route_corridors(ways, nodes):
     for tags, refs in ways.values():
         kind = tags.get("highway")
         rail = tags.get("railway") in ("rail","light_rail","tram","narrow_gauge","preserved")
-        if not rail and kind not in ("footway", "path", "pedestrian", "steps", "cycleway", "bridleway", "track"):
+        airfield=airfield_axis_width(tags) if tags.get("aeroway") else None
+        if not rail and not airfield and kind not in ("footway", "path", "pedestrian", "steps", "cycleway", "bridleway", "track"):
             continue
         if tags.get("bridge","no") != "no" or tags.get("tunnel","no") != "no":
             continue
         if len(refs) < 2 or tags.get("area") == "yes" or any(ref not in nodes for ref in refs):
             continue
-        width = measured_width(tags.get("width")) or (6. if rail else 3.5 if kind in ("pedestrian","track") else 1.8)
+        width = airfield or measured_width(tags.get("width")) or (6. if rail else 3.5 if kind in ("pedestrian","track") else 1.8)
         yield LineString([nodes[ref] for ref in refs]).buffer(width / 2, cap_style=2)
 
 

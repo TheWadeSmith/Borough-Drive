@@ -4,8 +4,10 @@ import gzip
 import io
 import json
 import math
+import re
 import struct
 import time
+import zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from collections import defaultdict
@@ -52,30 +54,66 @@ def download(url, limit):
     return raw
 
 
-def municipal_data(url, byte_limit, decode):
+class TileDownloadLimit(ServiceError):
+    pass
+
+
+class OpenFreeMapDownload:
+    """Meter one user-started Whole City download, including failed tile attempts."""
+    def __init__(self):
+        self.remaining = 50_000_000
+        self.requests = 0
+
+    def check_length(self, length):
+        if length and int(length) > self.remaining:
+            self.exhausted()
+
+    def exhausted(self):
+        raise TileDownloadLimit("OpenFreeMap's offline download limit was reached. Choose a smaller outline.")
+
+    def read(self, reply, size):
+        if not self.remaining:
+            if reply.length == 0:
+                return b""
+            self.exhausted()
+        chunk = reply.read(min(self.remaining, size))
+        self.remaining -= len(chunk)
+        return chunk
+
+    def fetch(self, url, limit, timeout, progress):
+        if not self.remaining or (url != TILES and self.requests >= 3000):
+            self.exhausted()
+        if url != TILES:
+            self.requests += 1
+        return fetch(url, limit, timeout, progress, transfer_budget=self)
+
+
+def municipal_data(url, byte_limit, decode, *, download=fetch, fresh_days=7):
     """Keep only decoded sources. Recover temporary service failures from a valid older response."""
     key = cache_entry(url)
-    fresh = cached(key, 7)
-    stale = fresh or cached(key, 45)
+    fresh = cached(key, fresh_days, max_bytes=byte_limit)
+    stale = fresh or cached(key, 45, max_bytes=byte_limit)
     older = None
     if stale:
         try:
             older = decode(stale[0])
-        except (ValueError, TypeError, OSError, DecodeError):
+        except (ValueError, TypeError, OSError, EOFError, zlib.error, DecodeError):
             pass
         if older is not None and fresh:
             return older
     for attempt in range(3):
         try:
-            raw = fetch(url, byte_limit, 35, activity)
+            raw = download(url, byte_limit, 35, activity)
             result = decode(raw)
             save_cache(key, raw, {"url": url})
             return result
-        except (ValueError, TypeError, OSError, DecodeError, ServiceError) as error:
+        except (ValueError, TypeError, OSError, EOFError, zlib.error, DecodeError, ServiceError) as error:
             retryable = not isinstance(error, ServiceError) or error.status in (None, 408, 429, 500, 502, 503, 504)
             if older is not None:
                 activity("Reusing a previously downloaded municipal source after " + str(error))
                 return older
+            if isinstance(error, TileDownloadLimit):
+                raise
             if not retryable or attempt == 2:
                 raise ServiceError("Could not read a municipal source: " + str(error)) from error
             time.sleep(1.5 * (attempt + 1))
@@ -141,8 +179,21 @@ def boundary(config):
 
 
 def vector_tile(raw):
-    data = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+    data = raw
+    if raw[:2] == b"\x1f\x8b":
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+            data = stream.read((32 << 20) + 1)
+        if len(data) > 32 << 20:
+            raise ValueError("Municipal tile exceeds the decoded size limit")
     return mapbox_vector_tile.decode(data, default_options={"y_coord_down": True}) if data else {}
+
+
+def acquire_vector_tile(template, tx, ty, budget):
+    # A dated snapshot cannot become a newer tile. TileJSON and undated endpoints still expire.
+    immutable = re.fullmatch(re.escape(TILES) + r"/\d{8}_\d{6}_pt/\{z\}/\{x\}/\{y\}\.pbf", template)
+    url = template.format(z=ZOOM, x=tx, y=ty)
+    return municipal_data(url, 12 << 20, lambda raw: (raw, vector_tile(raw)),
+                          download=budget.fetch, fresh_days=math.inf if immutable else 7)
 
 
 def apply_user_boundary(source, config, outline):
@@ -347,17 +398,52 @@ def trace_town_grass(reference, vegetation=None):
     return shapely.union_all(patches,grid_size=.025) if patches else Polygon()
 
 
-def municipal_terrain(perimeter, lon, lat, sx, sz, local_grid):
+def municipal_terrain(perimeter, lon, lat, sx, sz, local_grid, core_source=None):
+    from area_downloads import regional_surface
+    from copernicus_dem import NAME as copernicus_name
+    from elevation import playable_grid, source_heights
     west, south, east, north = perimeter.bounds
     step = max(40, math.ceil(max(east - west, north - south) / 768 / 10) * 10)
     x0, z0 = math.floor(west / step) * step, math.floor(south / step) * step
     cols, rows = math.ceil((east - x0) / step) + 1, math.ceil((north - z0) / step) + 1
     bounds = ",".join(map(str, [lon + (x0 - step / 2) / sx, lat + (z0 - step / 2) / sz,
                                  lon + (x0 + (cols - .5) * step) / sx, lat + (z0 + (rows - .5) * step) / sz]))
-    raw, source = tiled_terrain(bounds, cols, rows, activity, spacing=step)
-    from elevation import playable_grid
-    with Image.open(io.BytesIO(raw)) as im:
-        measured = np.asarray(im)[::-1].astype(float) - local_grid["datum"]
+    try:
+        raw, source = tiled_terrain(bounds, cols, rows, activity, spacing=step)
+    except ServiceError as first:
+        activity(f"Municipal terrain tiles unavailable ({first}). Trying Copernicus GLO-30")
+        try:
+            raw, source = regional_surface(bounds)
+        except ServiceError as last:
+            raise ServiceError(f"Municipal terrain unavailable: {first}; {last}") from last
+    if source["name"] == copernicus_name:
+        # GLO-30 carries native geographic point samples; they rarely coincide with
+        # the metre lattice used to serialize municipal pages.
+        at = source_heights(io.BytesIO(raw), (lon,lat), (sx,sz))
+        x, z = np.meshgrid(x0+np.arange(cols)*step,z0+np.arange(rows)*step)
+        measured = at(np.stack((x,z),axis=-1))
+        if not np.isfinite(measured).all():
+            raise ValueError("Incomplete Copernicus elevations on the municipal grid")
+    else:
+        with Image.open(io.BytesIO(raw)) as im:
+            measured = np.asarray(im)[::-1].astype(float)
+    if core_source != source["name"] and copernicus_name in (source["name"],core_source):
+        # The detailed survey may use a different vertical reference. Register a
+        # single offset on shared measurements, before smoothing or relief scaling.
+        local = np.asarray(local_grid["measuredValues"]).reshape(local_grid["rows"],local_grid["cols"])
+        stride = max(1, math.ceil(max(local.shape)/32))
+        x, z = np.meshgrid(local_grid["x"]+np.arange(0,local.shape[1],stride)*local_grid["step"],
+                           local_grid["z"]+np.arange(0,local.shape[0],stride)*local_grid["step"])
+        at = source_heights(io.BytesIO(raw), (lon,lat), (sx,sz))
+        delta = local[::stride,::stride]+local_grid["datum"]-at(np.stack((x,z),axis=-1))
+        overlap = delta[np.isfinite(delta)]
+        if not overlap.size:
+            raise ValueError("Regional elevation has no samples in common with the detailed survey")
+        offset = float(np.median(overlap))
+        measured += offset
+        source = dict(source, coreRegistration=dict(offsetMetres=offset, samples=int(overlap.size),
+                      method="Median elevation difference at shared detailed survey coordinates"))
+    measured -= local_grid["datum"]
     heights = playable_grid(measured) * local_grid.get("reliefScale", 1)
     reg = dict(x=x0, z=z0, step=step, cols=cols, rows=rows, datum=local_grid["datum"],
                values=np.round(heights, 2).ravel().tolist())
@@ -381,7 +467,7 @@ def municipal_height(local, region):
     return height
 
 
-def municipal_tiles(perimeter, core, lon, lat, sx, sz):
+def municipal_catalog(download=fetch):
     def tile_index(raw):
         catalog = json_shape(raw, dict)
         tiles = catalog.get("tiles")
@@ -389,7 +475,12 @@ def municipal_tiles(perimeter, core, lon, lat, sx, sz):
             raise ValueError("Municipal tile catalog is missing its URL")
         return catalog
 
-    meta = municipal_data(TILES, 2 << 20, tile_index)
+    return municipal_data(TILES, 2 << 20, tile_index, download=download)
+
+
+def municipal_tiles(perimeter, core, lon, lat, sx, sz, meta=None):
+    if meta is None:
+        meta = municipal_catalog()
     template = meta["tiles"][0]
     if not template.startswith("https://tiles.openfreemap.org/"):
         raise ValueError("Unexpected municipal tile source")
@@ -406,8 +497,8 @@ def municipal_tiles(perimeter, core, lon, lat, sx, sz):
             mask = outer.intersection(rect)
             if mask.area > 1:
                 pages.append((tx, ty, mask, rect))
-                if len(pages) > 16384:
-                    raise ValueError("This municipality needs too many sections. Edit the outline or choose a smaller area.")
+                if len(pages) > 3000:
+                    raise ValueError("This outline exceeds OpenFreeMap's 3,000-tile offline limit. Choose a smaller outline.")
     return meta, template, pages
 
 
@@ -556,9 +647,19 @@ def prepare_municipal_water(config, path, perimeter, core, local_grid, water, oc
 
     lon, lat = config["longitude"], config["latitude"]
     sx, sz = 111320 * math.cos(math.radians(lat)), 111070
-    regional, dem = municipal_terrain(perimeter, lon, lat, sx, sz, local_grid)
+    source_manifest = Path(path).parent / "sources.json"
+    core_source = (json.loads(source_manifest.read_text(encoding="utf8")).get("terrainSource", {}).get("name")
+                   if source_manifest.is_file() else None)
+    regional, dem = municipal_terrain(perimeter, lon, lat, sx, sz, local_grid, core_source)
     height = municipal_height(local_grid, regional)
-    _, template, pages = municipal_tiles(perimeter, core, lon, lat, sx, sz)
+    budget = OpenFreeMapDownload()
+    meta, template, pages = municipal_tiles(perimeter, core, lon, lat, sx, sz, municipal_catalog(budget.fetch))
+    # Pin the catalog and bytes for this job. Page workers must see the same
+    # tile as the water pass even if the shared download cache is evicted.
+    tile_dir = Path(path).parent / "municipal-tiles"
+    tile_dir.mkdir(exist_ok=True)
+    (tile_dir / "catalog.json").write_text(json.dumps(meta), encoding="utf8")
+    area_bytes = 0
     outer = perimeter.difference(core)
     def local(xy):
         return (xy - np.array([lon, lat])) * np.array([sx, sz])
@@ -571,7 +672,13 @@ def prepare_municipal_water(config, path, perimeter, core, local_grid, water, oc
                         "basin": "basin", "swimming_pool": "pool"}
     for number, (tx, ty, mask, rect) in enumerate(pages, 1):
         try:
-            tile = municipal_data(template.format(z=ZOOM, x=tx, y=ty), 12 << 20, vector_tile)
+            raw, tile = acquire_vector_tile(template, tx, ty, budget)
+            area_bytes += len(raw)
+            if area_bytes > 50_000_000:
+                budget.exhausted()
+            (tile_dir / f"{tx}-{ty}.pbf").write_bytes(raw)
+        except TileDownloadLimit:
+            raise
         except ServiceError as error:
             raise ValueError(f"Municipal water section {number} of {len(pages)} could not be downloaded. "
                              f"Retry Whole City to reuse completed downloads. {error}") from error
@@ -681,7 +788,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
     stage(65,"Rendering the full municipality of "+name)
     directory.mkdir(exist_ok=True)
     lon,lat=c["longitude"],c["latitude"];sx=111320*math.cos(math.radians(lat));sz=111070
-    from temperate_ground import humid_east, keep_finish, keep_tile_landuse, plausible_grass, tile_route_margin
+    from temperate_ground import airfield_axis_width, humid_east, keep_finish, keep_tile_landuse, plausible_grass, tile_route_margin
     temperate=humid_east((lon,lat),c.get("countryCode",""))
     def local(xy):return (xy-np.array([lon,lat]))*np.array([sx,sz])
     perimeter=shapely.make_valid(shapely.transform(geo,local))
@@ -695,7 +802,15 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
     reg,dem=hydrography["terrain"],hydrography["terrainSource"]
     step,x0,z0=reg["step"],reg["x"],reg["z"]
     height=municipal_height(streets["ground"],reg)
-    meta,template,pages=municipal_tiles(perimeter,core,lon,lat,sx,sz)
+    tile_dir = Path(water_plan).parent / "municipal-tiles"
+    catalog = json.loads((tile_dir / "catalog.json").read_text(encoding="utf8"))
+    meta,template,pages=municipal_tiles(perimeter,core,lon,lat,sx,sz,catalog)
+    from world_cover import MunicipalCover, acquire as acquire_cover
+    cover_dir=Path(water_plan).parent/"municipal-cover"
+    if not section_worker and pages:
+        cover_dir.mkdir(exist_ok=True)
+        acquire_cover(cover_dir,",".join(map(str,geo.bounds)),regional=True)
+    regional_cover=MunicipalCover(cover_dir,(lon,lat),(sx,sz))
     from carriageways import concrete_road
     from grade_separation import BRIDGE_SOFFIT_DEPTH
     from road_grades import StationCuts
@@ -806,10 +921,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
     def render_page(idx):
         tx,ty,mask,_=pages[idx]
         page=PageEffects(idx)
-        try:
-            tile=municipal_data(template.format(z=ZOOM,x=tx,y=ty),12<<20,vector_tile)
-        except ServiceError as error:
-            raise ValueError(f"{name} section {idx+1} of {len(pages)} could not be downloaded. Retry Whole City to reuse the completed downloads. {error}") from error
+        tile = vector_tile((tile_dir / f"{tx}-{ty}.pbf").read_bytes())
         groups=[Mesh() for _ in range(10)];roads=[]
         garage_meshes={finish:GarageMesh() for finish in GARAGE_FINISHES}
         concrete_ranges=[];fallback_pavement=[];deck_guards=[]
@@ -887,7 +999,6 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
         wet=shared_water.water.intersection(mask)
         land=mask.difference(wet)
         background=land.difference(road_ground.union(portal_cut))
-        if not temperate:graded(GROUND,background,0)
         tile_pitches=[]
         for props,g in features("landuse"):
             usage=props.get("class")
@@ -916,6 +1027,21 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 woody_cover.append(g)
             if props.get("class")=="grass" or props.get("subclass") in ("grass","grassland","meadow"):
                 mapped_grass.append(g)
+        # Buffer an axis before clipping to the page, so a diagonal runway keeps
+        # its full width at a section edge. The largest supported half-width is 45 m.
+        airways=municipal_features(tile,"aeroway",tx,ty,local,mask.buffer(45),clip=False) if "aeroway" in tile else ()
+        for props,g,_ in airways:
+            kind=props.get("class")
+            if kind not in ("runway","taxiway","apron","helipad") or props.get("brunnel") in ("bridge","tunnel"):
+                continue
+            surfaces=list(parts(g,"Polygon"))
+            width=airfield_axis_width(props)
+            if width:
+                surfaces.extend(line.buffer(width/2,cap_style=2) for line in parts(g,"LineString"))
+            if props.get("surface") in ("grass","turf"):
+                mapped_grass.extend(surfaces)
+            else:
+                hard_land.extend(surfaces)
         if not wet.is_empty:
             protected.append(wet)
             for bed,_,xyz,faces in shared_water.clipped_meshes(mask):
@@ -997,7 +1123,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             kind=props.get("class")
             if props.get("brunnel")=="tunnel":continue
             if kind not in DRIVE:
-                route_margin=tile_route_margin(props) if temperate else 0
+                route_margin=tile_route_margin(props) if temperate or regional_cover.grid is not None else 0
                 if route_margin:grass_exclusions.append(g.buffer(route_margin))
                 if (props.get("brunnel")!="bridge" and props.get("subclass",kind) in ("footway","pedestrian","sidewalk")
                     and props.get("surface") not in ("unpaved","grass","dirt","ground","earth","sand","gravel","fine_gravel","compacted","woodchips")):
@@ -1175,7 +1301,17 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             traced_grass=clip_area(trace_town_grass(reference),exclude_area(plantable,area_union(woody_cover)))
             page.grass_areas.append(traced_grass.area)
             grass=area_union([grass,traced_grass])
-        display_grass=grass
+        broad_grass=broad_woody=broad_crop=Polygon()
+        cover_window=regional_cover.window(mask.bounds,reference)
+        if cover_window is not None:
+            # Respect the vector sources, including mapped land uses that do not
+            # emit a dedicated mesh. Use imagery-derived grass and paths first.
+            reserved=area_union([hard,wet,paths,portal_cut,road_ground,*protected,
+                                 *[g for _,_,g in land_use],*woody_cover,*grass_exclusions,grass])
+            # Keep coarse cells clear of the page writer's 25 mm vector snap.
+            eligible=background.difference(reserved.buffer(.035,quad_segs=2))
+            broad_grass,broad_woody,broad_crop=regional_cover.page(cover_window,eligible)
+        inferred=Polygon()
         if temperate:
             fallback=exclude_area(plantable,area_union([*woody_cover,*grass_exclusions]))
             if reference is not None and reference.rgb is not None:
@@ -1183,10 +1319,18 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
                 fallback=clip_area(trace_town_grass(reference,vegetation),fallback)
             # Keep inferred turf at the existing base grade. Split the page base
             # once so this material does not add another ground collider below it.
-            inferred=exclude_area(clip_area(fallback,background),grass)
-            graded(GROUND,background.difference(inferred),0)
-            graded(GRASS,inferred,0)
-            display_grass=area_union([grass,inferred])
+            inferred=exclude_area(clip_area(fallback,background),area_union([grass,broad_crop,broad_woody]))
+        base_grass=area_union([broad_grass,inferred])
+        if not broad_grass.is_empty or not broad_woody.is_empty or not broad_crop.is_empty:
+            base_grass=base_grass.intersection(background).difference(broad_woody).difference(broad_crop)
+        if base_grass.is_empty and broad_woody.is_empty:
+            graded(GROUND,background,0)
+        else:
+            base_plain=background.difference(base_grass).difference(broad_woody)
+            graded(GROUND,base_plain,0)
+            graded(GRASS,base_grass,0)
+            graded(WOODY,broad_woody,0)
+        display_grass=area_union([grass,base_grass])
         def grade_cover(kind,geom,offset,surface_height=height):
             # Clip complex traces into small windows before intersecting individual terrain triangles.
             if geom.is_empty:return
@@ -1227,7 +1371,7 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             grade_cover(PAVING,exclude_area(ramps,toe),0,sloped_walk)
             protected.append(ramps)
         # Passing paths as paving below reserves them for pedestrians while allowing street furniture on wide stretches.
-        for geometry,tint in ((woody,"#3c5748"),(display_grass,"#698953"),(paths,"#b2ac9e")):
+        for geometry,tint in ((area_union([woody,broad_woody]),"#3c5748"),(display_grass,"#698953"),(paths,"#b2ac9e")):
             if geometry.is_empty:continue
             overlay=Image.new("1",size);brush=ImageDraw.Draw(overlay)
             for patch in sorted(parts(geometry,"Polygon"),key=lambda p:-p.area):
@@ -1273,6 +1417,9 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             wrote_openings=write_town_page(f,groups,garage_meshes,roads,scenery,facade_openings)
         page.index=dict(west=page_west,south=page_south,east=page_east,north=page_north,
                           crossingApproaches=len(lips),rampAreaM2=round(ramps.area,2),largeSiteBuildings=large_site_counts)
+        if broad_grass.area+broad_woody.area+broad_crop.area>0:
+            page.index["worldCoverM2"]=dict(grass=round(broad_grass.area,2),woody=round(broad_woody.area,2),
+                                            agriculturalBase=round(broad_crop.area,2))
         if wrote_openings:
             page.index["inferredFacadeOpenings"]=opening_counts
         return page
@@ -1342,6 +1489,12 @@ def build(c, streets, output, directory, source_boundary, discovered=None, *, wa
             streets["town"].update(roadGeometrySource="OpenStreetMap and OpenMapTiles fallback",
                 outerTrafficSource="Partial OpenStreetMap route identities",roadGradeCrossings=road_crossings)
     (output/"Streets.json").write_text(json.dumps(streets,separators=(",",":")),encoding="utf8")
+    cover_report={}
+    if pages and regional_cover.grid is not None:
+        cover_report=json.loads((cover_dir/"world-cover.json").read_text(encoding="utf8"))
+        counts={kind:round(sum(page.get("worldCoverM2",{}).get(kind,0) for page in index),2)
+                for kind in ("grass","woody","agriculturalBase")}
+        cover_report.update(classAreasM2=counts,appliedM2=round(sum(counts.values()),2))
     (directory/"sources.json").write_text(json.dumps(dict(municipality=name,boundaryURL=url,osmRelation=osm_id,
-        boundary=mapping(geo),boundaryAdjusted=bool(c.get("boundary")),roadSource=road_source,groundReferences=reference_urls,tracedGrassM2=round(trace_grass_area),tracedPathM2=round(trace_path_area),tiles=template,zoom=ZOOM,credit=meta["attribution"],terrain=dem,terrainCredit=TERRAIN_ATTRIBUTION,**coverage_report)),encoding="utf8")
+        boundary=mapping(geo),boundaryAdjusted=bool(c.get("boundary")),roadSource=road_source,groundReferences=reference_urls,tracedGrassM2=round(trace_grass_area),tracedPathM2=round(trace_path_area),worldCover=cover_report,tiles=template,zoom=ZOOM,credit=meta["attribution"],terrain=dem,terrainCredit=(dem["attribution"]+". "+dem["license"] if dem.get("license") else TERRAIN_ATTRIBUTION),**coverage_report)),encoding="utf8")
     return name

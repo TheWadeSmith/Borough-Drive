@@ -106,10 +106,24 @@ def number(val, default):
     inches=re.search(r"'\s*(\d+(?:\.\d+)?)",val)
     return float(match[1])*(.3048 if (re.search(r"(?:ft|feet|foot)\b",val,re.I) or "'" in val) else 1)+(float(inches[1])*.0254 if inches else 0)
 def polyways():
+    def area_owner(t,relation):
+        if any(k in t for k in ("area:highway","landcover","traffic_calming","advertising","building",
+                                "building:part","leisure","landuse","natural","waterway","water","amenity",
+                                "man_made","historic","public_transport","tourism","power")):
+            return True
+        if t.get("railway") or t.get("aeroway"):
+            # A track or taxiway may form a closed circuit; its ballast or asphalt
+            # describes the route, not the land enclosed by it.
+            return t.get("area")!="no" and (relation or t.get("area")=="yes"
+                or t.get("railway") in ("platform","station","turntable","traverser","roundhouse")
+                or t.get("aeroway") in ("apron","aerodrome","heliport","helipad","hangar","terminal","deicing_pad"))
+        return "surface" in t or ("footway" in t if relation else
+                                   "highway" in t or t.get("area")=="yes" and "footway" in t)
+
     used = set()
     for el in xml.findall("relation"):
         t = tags(el)
-        if t.get("type") != "multipolygon" or not any(k in t for k in ("area:highway","footway","landcover","surface","traffic_calming","advertising","building","building:part","leisure","landuse","natural","waterway","water","amenity","man_made","historic","public_transport","tourism","power")):
+        if t.get("type") != "multipolygon" or not area_owner(t,relation=True):
             continue
         paths = collections.defaultdict(list)
         for m in el.findall("member"):
@@ -130,7 +144,7 @@ def polyways():
     for key,(t,refs) in ways.items():
         if key in used or len(refs)<4 or refs[0]!=refs[-1]:
             continue
-        if not any(k in t for k in ("area:highway","surface","landcover","traffic_calming","advertising","building","building:part","leisure","landuse","natural","highway","waterway","water","amenity","man_made","historic","public_transport","tourism","power")) and not (t.get("area")=="yes" and ("surface" in t or "footway" in t)):
+        if not area_owner(t,relation=False):
             continue
         coords = [nodes[n] for n in refs if n in nodes]
         if len(coords)<4:
@@ -752,7 +766,9 @@ if cover.rgb is not None and not custom:
     green=green.union(verges).intersection(VIEW)
     print("NAIP vegetation cover:",round(verges.area),"square metres",flush=True)
 paths=unary_union(walks).difference(roads).difference(building_union).difference(water)
-hard_cover=unary_union([poly for _,tag,poly in all_polys if tag.get("surface") in ("paved","asphalt","concrete","paving_stones","cobblestone","gravel")])
+from world_cover import polygon_surface_owner
+hard_cover=unary_union([poly for _,tag,poly in all_polys if tag.get("surface") in ("paved","asphalt","concrete","paving_stones","cobblestone","gravel")
+                       and (not custom or polygon_surface_owner(tag))])
 sidewalk_areas=[p for _,t,p in all_polys if t.get("area:highway")=="sidewalk" or
                t.get("footway")=="sidewalk" and (t.get("area:highway")=="footway" or t.get("area")=="yes" or t.get("type")=="multipolygon")]
 mapped_sidewalk=unary_union([*sidewalk_paths,*sidewalk_areas]) if not custom else Polygon()
@@ -776,8 +792,8 @@ from planting import survey as regional_land_cover,regional_profile
 regional_planting=regional_profile(ORIGIN,custom.get("countryCode","")) if custom else None
 chesapeake=regional_land_cover(source,city,ORIGIN,SCALE,VIEW,include_woody=bool(regional_planting))
 green=union_all([mapped_grass,Polygon() if custom else green,chesapeake.grass],grid_size=.025)
-from world_cover import vegetation as broad_cover
-broad_grass,broad_woods,broad_shrub=broad_cover(source,ORIGIN,SCALE) if custom else (Polygon(),Polygon(),Polygon())
+from world_cover import vegetation as broad_cover,field_finish
+broad_grass,broad_woods,broad_shrub,broad_crop=broad_cover(source,ORIGIN,SCALE,include_cropland=True,aerial=ground_photo) if custom else (Polygon(),)*4
 surveyed_woody=chesapeake.woodland.union(chesapeake.scrub)
 green=green.union(broad_grass.intersection(VIEW).difference(surveyed_woody))
 traced_grass=Polygon();traced_paths=Polygon()
@@ -851,7 +867,7 @@ if custom:
                           if t.get("leisure") in ("park","recreation_ground") and not t.get("surface")
                           and t.get("layer","0") in ("","0")],grid_size=.025)
     bare_ground=union_all([p for _,t,p in all_polys
-         if t.get("surface") in ("dirt","earth","ground","sand","gravel","fine_gravel","rubber","woodchips","mulch","compacted","unpaved","clay")
+         if (t.get("surface") in ("dirt","earth","ground","sand","gravel","fine_gravel","rubber","woodchips","mulch","compacted","unpaved","clay") and polygon_surface_owner(t))
          or t.get("landuse")=="flowerbed" or t.get("leisure")=="garden"
          or t.get("natural") in ("bare_rock","scree","sand","beach")
          or t.get("leisure")=="playground"],grid_size=.025)
@@ -864,7 +880,8 @@ if custom:
         protection=worker.submit(protected_surfaces,
             (hard_cover,mapped_walks,state_cover.wet,state_cover.bare),lawn_keepouts,water,pieces)
         # Unmapped yards and shores are not evidence of a concrete sidewalk.
-        known_paving=unary_union([lot_pavement.surface,*[p for _,t,p in all_polys if t.get("surface") in ("asphalt","paved","concrete","paving_stones","cobblestone","sett")]])
+        known_paving=unary_union([lot_pavement.surface,*[p for _,t,p in all_polys if t.get("surface") in ("asphalt","paved","concrete","paving_stones","cobblestone","sett")
+                                                       and polygon_surface_owner(t)]])
         aisle_corridor=unary_union([line.buffer(width*.5+5.4) for _,tags,line,width,_ in road_query if tags.get("service")=="parking_aisle"])
         aisle_window=aisle_corridor.intersection(VIEW).difference(surface_mask_union([surface_roads,water,building_union,surveys.hard,mapped_walks,lawn]))
         traced_lots,_=maryland_aerial.measure(aisle_window,"mapped parking aisle pavement",lambda image:image.path_surface(aisle_window))
@@ -1025,6 +1042,14 @@ if custom:
             remaining=remaining.difference(rendered_fringe)
             surveys.sources["corroboratedFountainPavingFringeM2"]=round(rendered_fringe.area,1)
     lawn_join=shared_lawn_edge(lawn,lawn_infill,remaining,transit_cut,pieces)
+    soil_with_fields=remaining
+    from temperate_ground import mapped_route_corridors
+    fields=field_finish(broad_crop,remaining,building_union,all_polys,
+                        (protected_lawn,state_cover.hard,chesapeake.other_impervious,transit_cut,parking_grass,*cape.canopy),
+                        mapped_route_corridors(ways,nodes))
+    if not fields.is_empty:
+        remaining=remaining.difference(fields)
+        flat_ground_area("District finish earth cropland",fields,.115,rgb("fff5df"),0)
     for geom,layer,tone,mode in [(woodland,"Woodland ground","687249",0),(shrubs,"Shrub beds","65824b",0),(coast,"Coastal ground","c5b995",0),(lots,"Paved lots","797b78",4),(remaining,"Unclassified ground","978e77",0)]:
         flat_ground_area(layer,geom,.115,rgb(tone),mode)
 flat_ground_area("Sidewalks",pavement,.12,rgb("c2bdaf"),5)
@@ -4345,6 +4370,7 @@ if custom:
     data["groundCover"]["inferredUnmarkedCrossings"]=len(nav_crossings)-len(marked)
     data["groundCover"]["aerialParkingMarginM2"]=round(traced_lots.area)
     data["groundCover"]["surveyAreaM2"]=survey_areas
+    data["groundCover"]["worldCoverCroplandM2"]=round(fields.area)
     data["groundCover"]["sidewalkAreaFromStreetTagsM2"]=round(tagged_walks.area)
     data["groundCover"]["sidewalkAreaM2"]+=survey_areas.get("Sidewalk",0)
     data["groundCover"]["surfaceSources"]=surveys.sources
@@ -4398,7 +4424,7 @@ if custom:
     from ground_materials import bake as bake_ground_materials
     stage(83,"Preparing drivable surfaces and ground materials")
     data.update(bake_ground_materials(HX,HZ,PLAY,surface_roads,water,building_union,surveys.hard,
-                                     mapped_walks,remaining,lawn,coast,transit_cut))
+                                     mapped_walks,soil_with_fields,lawn,coast,transit_cut))
     from temperate_ground import finish_unclassified, humid_east, keep_finish, mapped_route_corridors
     if humid_east(ORIGIN,custom.get("countryCode","")):
         data["temperateGrassFinish"]=True

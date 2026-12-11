@@ -354,6 +354,8 @@ public partial class DriveHud
         // in both side gutters, including when the viewport is resized.
         GlassPanel.Draw(new Rect(x-15,top-23,frame.width+30,frame.height+148),null,18);
         Label(x,top-10,frame.width*.50f,19,session.Region.ToUpperInvariant(),12,soft);
+        if(session.Map.HasTown)
+            Label(x+frame.width*.5f,top-18,frame.width*.5f,19,"OpenFreeMap · © OpenMapTiles",12,soft,false,TextAnchor.MiddleRight);
         Label(x,top+7,frame.width*.56f,39,session.DistrictName.ToUpperInvariant(),32,ivory,true);
         if(AtlasButton(new Rect(right-226,top+3,39,34),"−"))ZoomMap(-1,Vector2.one*.5f,false);
         if(AtlasButton(new Rect(right-182,top+3,39,34),"+"))ZoomMap(1,Vector2.one*.5f,false);

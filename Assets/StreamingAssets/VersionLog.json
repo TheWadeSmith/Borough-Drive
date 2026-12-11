@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "1.23.51",
+      "title": "Land cover, elevation and climate in Create Area",
+      "notes": [
+        "Create Area uses ESA WorldCover to identify exposed farmland and fill gaps in grass and woodland coverage. Surveyed roads, sidewalks and other mapped surfaces keep their existing finishes.",
+        "Whole City reuses downloaded OpenFreeMap sections across generation stages. Copernicus elevation is available when preferred terrain services cannot supply the district or surrounding city.",
+        "Saved Areas can show long-term regional temperature and precipitation from NASA POWER."
+      ]
+    },
+    {
       "version": "1.23.50",
       "title": "Street objects from Mapillary and crosswalks from aerial photos",
       "notes": [

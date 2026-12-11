@@ -74,7 +74,9 @@ public sealed partial class DriveTitle
             Label(new Rect(x,y+87,610,30),loc.region,19,GlassPanel.Seafoam);
             Label(new Rect(x,y+124,609,58),loc.name,33,Cream,true);
             bool owned=LocationCatalog.IsUserArea(loc);
-            GUI.Label(new Rect(x,y+195,610,80),owned?"Rerender with the saved settings or adjust the area first.":"A copy of this included district can be generated with your own settings.",bodyStyle);
+            GUI.Label(new Rect(x,y+183,610,50),owned?"Rerender with the saved settings or adjust the area first.":"A copy of this included district can be generated with your own settings.",bodyStyle);
+            if(!string.IsNullOrEmpty(loc.regionalClimateSummary))
+                Label(new Rect(x,y+233,610,27),loc.regionalClimateSummary,16,GlassPanel.Seafoam);
             if(loc.surveyCoverage!=null&&loc.surveyCoverage.buildings>0)
                 Label(new Rect(x,y+260,610,27),loc.surveyCoverage.Summary,17,GlassPanel.Seafoam);
             if(FormButton(new Rect(x,y+296,85,40),"‹",buttonStyle))BrowseSaved(-1);

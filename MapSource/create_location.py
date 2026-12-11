@@ -163,32 +163,38 @@ def run(c):
             acquire(source,bounds,c["width"],c["depth"],roof_detail=True)
         from local_context import acquire as acquire_context
         acquire_context(source,slug,bounds)
-    if not (source/"naip.tif").is_file():
-        from world_cover import acquire as acquire_cover
-        acquire_cover(source,bounds)
-    from road_surveys import fetch as fetch_roads
-    stage(34,"Matching road surveys to streets")
-    fetch_roads(source,slug,bounds)
-    from massachusetts_landscape import acquire as acquire_state_maps
-    acquire_state_maps(source,bounds)
-    from cape_planimetrics import acquire as acquire_cape
-    acquire_cape(source,bounds)
-    from area_surveys import enrich
-    stage(39,"Matching building surveys and addresses")
-    with gzip.open(osmfile) as saved:
-        osm_data=ET.parse(saved).getroot()
-    from maryland_aerial import acquire as acquire_maryland_aerial
-    acquire_maryland_aerial(source,c,osm_data,bounds,activity,outline)
-    activity("Finding site-specific landmark exteriors for this area")
-    from geographic_landmarks import acquire as acquire_landmarks
-    discovered=acquire_landmarks(source,c,osm_data,municipality,detail_bounds=tuple(map(float,bounds.split(","))))
-    enrich(source,slug,bounds,osm_data)
-    from building_evidence import acquire as acquire_buildings
-    stage(44,"Matching architectural records to buildings")
-    acquire_buildings(source,osm_data)
-    activity("Looking up storefront identities")
-    from area_brands import acquire as acquire_brands
-    acquire_brands(source,osm_data)
+    from concurrent.futures import ThreadPoolExecutor
+    from power_climate import acquire as acquire_climate, summary as climate_summary
+    from world_cover import acquire as acquire_cover
+    # Independent regional lookups can run while the main worker gathers street evidence.
+    with ThreadPoolExecutor(max_workers=2) as geographic_sources:
+        land_cover=geographic_sources.submit(acquire_cover,source,bounds)
+        climate_lookup=geographic_sources.submit(acquire_climate,lon,lat)
+        from road_surveys import fetch as fetch_roads
+        stage(34,"Matching road surveys to streets")
+        fetch_roads(source,slug,bounds)
+        from massachusetts_landscape import acquire as acquire_state_maps
+        acquire_state_maps(source,bounds)
+        from cape_planimetrics import acquire as acquire_cape
+        acquire_cape(source,bounds)
+        from area_surveys import enrich
+        stage(39,"Matching building surveys and addresses")
+        with gzip.open(osmfile) as saved:
+            osm_data=ET.parse(saved).getroot()
+        from maryland_aerial import acquire as acquire_maryland_aerial
+        acquire_maryland_aerial(source,c,osm_data,bounds,activity,outline)
+        activity("Finding site-specific landmark exteriors for this area")
+        from geographic_landmarks import acquire as acquire_landmarks
+        discovered=acquire_landmarks(source,c,osm_data,municipality,detail_bounds=tuple(map(float,bounds.split(","))))
+        enrich(source,slug,bounds,osm_data)
+        from building_evidence import acquire as acquire_buildings
+        stage(44,"Matching architectural records to buildings")
+        acquire_buildings(source,osm_data)
+        activity("Looking up storefront identities")
+        from area_brands import acquire as acquire_brands
+        acquire_brands(source,osm_data)
+        land_cover.result()
+        climate=climate_lookup.result()
     stage(50,"Constructing streets and terrain")
     script=ROOT/"MapSource/bake_district.py"
     if job:
@@ -216,18 +222,28 @@ def run(c):
     activity(f"Verified {len(roads['routes'])} driving circuits and {len(streets['buildings'])} building records")
     zonesX=max(1,min(5,math.ceil(c["width"]/240)));zonesZ=max(1,min(5,math.ceil(c["depth"]/240)))
     desc=dict(id=slug,name=c["name"].strip(),region=c["region"].strip(),columns=zonesX,rows=zonesZ,perZone=c["perZone"],schema=1)
+    climate_text=climate_summary(climate)
+    if climate_text:desc["regionalClimateSummary"]=climate_text
     if streets["buildings"]:
         buildings=streets["buildings"]
         desc["surveyCoverage"]=dict(buildings=len(buildings),
             lidarRoofs=sum(b.get("architecture",{}).get("roofSource")=="LiDAR surface" for b in buildings),
             photoFronts=streets.get("referenceFacades",0))
     town_dir=output/"Town"
+    geographic_credit=""
+    used_world_cover=(source/"world-cover.json").is_file()
     if municipality:
         core_share(1)
         from municipal_map import build
         build(c,streets,output,town_dir,municipality,source/"DiscoveredLandmarks",
               water_plan=source/"municipal-water.json.gz",core_osm=osmfile)
         desc["name"]=municipality[0][:60]
+        geographic_credit+="Municipal vector tiles: OpenFreeMap (https://openfreemap.org/), © OpenMapTiles (https://openmaptiles.org/), © OpenStreetMap contributors. https://www.openstreetmap.org/copyright\n"
+        town_sources=json.loads((town_dir/"sources.json").read_text(encoding="utf8"))
+        geographic_credit+="Outer terrain: "+town_sources["terrainCredit"]+"\n"
+        used_world_cover=used_world_cover or town_sources.get("worldCover",{}).get("appliedM2",0)>0
+    if used_world_cover:
+        geographic_credit+="Land cover adapted from ESA WorldCover 2021 v200, ESA WorldCover Project Consortium, CC BY 4.0. https://doi.org/10.5281/zenodo.7254221\n"
     landmarks=streets.get("landmarks",[])
     modeled={r["id"] for r in landmarks}
     catalog=ROOT/"MapSource/Landmarks"
@@ -257,6 +273,7 @@ def run(c):
                     for file in sorted(roadside.glob("*.bin")):
                         archive.write(file,"Town/Roadside/"+file.name)
             for file in [source/"source-catalog.json",*source.glob("phl-*.json.gz")]:archive.write(file,"Sources/"+file.name)
+            archive.writestr("Sources/power-climate.json",json.dumps(climate,indent=2))
             for file in source.glob("world-cover.*"):archive.write(file,"Sources/"+file.name)
             if (source/"global-footprints.json.gz").is_file():
                 archive.write(source/"global-footprints.json.gz","Sources/global-footprints.json.gz")
@@ -338,6 +355,8 @@ def run(c):
             from dutch_buildings import CREDIT
             from reviewed_rights import model_credits
             extra=CREDIT+"\n" if (source/"dutch-survey.json.gz").exists() else ""
+            extra+=geographic_credit
+            if climate["status"]=="available":extra+="Regional climatology: NASA POWER Project. "+climate["requestUrl"]+"\n"
             if streets.get("marylandAerial"):
                 reference=streets["marylandAerial"]
                 archive.writestr("Sources/maryland-aerial.json",json.dumps(reference))
@@ -375,6 +394,8 @@ def run(c):
         stage(98,"Map package written")
         return
     with ZipFile(source/"map-data.zip","w",ZIP_DEFLATED,compresslevel=5) as archive:
+        if municipality:archive.write(town_dir/"sources.json","Town/sources.json")
+        archive.writestr("Sources/power-climate.json",json.dumps(climate,indent=2))
         for pattern in ("world-surveys.json.gz","mass-*.geojson.gz","cape-plan-*.geojson.gz","vegetation-returns.npz","naip*"):
             for item in source.glob(pattern):archive.write(item,item.name)
         for item in (cfg,stamp,osmfile,tif,output/"District.borough",output/"DistrictMap.png",output/"Streets.json",output/"TrafficRoutes.json",*source.glob("*-canopy.*"),*source.glob("*-facades.json.gz"),*source.glob("*-parcels.json.gz"),*source.glob("*-parks.json.gz"),*source.glob("*-street-trees.json.gz"),*source.glob("*-road-survey.json.gz"),*source.glob("*-street-drainage.json.gz"),*source.glob("roof-surface.*")):
@@ -393,6 +414,9 @@ def run(c):
         if modeled:archive.writestr("Sources/Landmarks.json",json.dumps(credits,ensure_ascii=False))
         from dutch_buildings import CREDIT
         extra=CREDIT+"\n" if (source/"dutch-survey.json.gz").exists() else ""
+        extra+=geographic_credit
+        for file in source.glob("world-cover.*"):archive.write(file,"Sources/"+file.name)
+        if climate["status"]=="available":extra+="Regional climatology: NASA POWER Project. "+climate["requestUrl"]+"\n"
         if streets.get("marylandAerial"):
             reference=streets["marylandAerial"]
             archive.writestr("Sources/maryland-aerial.json",json.dumps(reference))
